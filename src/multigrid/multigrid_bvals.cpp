@@ -1105,10 +1105,7 @@ void MultigridBoundaryValues::FillCoarseMG(const DvceArray5D<Real> &u) {
 }
 
 namespace {
-//! \brief Map slot s in [0,56) to a neighbour direction (ox1,ox2,ox3) and sub-face
-//! (f1,f2), enumerated in loop order: ox3, ox2, ox1, then f2, f1. Faces have 2x2
-//! sub-faces, edges 2, corners 1, so 6*4 + 12*2 + 8 = 56. nface is the number of
-//! nonzero offsets.
+//! \brief Map neighbour slot s in [0,56) to direction (ox1,ox2,ox3) and sub-face (f1,f2)
 KOKKOS_INLINE_FUNCTION
 void FCNeighborSlot(int s, int &ox1, int &ox2, int &ox3, int &f1, int &f2, int &nface) {
   for (int k = -1; k <= 1; ++k) {
@@ -1163,13 +1160,8 @@ TaskStatus MultigridBoundaryValues::ProlongateFCMG(DvceArray5D<Real> &u) {
   int half = ncells / 2;
   constexpr Real ot = 1.0/3.0;
 
-  // One team per MeshBlock and one thread per neighbour slot. The 56 slots write
-  // disjoint ghost regions, and no slot reads cells another slot writes (faces read
-  // interior cells, their own ghosts or coarse_buf_; edges and corners read only
-  // coarse_buf_), so the slots are independent. Each slot keeps its serial loops in the
-  // original order, which the finer-face correction relies on when mg_nghost > 1. The
-  // previous kernel ran one thread per MeshBlock over all 56 slots, which on a GPU left
-  // most of the device idle.
+  // One team per MeshBlock, one thread per neighbour slot: slots write disjoint ghosts.
+  // Loop order within a slot matters for the finer-face correction when mg_nghost > 1.
   par_for_outer("ProlongateFCMG", DevExeSpace(), 0, 0, 0, nmb-1,
     KOKKOS_LAMBDA(TeamMember_t tmember, const int m) {
       int m_lev = mblev_d(m);
@@ -1373,6 +1365,57 @@ TaskStatus MultigridBoundaryValues::ProlongateFCMG(DvceArray5D<Real> &u) {
 
                   u(m, v, gk, gj, gi) = cbuf(m, v, ck, cj, ci);
                 }
+              }
+            }
+          }
+        }
+      });
+      tmember.team_barrier();
+
+      // Edge/corner ghosts on the parent's interior side of a coarser face (or edge)
+      // neighbor, which has no slot of its own; prolongation reads them. Inject from
+      // coarse_buf_, one thread per direction.
+      Kokkos::parallel_for(Kokkos::TeamThreadRange(tmember, 27), [&](const int d) {
+        const int ox1 = d % 3 - 1, ox2 = (d / 3) % 3 - 1, ox3 = d / 9 - 1;
+        const int child[3] = {child_x, child_y, child_z};
+        const int o[3] = {ox1, ox2, ox3};
+        int nface = (ox1!=0?1:0) + (ox2!=0?1:0) + (ox3!=0?1:0);
+        if (nface < 2) return;
+        if (nghbr_d(m, NeighborIndex(ox1, ox2, ox3, 0, 0)).gid >= 0) return;
+        if (nface == 2 && nghbr_d(m, NeighborIndex(ox1, ox2, ox3, 1, 0)).gid >= 0) return;
+        // drop the offsets that point into the parent (child 0 -> +1, child 1 -> -1)
+        int r[3];
+        for (int q = 0; q < 3; ++q) r[q] = (o[q] == 1 - 2*child[q]) ? 0 : o[q];
+        int nr = (r[0]!=0?1:0) + (r[1]!=0?1:0) + (r[2]!=0?1:0);
+        if (nr == 0 || nr == nface) return;
+        // slot of a coarser neighbor in direction r (see MeshBlock::SetNeighbors)
+        int fa, fb = 0;
+        if (nr == 1) {
+          fa = (r[0] != 0) ? child[1] : child[0];
+          fb = (r[2] != 0) ? child[1] : child[2];
+        } else {
+          fa = (r[2] == 0) ? child[2] : (r[1] == 0) ? child[1] : child[0];
+        }
+        int n = NeighborIndex(r[0], r[1], r[2], fa, fb);
+        if (nghbr_d(m, n).gid < 0 || nghbr_d(m, n).lev >= m_lev) return;
+
+        int gis = (ox1 < 0) ? 0 : (ox1 > 0) ? ngh_l + ncells_l : ngh_l;
+        int gjs = (ox2 < 0) ? 0 : (ox2 > 0) ? ngh_l + ncells_l : ngh_l;
+        int gks = (ox3 < 0) ? 0 : (ox3 > 0) ? ngh_l + ncells_l : ngh_l;
+        int gie = (ox1 == 0) ? ngh_l + ncells_l - 1 : gis + ngh_l - 1;
+        int gje = (ox2 == 0) ? ngh_l + ncells_l - 1 : gjs + ngh_l - 1;
+        int gke = (ox3 == 0) ? ngh_l + ncells_l - 1 : gks + ngh_l - 1;
+        for (int v = 0; v < nvar_l; ++v) {
+          for (int gk = gks; gk <= gke; ++gk) {
+            for (int gj = gjs; gj <= gje; ++gj) {
+              for (int gi = gis; gi <= gie; ++gi) {
+                int ci = (ox1 < 0) ? ngh_l - 1 : (ox1 > 0) ? ngh_l + half
+                                                           : ngh_l + (gi - ngh_l)/2;
+                int cj = (ox2 < 0) ? ngh_l - 1 : (ox2 > 0) ? ngh_l + half
+                                                           : ngh_l + (gj - ngh_l)/2;
+                int ck = (ox3 < 0) ? ngh_l - 1 : (ox3 > 0) ? ngh_l + half
+                                                           : ngh_l + (gk - ngh_l)/2;
+                u(m, v, gk, gj, gi) = cbuf(m, v, ck, cj, ci);
               }
             }
           }
