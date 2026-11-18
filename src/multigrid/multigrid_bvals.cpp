@@ -2617,6 +2617,10 @@ TaskStatus MultigridBoundaryValues::InitRecvMG(const int nvars) {
     mg_rp_active_level_ = -1;
   }
 
+  // The previous UnpackMG may still be reading this buffer on the device; finish it
+  // before MPI can write into the buffer again.
+  if (!mg_recv_var_msgs_.empty()) Kokkos::fence();
+
   // Payload-only Irecv: the receiver derives the payload layout from its own
   // sorted recv entries (see BuildRankPackedMGMetadata), so no header is sent.
   for (std::size_t i = 0; i < mg_recv_var_msgs_.size(); ++i) {
