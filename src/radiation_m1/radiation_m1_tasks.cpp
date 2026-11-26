@@ -66,6 +66,12 @@ void RadiationM1::AssembleRadiationM1Tasks(
   // decide what type of opacities to compute
   if (!params.matter_sources) {
     id.M1_mattersrc = id.M1_closure;
+#if ENABLE_NURATES
+  } else if (params.opacity_type == BnsNurates) {
+    id.M1_mattersrc = tl["opsplit_stagen"]->AddTask(&RadiationM1::CalcOpacityNurates,
+                                                    this, id.M1_closure,
+                                                    "RadiationM1::CalcOpacityNurates");
+#endif
   } else if (params.opacity_type == Photons) {
     id.M1_mattersrc = tl["opsplit_stagen"]->AddTask(&RadiationM1::CalcOpacityPhotons,
                                                     this, id.M1_closure,
@@ -150,6 +156,9 @@ TaskStatus RadiationM1::CopyCons(Driver *pdrive, int stage) {
 //! which already honor radiation_mask) see an up-to-date mask, and so that fluxes
 //! across the excision boundary are reconstructed from zeroed states.
 TaskStatus RadiationM1::SetMask(Driver *pdrive, int stage) {
+  // The operator-split radiation stage starts from a new matter and metric state, so the
+  // closure must be recomputed whether or not excision is enabled.
+  is_chi_updated = false;
   // If BH excision is disabled, the coordinate masks are not allocated and
   // radiation_mask remains all-false (set at construction); nothing to do.
   if (!pmy_pack->pcoord->coord_data.bh_excise) {
