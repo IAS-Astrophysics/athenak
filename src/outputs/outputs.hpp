@@ -123,6 +123,7 @@ std::vector<VarSpec> GravOutputVars(MeshBlockPack* pmbp);
 std::vector<VarSpec> TurbOutputVars(MeshBlockPack* pmbp);
 std::vector<VarSpec> ParticleOutputVars(MeshBlockPack* pmbp);
 std::vector<VarSpec> RadM1OutputVars(MeshBlockPack* pmbp);
+std::vector<VarSpec> MeshOutputVars(MeshBlockPack* pmbp);
 
 // Helper for tables: derived-group fields <prefix>1..<prefix>n in local slots 0..n-1
 std::vector<FieldSpec> NumberedFields(const std::string& prefix, int n);
@@ -154,6 +155,16 @@ void ComputeRadCoord(DvceArray5D<Real>& dv, int base_slot, Mesh* pm);
 void ComputeRadFluid(DvceArray5D<Real>& dv, int base_slot, Mesh* pm);
 void ComputeRadCoordFluid(DvceArray5D<Real>& dv, int base_slot, Mesh* pm);
 void ComputePrtclDens(DvceArray5D<Real>& dv, int base_slot, Mesh* pm);
+void ComputeRadM1J(DvceArray5D<Real>& dv, int base_slot, Mesh* pm);
+void ComputeRadM1H(DvceArray5D<Real>& dv, int base_slot, Mesh* pm);
+void ComputeRadM1n(DvceArray5D<Real>& dv, int base_slot, Mesh* pm);
+void ComputeRadM1Fnu(DvceArray5D<Real>& dv, int base_slot, Mesh* pm);
+void ComputeRadM1e(DvceArray5D<Real>& dv, int base_slot, Mesh* pm);
+void ComputeRadM1AbsF(DvceArray5D<Real>& dv, int base_slot, Mesh* pm);
+void ComputeRadM1FluidFrameGroup(DvceArray5D<Real>& dv, int base_slot, Mesh* pm);
+void ComputeUt(DvceArray5D<Real>& dv, int base_slot, Mesh* pm);
+void ComputeWinVi(DvceArray5D<Real>& dv, int base_slot, Mesh* pm);
+void ComputeRSph(DvceArray5D<Real>& dv, int base_slot, Mesh* pm);
 
 //----------------------------------------------------------------------------------------
 //! \struct OutputParameters

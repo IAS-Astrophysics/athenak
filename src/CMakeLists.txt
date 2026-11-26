@@ -126,6 +126,7 @@ add_executable(
         outputs/output_vars/turb_output.cpp
         outputs/output_vars/particle_output.cpp
         outputs/output_vars/radm1_output.cpp
+        outputs/output_vars/mesh_output.cpp
         outputs/cartgrid.cpp
         outputs/derived_variables.cpp
         outputs/binary.cpp

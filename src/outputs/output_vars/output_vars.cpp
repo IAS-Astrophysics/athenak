@@ -119,6 +119,7 @@ bool GravActive(MeshBlockPack* p)  { return p->pgrav  != nullptr; }
 bool TurbActive(MeshBlockPack* p)  { return p->pturb  != nullptr; }
 bool PartActive(MeshBlockPack* p)  { return p->ppart  != nullptr; }
 bool RadM1Active(MeshBlockPack* p) { return p->pradm1 != nullptr; }
+bool MeshActive(MeshBlockPack*)    { return true; }
 
 } // namespace
 
@@ -150,6 +151,7 @@ const std::vector<ModuleOutputTable>& AllModuleTables() {
     { "turbulence driver", "<turb_driving>", TurbActive, TurbOutputVars },
     { "Particles", "<particles>", PartActive, ParticleOutputVars },
     { "Radiation M1", "<radiation_m1>", RadM1Active, RadM1OutputVars },
+    { "Mesh", "<mesh>", MeshActive, MeshOutputVars },
   };
   return tables;
 }

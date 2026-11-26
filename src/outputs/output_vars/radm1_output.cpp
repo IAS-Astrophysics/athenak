@@ -21,6 +21,15 @@
 //!   - rad_m1_opacities: all five opacity arrays of every species in one file
 //! The grouped outputs keep the labels of the individual ones, so a reader that selects
 //! by label works on either; they reduce the number of files per output event.
+//! Fluid-frame quantities (derived, computed from the moments and the closure; they need
+//! the ADM metric):
+//!   - rad_m1_J (energy density), rad_m1_H (flux Hx, Hy, Hz), rad_m1_n (number density),
+//!     rad_m1_fnu (number-current direction fnu_t .. fnu_z), rad_m1_e (mean energy J/n),
+//!     rad_m1_absF (|F| = n sqrt(H^i H_i)/J/sqrt(gamma))
+//!   - rad_m1_fluid_frame: undensitized J, n and chi of every species, exactly the
+//!     inputs of the opacity calculation
+//! J and H are in EOS energy density units (MeV/fm^3 for a nuclear EOS), n in EOS number
+//! density units (fm^-3), so <e> comes out in MeV.
 //!
 //! When M1 is not active the array pointers are nullptr and no species are listed; the
 //! table is then used only to recognize M1 names and report that the module is missing.
@@ -33,6 +42,10 @@
 #include "radiation_m1/radiation_m1.hpp"
 #include "radiation_m1/radiation_m1_macro.hpp"
 #include "outputs/outputs.hpp"
+
+namespace {
+bool HasAdm(MeshBlockPack* p) { return p->padm != nullptr; }
+} // namespace
 
 std::vector<VarSpec> RadM1OutputVars(MeshBlockPack* p) {
   auto* pm1 = p->pradm1;
@@ -74,6 +87,31 @@ std::vector<VarSpec> RadM1OutputVars(MeshBlockPack* p) {
     return f;
   };
   const std::vector<FieldSpec> none;
+  const VarRequirement adm{HasAdm, "ADM", "an <adm> or <z4c> block"};
+
+  // derived groups: per-species fields in local slots, layout as written by the kernels
+  // in derived_variables.cpp (one slot per species, or ncomp consecutive slots)
+  auto derived = [&](const std::vector<std::string>& comps) {
+    std::vector<FieldSpec> f;
+    const int nc = static_cast<int>(comps.size());
+    for (int s = 0; s < nspec; ++s) {
+      for (int c = 0; c < nc; ++c) {
+        f.push_back({comps[c] + ":" + std::to_string(s), nc*s + c});
+      }
+    }
+    return f;
+  };
+  // J, n and chi of every species, grouped by quantity
+  auto fluid_frame = [&]() {
+    std::vector<FieldSpec> f;
+    const char* q[3] = {"J", "n", "chi"};
+    for (int c = 0; c < 3; ++c) {
+      for (int s = 0; s < nspec; ++s) {
+        f.push_back({std::string(q[c]) + ":" + std::to_string(s), c*nspec + s});
+      }
+    }
+    return f;
+  };
 
   return {
     // --- lab-frame evolved moments (u0) ---
@@ -98,5 +136,16 @@ std::vector<VarSpec> RadM1OutputVars(MeshBlockPack* p) {
                             { eta_1,  per_species("eta_1") },
                             { abs_1,  per_species("abs_1") },
                             { scat_1, per_species("scat_1") } } },
+
+    // --- fluid-frame quantities (derived) ---
+    { "rad_m1_J",    { { nullptr, derived({"J"}), ComputeRadM1J } }, adm },
+    { "rad_m1_H",    { { nullptr, derived({"Hx", "Hy", "Hz"}), ComputeRadM1H } }, adm },
+    { "rad_m1_n",    { { nullptr, derived({"n"}), ComputeRadM1n } }, adm },
+    { "rad_m1_fnu",  { { nullptr, derived({"fnu_t", "fnu_x", "fnu_y", "fnu_z"}),
+                         ComputeRadM1Fnu } }, adm },
+    { "rad_m1_e",    { { nullptr, derived({"e"}), ComputeRadM1e } }, adm },
+    { "rad_m1_absF", { { nullptr, derived({"|F|"}), ComputeRadM1AbsF } }, adm },
+    { "rad_m1_fluid_frame", { { nullptr, fluid_frame(), ComputeRadM1FluidFrameGroup } },
+      adm },
   };
 }
