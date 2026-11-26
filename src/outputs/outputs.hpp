@@ -122,6 +122,7 @@ std::vector<VarSpec> DynGROutputVars(MeshBlockPack* pmbp);
 std::vector<VarSpec> GravOutputVars(MeshBlockPack* pmbp);
 std::vector<VarSpec> TurbOutputVars(MeshBlockPack* pmbp);
 std::vector<VarSpec> ParticleOutputVars(MeshBlockPack* pmbp);
+std::vector<VarSpec> RadM1OutputVars(MeshBlockPack* pmbp);
 
 // Helper for tables: derived-group fields <prefix>1..<prefix>n in local slots 0..n-1
 std::vector<FieldSpec> NumberedFields(const std::string& prefix, int n);
@@ -292,7 +293,7 @@ class OutputType {
   // CC output data on host with dims (n,m,k,j,i) except
   // for restarts, where dims are (m,n,k,j,i)
   HostArray5D<Real> outarray;
-  HostArray5D<Real> outarray_hyd, outarray_mhd, outarray_rad,
+  HostArray5D<Real> outarray_hyd, outarray_mhd, outarray_rad, outarray_radm1,
                     outarray_force, outarray_z4c, outarray_adm;
   HostFaceFld4D<Real> outfield;  // FC output field on host
   std::vector<int> noutmbs;   // with MPI, number of output MBs across all ranks

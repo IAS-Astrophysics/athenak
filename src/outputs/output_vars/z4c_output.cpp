@@ -9,7 +9,8 @@
 //! Each entry maps an input-file "variable=" choice to the device-array components it
 //! emits. Component indices use the Z4c::I_Z4C_* and Z4c::I_CON_* enums from z4c.hpp;
 //! the two Weyl components (real/imaginary Psi4) are 0 and 1 of u_weyl. "z4c", "con"
-//! and "weyl" output every component of their array. See outputs.hpp for the format.
+//! and "weyl" output every component of their array; "z4c_gauge" outputs the lapse and
+//! shift only. See outputs.hpp for the format.
 //!
 //! When Z4c is not active the array pointers are nullptr; the table is then used only to
 //! recognize Z4c names and report that the module is missing.
@@ -63,6 +64,12 @@ std::vector<VarSpec> Z4cOutputVars(MeshBlockPack* p) {
         {"z4c_Gamx",  Z::I_Z4C_GAMX}, {"z4c_Gamy", Z::I_Z4C_GAMY},
         {"z4c_Gamz",  Z::I_Z4C_GAMZ},
         {"z4c_Theta", Z::I_Z4C_THETA},
+        {"z4c_alpha", Z::I_Z4C_ALPHA},
+        {"z4c_betax", Z::I_Z4C_BETAX}, {"z4c_betay", Z::I_Z4C_BETAY},
+        {"z4c_betaz", Z::I_Z4C_BETAZ},
+    } } } },
+    // gauge only: lapse and shift, without the other evolved fields
+    { "z4c_gauge", { { u0, {
         {"z4c_alpha", Z::I_Z4C_ALPHA},
         {"z4c_betax", Z::I_Z4C_BETAX}, {"z4c_betay", Z::I_Z4C_BETAY},
         {"z4c_betaz", Z::I_Z4C_BETAZ},
