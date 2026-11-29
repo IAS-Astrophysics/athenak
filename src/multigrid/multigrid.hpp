@@ -526,7 +526,8 @@ class MultigridDriver {
 
 struct MGPerLevelIndcs {
   MeshBufferIndcs isame, icoar, ifine;
-  int isame_ndat, icoar_ndat, ifine_ndat;
+  // zero where ComputePerLevelIndices() leaves them unset; buffer sizing reads all three
+  int isame_ndat = 0, icoar_ndat = 0, ifine_ndat = 0;
 };
 
 class MultigridBoundaryValues : public MeshBoundaryValuesCC {
