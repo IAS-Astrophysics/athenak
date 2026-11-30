@@ -108,7 +108,7 @@ void ReleaseEqualFluxWeights(Real *wthe, const Real *flx_llf,
                              const DvceArray5D<Real> &flx, const int nmhd,
                              const int nscal, const int m, const int k, const int j,
                              const int i) {
-  const Real tiny = DBL_EPSILON*fabs(flx(m, IDN, k, j, i));
+  const Real tiny = std::numeric_limits<Real>::epsilon()*fabs(flx(m, IDN, k, j, i));
   for (int n = 0; n < nscal; ++n) {
     if (fabs(flx(m, nmhd + n, k, j, i) - flx_llf[n]) <= tiny) {
       wthe[n] = 1.0;
