@@ -89,6 +89,16 @@ BaseTypeOutput::BaseTypeOutput(ParameterInput *pin, Mesh *pm, OutputParameters o
        << std::endl;
     exit(EXIT_FAILURE);
   }
+  if ((ivar==154) &&
+      ((pm->pmb_pack->pdyngr == nullptr) ||
+       !(pm->pmb_pack->pdyngr->efl_params.enabled))) {
+    std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__ << std::endl
+       << "Output of the entropy flux limiter sensor requested in <output> block '"
+       << out_params.block_name << "' but the limiter is not active."
+       << std::endl << "Requires a dynamical-GR MHD run with <mhd>/efl = true"
+       << std::endl;
+    exit(EXIT_FAILURE);
+  }
   if ((ivar==50) && (pm->pmb_pack->pturb == nullptr)) {
     std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__ << std::endl
        << "Output of Force variable requested in <output> block '"
@@ -474,6 +484,10 @@ BaseTypeOutput::BaseTypeOutput(ParameterInput *pin, Mesh *pm, OutputParameters o
         variable.compare("rad_mhd_u_bcc") == 0 ||
         variable.compare("rad_mhd_w_bcc") == 0) {
       outvars.emplace_back("bcc3",2,&(pm->pmb_pack->pmhd->bcc0));
+    }
+
+    if (variable.compare("mhd_efl_er") == 0) {
+      outvars.emplace_back("efl_er",0,&(pm->pmb_pack->pdyngr->efl_data.er));
     }
 
     // MHD temperature

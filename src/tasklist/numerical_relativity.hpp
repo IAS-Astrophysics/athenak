@@ -31,6 +31,10 @@ namespace numrel {
 enum TaskName {
   MHD_Recv,
   MHD_CopyU,
+  MHD_EFLIRecv,
+  MHD_EFL,
+  MHD_EFLRecv,
+  MHD_EFLClear,
   MHD_Flux,
   MHD_SetTmunu,
   MHD_SendFlux,

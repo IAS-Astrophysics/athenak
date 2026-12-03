@@ -19,6 +19,7 @@
 #include "mhd/mhd.hpp"
 #include "radiation/radiation.hpp"
 #include "z4c/z4c.hpp"
+#include "dyn_grmhd/dyn_grmhd.hpp"
 
 #if MPI_PARALLEL_ENABLED
 #include <mpi.h>
@@ -151,6 +152,9 @@ void MeshRefinement::InitRecvAMR(int nleaf) {
   if (pmy_mesh->pmb_pack->pz4c != nullptr) {
     ncc_tosend += (pmy_mesh->pmb_pack->pz4c->nz4c);
   }
+  DvceArray5D<Real> *efl_ring = (pmy_mesh->pmb_pack->pdyngr != nullptr) ?
+                                pmy_mesh->pmb_pack->pdyngr->EFLRingForAMR() : nullptr;
+  if (efl_ring != nullptr) {ncc_tosend += efl_ring->extent_int(1);}
 
   // Step 2. (InitRecvAMR)
   // loop over new MBs on this rank, initialize recv buffer metadata
@@ -403,6 +407,9 @@ void MeshRefinement::PackAndSendAMR(int nleaf) {
   if (pmy_mesh->pmb_pack->pz4c != nullptr) {
     ncc_tosend += (pmy_mesh->pmb_pack->pz4c->nz4c);
   }
+  DvceArray5D<Real> *efl_ring = (pmy_mesh->pmb_pack->pdyngr != nullptr) ?
+                                pmy_mesh->pmb_pack->pdyngr->EFLRingForAMR() : nullptr;
+  if (efl_ring != nullptr) {ncc_tosend += efl_ring->extent_int(1);}
 
   // Step 2. (PackAndSendAMR)
   // loop over old MBs on this rank, initialize send buffer metadata
@@ -543,6 +550,10 @@ void MeshRefinement::PackAndSendAMR(int nleaf) {
   if (pz4c != nullptr) {
     PackAMRBuffersCC(pz4c->u0, pz4c->coarse_u0, ncc_sent, nfc_sent);
     ncc_sent += pz4c->nz4c;
+  }
+  if (efl_ring != nullptr) {
+    PackAMRBuffersCC(*efl_ring, *efl_ring, ncc_sent, nfc_sent);
+    ncc_sent += efl_ring->extent_int(1);
   }
 
   // Step 4. (PackAndSendAMR)
@@ -833,6 +844,12 @@ void MeshRefinement::ClearRecvAndUnpackAMR() {
   if (pz4c != nullptr) {
     UnpackAMRBuffersCC(pz4c->u0, pz4c->coarse_u0, ncc_recv, nfc_recv);
     ncc_recv += pz4c->nz4c;
+  }
+  DvceArray5D<Real> *efl_ring = (pmy_mesh->pmb_pack->pdyngr != nullptr) ?
+                                pmy_mesh->pmb_pack->pdyngr->EFLRingForAMR() : nullptr;
+  if (efl_ring != nullptr) {
+    UnpackAMRBuffersCC(*efl_ring, *efl_ring, ncc_recv, nfc_recv);
+    ncc_recv += efl_ring->extent_int(1);
   }
 #endif
   return;

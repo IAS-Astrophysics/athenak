@@ -115,6 +115,10 @@ MeshRefinement::MeshRefinement(Mesh *pm, ParameterInput *pin) :
   if (pm->pmb_pack->pz4c != nullptr) {
     ncc_tosend += (pm->pmb_pack->pz4c->nz4c);
   }
+  if ((pm->pmb_pack->pdyngr != nullptr) &&
+      (pm->pmb_pack->pdyngr->EFLRingForAMR() != nullptr)) {
+    ncc_tosend += pm->pmb_pack->pdyngr->EFLRingForAMR()->extent_int(1);
+  }
   int nmb = std::max((pm->pmb_pack->nmb_thispack), (pm->nmb_maxperrank));
   // number of cells per MB, including ghost zones
   int ncells = (pm->mb_indcs.nx1 + 2*pm->mb_indcs.ng);
@@ -518,6 +522,7 @@ void MeshRefinement::RedistAndRefineMeshBlocks(ParameterInput *pin, int nnew, in
   radiation::Radiation* prad = pm->pmb_pack->prad;
   z4c::Z4c* pz4c = pm->pmb_pack->pz4c;
   adm::ADM* padm = pm->pmb_pack->padm;
+  dyngr::DynGRMHD* pdyngr = pm->pmb_pack->pdyngr;
   if ((ndel > 0) && (pmhd != nullptr)) {
     RestrictFC(pmhd->b0, pmhd->coarse_b0);
   }
@@ -569,6 +574,10 @@ void MeshRefinement::RedistAndRefineMeshBlocks(ParameterInput *pin, int nnew, in
     CopyCC(pz4c->u0);
   } else if (padm != nullptr) {
     CopyCC(padm->u_adm);
+  }
+  DvceArray5D<Real> *efl_ring = (pdyngr != nullptr) ? pdyngr->EFLRingForAMR() : nullptr;
+  if (efl_ring != nullptr) {
+    CopyCC(*efl_ring);
   }
   // Step 7.
   // Copy evolved physics variables for MBs flagged for refinement from source fine array

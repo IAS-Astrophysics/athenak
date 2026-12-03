@@ -144,6 +144,24 @@ class EOSCompOSE : public EOSPolicyInterface, public LogPolicy, public SupportsE
     return eval_at_nty(ECCS, n, T, Y[0]);
   }
 
+  KOKKOS_INLINE_FUNCTION Real ThermalKt(Real n, Real T, Real *Y) const {
+    assert (m_initialized);
+    int in, iy, it;
+    Real wn0, wn1, wy0, wy1, wt0, wt1;
+    weight_idx_ln(&wn0, &wn1, &in, log2_(n));
+    weight_idx_yq(&wy0, &wy1, &iy, Y[0]);
+    weight_idx_lt(&wt0, &wt1, &it, log2_(T));
+
+    auto plane = [=](int iv, int jt) {
+      return exp2_(wn0 * (wy0 * m_table(iv, in+0, iy+0, jt)  +
+                          wy1 * m_table(iv, in+0, iy+1, jt)) +
+                   wn1 * (wy0 * m_table(iv, in+1, iy+0, jt)  +
+                          wy1 * m_table(iv, in+1, iy+1, jt)));
+    };
+    return (plane(ECLOGP, it+1) - plane(ECLOGP, it)) /
+           (plane(ECLOGE, it+1) - plane(ECLOGE, it));
+  }
+
   /// Calculate the specific internal energy per unit mass
   KOKKOS_INLINE_FUNCTION Real SpecificInternalEnergy(Real n, Real T, Real *Y) const {
     return Energy(n, T, Y)/(mb*n) - 1;
@@ -419,17 +437,14 @@ class EOSCompOSE : public EOSPolicyInterface, public LogPolicy, public SupportsE
     };
 
     int ilo = 0;
-    int ihi = m_nt-1;
-    Real flo = f(ilo);
-    Real fhi = f(ihi);
-    while (flo*fhi>0) {
-      if (ilo == ihi - 1) {
-        break;
-      } else {
-        ilo += 1;
-        flo = f(ilo);
-      }
+    Real flo = f(0);
+    Real fhi = f(1);
+    while (flo*fhi > 0 && ilo < m_nt - 2) {
+      ilo += 1;
+      flo = fhi;
+      fhi = f(ilo + 1);
     }
+    int ihi = ilo + 1;
 
     if (flo*fhi>0.0 && (iv==ECLOGP || iv==ECLOGE)) {
       /*if (iv == ECLOGE) {
@@ -465,17 +480,6 @@ class EOSCompOSE : public EOSPolicyInterface, public LogPolicy, public SupportsE
                      "  fhigh = %20.17g\n", iv, var, n , Yq, imin, ilo, ihi, fmin, flo,
                      fhi);
       assert(flo*fhi <= 0);
-    }
-    while (ihi - ilo > 1) {
-      int ip = ilo + (ihi - ilo)/2;
-      Real fp = f(ip);
-      if (fp*flo <= 0) {
-        ihi = ip;
-        fhi = fp;
-      } else {
-        ilo = ip;
-        flo = fp;
-      }
     }
     assert(ihi - ilo == 1);
     Real lthi = m_log_t[ihi];

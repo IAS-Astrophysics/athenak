@@ -97,6 +97,10 @@ TaskStatus DynGRMHDPS<EOSPolicy, ErrorPolicy>::CalcFluxes(Driver *pdriver, int s
     return TaskStatus::complete;
   }
 
+  if (efl_params.enabled) {
+    this->EFLPrep();
+  }
+
   //------------------------------------------------------------------------------------
   // x1 direction
   {
@@ -134,6 +138,10 @@ TaskStatus DynGRMHDPS<EOSPolicy, ErrorPolicy>::CalcFluxes(Driver *pdriver, int s
                                              wl, wr, bl, br, bx, nh, ns, adm,
                                              flx, eyl, ezl);
       });
+
+    if (efl_params.enabled) {
+      this->template EFLDirection<0>();
+    }
 
     // Scalar fluxes (upwind from sign of mass flux)
     if (nvars > nhyd) {
@@ -187,6 +195,10 @@ TaskStatus DynGRMHDPS<EOSPolicy, ErrorPolicy>::CalcFluxes(Driver *pdriver, int s
                                              flx, eyl, ezl);
       });
 
+    if (efl_params.enabled) {
+      this->template EFLDirection<1>();
+    }
+
     if (nvars > nhyd) {
       par_for("dyngrflux_x2_scalars", DevExeSpace(),
         0, nmb1, kl, ku, jl, ju, is-1, ie+1,
@@ -235,6 +247,10 @@ TaskStatus DynGRMHDPS<EOSPolicy, ErrorPolicy>::CalcFluxes(Driver *pdriver, int s
                                              wl, wr, bl, br, bx, nh, ns, adm,
                                              flx, eyl, ezl);
       });
+
+    if (efl_params.enabled) {
+      this->template EFLDirection<2>();
+    }
 
     if (nvars > nhyd) {
       par_for("dyngrflux_x3_scalars", DevExeSpace(),
