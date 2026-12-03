@@ -237,6 +237,18 @@ class EOS : public EOSPolicy, public ErrorPolicy {
    }
   }
 
+  KOKKOS_INLINE_FUNCTION Real GetEntropyPerBaryon(Real n, Real T, Real *Y) const {
+    if constexpr (supports_entropy) {
+      return EOSPolicy::Entropy(n, T*code_units.TemperatureConversion(eos_units), Y);
+    } else {
+      return std::numeric_limits<Real>::quiet_NaN();
+    }
+  }
+
+  KOKKOS_INLINE_FUNCTION Real GetThermalKt(Real n, Real T, Real *Y) const {
+    return EOSPolicy::ThermalKt(n, T*code_units.TemperatureConversion(eos_units), Y);
+  }
+
   //! \fn Real GetEnthalpy(Real n, Real T, Real *Y)
   //  \brief Get the enthalpy per mass from the number density, temperature,
   //         and particle fractions.

@@ -197,6 +197,24 @@ class EOSCompOSE : public EOSPolicyInterface, public LogPolicy, public SupportsE
     return eval_at_nty(ECCS, n, T, Y[0]);
   }
 
+  KOKKOS_INLINE_FUNCTION Real ThermalKt(Real n, Real T, Real *Y) const {
+    assert (m_initialized);
+    int in, iy, it;
+    Real wn0, wn1, wy0, wy1, wt0, wt1;
+    weight_idx_ln(&wn0, &wn1, &in, log2_(n));
+    weight_idx_yq(&wy0, &wy1, &iy, Y[0]);
+    weight_idx_lt(&wt0, &wt1, &it, log2_(T));
+
+    auto plane = [=](int iv, int jt) {
+      return exp2_(wn0 * (wy0 * m_table(iv, in+0, iy+0, jt)  +
+                          wy1 * m_table(iv, in+0, iy+1, jt)) +
+                   wn1 * (wy0 * m_table(iv, in+1, iy+0, jt)  +
+                          wy1 * m_table(iv, in+1, iy+1, jt)));
+    };
+    return (plane(ECLOGP, it+1) - plane(ECLOGP, it)) /
+           (plane(ECLOGE, it+1) - plane(ECLOGE, it));
+  }
+
   /// Calculate the specific internal energy per unit mass
   KOKKOS_INLINE_FUNCTION Real SpecificInternalEnergy(Real n, Real T, Real *Y) const {
     return Energy(n, T, Y)/(mb*n) - 1;

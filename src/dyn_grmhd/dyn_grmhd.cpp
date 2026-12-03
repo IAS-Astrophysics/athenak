@@ -187,6 +187,40 @@ DynGRMHD::DynGRMHD(MeshBlockPack *pp, ParameterInput *pin) :
 
   fixed_evolution = pin->GetOrAddBoolean("mhd", "fixed", false);
 
+  efl_params = efl::ReadEFLParams(pin, "mhd");
+  if (efl_params.enabled) {
+    auto &indcs = pmy_pack->pmesh->mb_indcs;
+    efl_params.use_fofc = pin->GetOrAddBoolean("mhd", "fofc", false);
+    efl::ResolveEFLModes(&efl_params, efl_params.use_fofc, indcs.ng);
+    {
+      const auto &cdata = pmy_pack->pcoord->coord_data;
+      const bool excise_moving = cdata.bh_excise &&
+                                 (cdata.excision_scheme != ExcisionScheme::fixed);
+      efl::ResolveEFLSpacetime(&efl_params, pmy_pack->pz4c != nullptr,
+                               (pmy_pack->padm != nullptr) && pmy_pack->padm->is_dynamic,
+                               excise_moving);
+    }
+
+    if (sizeof(Real) < 8) {
+      std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
+                << std::endl << "EFL requires double precision: the entropy history "
+                << "differences and the fifth difference of the conserved variables "
+                << "cancel catastrophically in single precision." << std::endl;
+      std::exit(EXIT_FAILURE);
+    }
+    if (pmy_pack->pmesh->pzoom != nullptr) {
+      std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
+                << std::endl << "EFL and cyclic zoom cannot be used together: both "
+                << "append a trailing section to the restart file." << std::endl;
+      std::exit(EXIT_FAILURE);
+    }
+
+    efl_data.AllocateArrays(pmy_pack, efl_params.ho_scheme == efl::EFLHOScheme::cs5,
+                            efl_params.atm_halo, efl_params.cmax);
+    pbval_efl = new MeshBoundaryValuesCC(pmy_pack, pin, false);
+    pbval_efl->InitializeBuffers(1);
+  }
+
   // allocate memory for temperature
   {
     int nmb = std::max((pmy_pack->nmb_thispack), (pmy_pack->pmesh->nmb_maxperrank));
@@ -199,6 +233,14 @@ DynGRMHD::DynGRMHD(MeshBlockPack *pp, ParameterInput *pin) :
 }
 
 DynGRMHD::~DynGRMHD() {
+  delete pbval_efl;
+}
+
+DvceArray5D<Real> *DynGRMHD::EFLRingForAMR() {
+  if (efl_params.enabled && pmy_pack->pmesh->adaptive) {
+    return &efl_data.s;
+  }
+  return nullptr;
 }
 
 //----------------------------------------------------------------------------------------
@@ -315,16 +357,28 @@ void DynGRMHDPS<EOSPolicy, ErrorPolicy>::QueueDynGRMHDTasks() {
   // Run task list
   pnr->QueueTask(&MHD::CopyCons, pmhd, MHD_CopyU, "MHD_CopyU", Task_Run);
 
+  std::vector<TaskName> flux_deps = {MHD_CopyU};
+  if (efl_params.enabled) {
+    pnr->QueueTask(&DynGRMHD::EFLInitRecv, this, MHD_EFLIRecv, "MHD_EFLIRecv",
+                   Task_Start);
+    pnr->QueueTask(&DynGRMHDPS<EOSPolicy, ErrorPolicy>::UpdateEFL, this,
+                   MHD_EFL, "MHD_EFL", Task_Run, {MHD_CopyU});
+    pnr->QueueTask(&DynGRMHDPS<EOSPolicy, ErrorPolicy>::EFLRecvPrep, this,
+                   MHD_EFLRecv, "MHD_EFLRecv", Task_Run, {MHD_EFL});
+    pnr->QueueTask(&DynGRMHD::EFLClear, this, MHD_EFLClear, "MHD_EFLClear", Task_End);
+    flux_deps.push_back(MHD_EFLRecv);
+  }
+
   // Select which CalculateFlux function to add based on rsolver_method.
   // CalcFlux requires metric in flux - must happen before z4ctoadm updates the metric
   if (rsolver_method == DynGRMHD_RSolver::llf_dyngr) {
     pnr->QueueTask(
            &DynGRMHDPS<EOSPolicy, ErrorPolicy>::CalcFluxes<DynGRMHD_RSolver::llf_dyngr>,
-           this, MHD_Flux, "MHD_Flux", Task_Run, {MHD_CopyU});
+           this, MHD_Flux, "MHD_Flux", Task_Run, flux_deps);
   } else if (rsolver_method == DynGRMHD_RSolver::hlle_dyngr) {
     pnr->QueueTask(
            &DynGRMHDPS<EOSPolicy, ErrorPolicy>::CalcFluxes<DynGRMHD_RSolver::hlle_dyngr>,
-           this, MHD_Flux, "MHD_Flux", Task_Run, {MHD_CopyU});
+           this, MHD_Flux, "MHD_Flux", Task_Run, flux_deps);
   } else { // put more rsolvers here
     abort();
   }
@@ -649,6 +703,31 @@ TaskStatus DynGRMHD::SetTmunu(Driver *pdrive, int stage) {
 }
 
 //----------------------------------------------------------------------------------------
+
+TaskStatus DynGRMHD::EFLInitRecv(Driver *pdrive, int stage) {
+  if (fixed_evolution || stage != 1) {
+    return TaskStatus::complete;
+  }
+  return pbval_efl->InitRecv(1);
+}
+
+TaskStatus DynGRMHD::EFLClear(Driver *pdrive, int stage) {
+  if (fixed_evolution) {
+    return TaskStatus::complete;
+  }
+  if (stage == 1) {
+    TaskStatus tstat = pbval_efl->ClearSend();
+    if (tstat != TaskStatus::complete) return tstat;
+    tstat = pbval_efl->ClearRecv();
+    if (tstat != TaskStatus::complete) return tstat;
+  }
+  if (efl_params.diag && stage == pdrive->nexp_stages &&
+      (pmy_pack->pmesh->ncycle % pdrive->ndiag) == 0) {
+    efl_data.ReportCounters(pmy_pack->pmesh->ncycle);
+  }
+  return TaskStatus::complete;
+}
+
 //! \fn void DynGRMHD::SetADMVariables
 //! \brief
 

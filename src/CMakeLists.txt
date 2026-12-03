@@ -54,6 +54,10 @@ add_executable(
         dyn_grmhd/dyn_grmhd.cpp
         dyn_grmhd/dyn_grmhd_fluxes.cpp
         dyn_grmhd/dyn_grmhd_fofc.cpp
+        dyn_grmhd/efl/efl.cpp
+        dyn_grmhd/efl/dyn_grmhd_efl.cpp
+        dyn_grmhd/efl/efl_kernels.cpp
+        dyn_grmhd/efl/efl_kernels_mhd.cpp
 
         eos/eos.cpp
         eos/ideal_hyd.cpp
@@ -162,6 +166,8 @@ add_executable(
         pgen/unit_tests/eos_compose.cpp
         pgen/unit_tests/eos_transition.cpp
         pgen/unit_tests/gauss_legendre.cpp
+        pgen/unit_tests/efl_eigen_grhd.cpp
+        pgen/unit_tests/dyngr_frame.cpp
 
         radiation/radiation.cpp
         radiation/radiation_fluxes.cpp

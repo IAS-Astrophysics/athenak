@@ -13,6 +13,7 @@
 //! conserved flux and the two area-averaged EMF components.  The fluid arrays live in the
 //! MHD module, so the same split buffers allocated there are reused here.
 
+#include <algorithm>
 #include <iostream>
 
 #include "athena.hpp"
@@ -62,6 +63,64 @@ void SolveFaceDynGR(const PrimitiveSolverHydro<EOSPolicy, ErrorPolicy>& eos,
 }
 
 //----------------------------------------------------------------------------------------
+//! \fn EFLSaveMassFlux(), EFLCorrectScalarFluxes()
+//! \brief Keep the scalar fluxes consistent with the EFL-blended mass flux when the
+//! scalars carry the Riemann solver's flux (upwind_scalars = false). EFL blends only
+//! D, S_i and tau towards the high-order flux, so without this the species fluxes would
+//! still sum to the low-order mass flux at blended faces. The change of the mass flux,
+//! dF_D = F_D(blended) - F_D(LO), is added to each scalar weighted by its upwind
+//! (sign of the blended mass flux) mass fraction, normalized like in the upwind_scalars
+//! path. Faces EFL leaves alone have dF_D = 0 and keep the solver's scalar flux exactly.
+
+inline void EFLSaveMassFlux(DvceArray4D<Real> &fd_lo, const DvceArray5D<Real> &flx,
+                            const int nmb1, const int kl, const int ku, const int jl,
+                            const int ju, const int il, const int iu) {
+  // Grow-only buffer, large enough for the face arrays of every direction; the number
+  // of MeshBlocks changes with AMR.
+  if (fd_lo.extent_int(0) < flx.extent_int(0) ||
+      fd_lo.extent_int(1) < flx.extent_int(2) ||
+      fd_lo.extent_int(2) < flx.extent_int(3) ||
+      fd_lo.extent_int(3) < flx.extent_int(4)) {
+    Kokkos::realloc(fd_lo, std::max(fd_lo.extent_int(0), flx.extent_int(0)),
+                    std::max(fd_lo.extent_int(1), flx.extent_int(2)),
+                    std::max(fd_lo.extent_int(2), flx.extent_int(3)),
+                    std::max(fd_lo.extent_int(3), flx.extent_int(4)));
+  }
+  auto fd_lo_ = fd_lo;
+  par_for("efl_save_mass_flux", DevExeSpace(), 0, nmb1, kl, ku, jl, ju, il, iu,
+  KOKKOS_LAMBDA(int m, int k, int j, int i) {
+    fd_lo_(m, k, j, i) = flx(m, IDN, k, j, i);
+  });
+}
+
+template<class EOSPolicy, class ErrorPolicy>
+void EFLCorrectScalarFluxes(const PrimitiveSolverHydro<EOSPolicy, ErrorPolicy> &dyn_eos,
+                            const DvceArray4D<Real> &fd_lo, const DvceArray5D<Real> &flx,
+                            const DvceArray5D<Real> &wl, const DvceArray5D<Real> &wr,
+                            const int nhyd, const int nscal, const int nmb1,
+                            const int kl, const int ku, const int jl, const int ju,
+                            const int il, const int iu) {
+  auto dyn_eos_ = dyn_eos;
+  par_for("efl_scalar_flux", DevExeSpace(), 0, nmb1, kl, ku, jl, ju, il, iu,
+  KOKKOS_LAMBDA(int m, int k, int j, int i) {
+    const Real fdn = flx(m, IDN, k, j, i);
+    const Real dfd = fdn - fd_lo(m, k, j, i);
+    if (dfd == 0.0) {
+      return;
+    }
+    const bool upl = (fdn >= 0.0);
+    Real y[MAX_SPECIES];
+    for (int n = 0; n < nscal; ++n) {
+      y[n] = upl ? wl(m, nhyd + n, k, j, i) : wr(m, nhyd + n, k, j, i);
+    }
+    dyn_eos_.ps.GetEOS().NormalizeMassFractions(y);
+    for (int n = 0; n < nscal; ++n) {
+      flx(m, nhyd + n, k, j, i) += dfd*y[n];
+    }
+  });
+}
+
+//----------------------------------------------------------------------------------------
 //! \fn  void DynGRMHDPS::CalcFluxes
 //! \brief Calls reconstruction and Riemann solver functions to compute dynamical GRMHD
 //! fluxes.  Templated over the Riemann solver for better GPU performance.
@@ -97,6 +156,12 @@ TaskStatus DynGRMHDPS<EOSPolicy, ErrorPolicy>::CalcFluxes(Driver *pdriver, int s
   if (fixed_evolution) {
     return TaskStatus::complete;
   }
+
+  if (efl_params.enabled) {
+    this->EFLPrep();
+  }
+  // Scalars carry the solver's flux: follow the EFL mass-flux blend (see above).
+  const bool efl_scalars = efl_params.enabled && !upwind_scalars_ && (nvars > nhyd);
 
   //------------------------------------------------------------------------------------
   // x1 direction
@@ -135,6 +200,17 @@ TaskStatus DynGRMHDPS<EOSPolicy, ErrorPolicy>::CalcFluxes(Driver *pdriver, int s
                                              wl, wr, bl, br, bx, nh, ns, adm,
                                              flx, eyl, ezl);
       });
+
+    if (efl_params.enabled) {
+      if (efl_scalars) {
+        EFLSaveMassFlux(efl_fd_lo, flx1, nmb1, kl, ku, jl, ju, il, iu);
+      }
+      this->template EFLDirection<0>();
+      if (efl_scalars) {
+        EFLCorrectScalarFluxes(dyn_eos_, efl_fd_lo, flx1, wl_, wr_, nhyd, nvars - nhyd,
+                               nmb1, kl, ku, jl, ju, il, iu);
+      }
+    }
 
     // Scalar fluxes upwinded on the mass flux, only if upwind_scalars (else the
     // Riemann solver's flux stands). The upwind state gets the same mass-fraction
@@ -193,6 +269,17 @@ TaskStatus DynGRMHDPS<EOSPolicy, ErrorPolicy>::CalcFluxes(Driver *pdriver, int s
                                              flx, eyl, ezl);
       });
 
+    if (efl_params.enabled) {
+      if (efl_scalars) {
+        EFLSaveMassFlux(efl_fd_lo, flx2, nmb1, kl, ku, jl, ju, is-1, ie+1);
+      }
+      this->template EFLDirection<1>();
+      if (efl_scalars) {
+        EFLCorrectScalarFluxes(dyn_eos_, efl_fd_lo, flx2, wl_, wr_, nhyd, nvars - nhyd,
+                               nmb1, kl, ku, jl, ju, is-1, ie+1);
+      }
+    }
+
     // See the x1 block for why the upwind mass fractions are renormalized to sum(X)=1.
     if (upwind_scalars_ && nvars > nhyd) {
       par_for("dyngrflux_x2_scalars", DevExeSpace(),
@@ -245,6 +332,17 @@ TaskStatus DynGRMHDPS<EOSPolicy, ErrorPolicy>::CalcFluxes(Driver *pdriver, int s
                                              wl, wr, bl, br, bx, nh, ns, adm,
                                              flx, eyl, ezl);
       });
+
+    if (efl_params.enabled) {
+      if (efl_scalars) {
+        EFLSaveMassFlux(efl_fd_lo, flx3, nmb1, kl, ku, js-1, je+1, is-1, ie+1);
+      }
+      this->template EFLDirection<2>();
+      if (efl_scalars) {
+        EFLCorrectScalarFluxes(dyn_eos_, efl_fd_lo, flx3, wl_, wr_, nhyd, nvars - nhyd,
+                               nmb1, kl, ku, js-1, je+1, is-1, ie+1);
+      }
+    }
 
     // See the x1 block for why the upwind mass fractions are renormalized to sum(X)=1.
     if (upwind_scalars_ && nvars > nhyd) {

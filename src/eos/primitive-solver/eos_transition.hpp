@@ -188,6 +188,33 @@ class EOSTransition : public EOSPolicyInterface, public LogPolicy,
     return PressureSanitized(n, T, GuardMassFractions(Y, Y_fb));
   }
 
+  //--------------------------------------------------------------------------
+  // Thermal coefficient kt = (dP/de)_n, e = n mb (1 + eps) the energy density, used
+  // by the entropy flux limiter (EFL) for its characteristic high-order flux; the
+  // blended counterpart of EOSCompOSE::ThermalKt. Above the Helmholtz cutoff it is
+  // the compose value. Elsewhere it is a centered difference in T of the blended
+  // P and eps, so it includes the dw/dT (P_c - P_h) term from the T dependence of
+  // the transition weight. One-sided at the T bounds; NaN if the difference
+  // degenerates, which makes EFL keep the low-order flux at that face.
+  //--------------------------------------------------------------------------
+  KOKKOS_INLINE_FUNCTION Real ThermalKt(Real n, Real T, Real *Y) const {
+    Real yq;
+    if (InteriorYq(n, Y, yq)) { return compose_eos.ThermalKt(n, T, &yq); }
+    Real Y_fb[SCNVAR];
+    Real *Yn = GuardMassFractions(Y, Y_fb);
+    constexpr Real kRelStep = 1.0e-3;
+    const Real T_min = (n >= m_n_h0) ? compose_eos.min_T : min_T;
+    const Real T_c = Kokkos::fmin(Kokkos::fmax(T, T_min), max_T);
+    const Real T_lo = Kokkos::fmax(T_c*(1.0 - kRelStep), T_min);
+    const Real T_hi = Kokkos::fmin(T_c*(1.0 + kRelStep), max_T);
+    const Real de = n*mb*(SpecificInternalEnergySanitized(n, T_hi, Yn) -
+                          SpecificInternalEnergySanitized(n, T_lo, Yn));
+    if (!(de > 0.0)) {
+      return std::numeric_limits<Real>::quiet_NaN();
+    }
+    return (PressureSanitized(n, T_hi, Yn) - PressureSanitized(n, T_lo, Yn))/de;
+  }
+
   KOKKOS_INLINE_FUNCTION Real Entropy(Real n, Real T, Real *Y) const {
     Real yq;
     if (InteriorYq(n, Y, yq)) { return compose_eos.Entropy(n, T, &yq); }
