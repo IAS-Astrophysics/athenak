@@ -1571,6 +1571,13 @@ void BaseTypeOutput::ComputeDerivedVariable(std::string name, Mesh *pm) {
     i_dv += 3; // increment derived variable index
   }
 
+  if (name.compare("mhd_stability") == 0) {
+    if (derived_var.extent(4) <= 1)
+      Kokkos::realloc(derived_var, nmb_alloc, n_dv, n3, n2, n1);
+    pm->pmb_pack->pdyngr->StabilityCriteria(derived_var, i_dv);
+    i_dv += 9;
+  }
+
   // spherical coordinate radius r = sqrt(x^2 + y^2 + z^2) from cell centers
   if (name.compare("r_sph") == 0) {
     if (derived_var.extent(4) <= 1)

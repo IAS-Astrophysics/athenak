@@ -13,6 +13,7 @@
 #include <string>
 #include <vector>
 #include <algorithm>
+#include <limits>
 
 #include "athena.hpp"
 #include "globals.hpp"
@@ -26,6 +27,7 @@
 #include "radiation_m1/radiation_m1.hpp"
 #include "coordinates/adm.hpp"
 #include "coordinates/coordinates.hpp"
+#include "coordinates/cell_locations.hpp"
 #include "z4c/tmunu.hpp"
 #include "dyn_grmhd.hpp"
 #include "tasklist/numerical_relativity.hpp"
@@ -337,6 +339,107 @@ void DynGRMHDPS<EOSPolicy, ErrorPolicy>::ChemicalPotentials(DvceArray5D<Real> &d
     }
   });
   return;
+}
+
+template<class EOSPolicy, class ErrorPolicy>
+void DynGRMHDPS<EOSPolicy, ErrorPolicy>::StabilityCriteria(DvceArray5D<Real> &dv,
+                                                            int i_dv) {
+  auto &indcs = pmy_pack->pmesh->mb_indcs;
+  const int is = indcs.is, ie = indcs.ie;
+  const int js = indcs.js, je = indcs.je;
+  const int ks = indcs.ks, ke = indcs.ke;
+  const int nx1 = indcs.nx1, nx2 = indcs.nx2, nx3 = indcs.nx3;
+  const bool multi_d = pmy_pack->pmesh->multi_d;
+  const bool three_d = pmy_pack->pmesh->three_d;
+  const int jl = multi_d ? js - 1 : js, ju = multi_d ? je + 1 : je;
+  const int kl = three_d ? ks - 1 : ks, ku = three_d ? ke + 1 : ke;
+  const int nmb1 = pmy_pack->nmb_thispack - 1;
+
+  auto &size = pmy_pack->pmb->mb_size;
+  auto &w0_ = pmy_pack->pmhd->w0;
+  auto &temp_ = temperature;
+  const int nmhd = pmy_pack->pmhd->nmhd;
+  const int nscal = pmy_pack->pmhd->nscalars;
+  auto eos_ = eos.ps.GetEOS();
+  const Real mb = eos_.GetBaryonMass();
+  const Real nan = std::numeric_limits<Real>::quiet_NaN();
+  constexpr Real h = 1.0e-4;
+
+  par_for("dyngr_stability_thermo", DevExeSpace(), 0, nmb1, kl, ku, jl, ju, is-1, ie+1,
+  KOKKOS_LAMBDA(const int m, const int k, const int j, const int i) {
+    Real Y[MAX_SPECIES] = {0.0};
+    for (int s = 0; s < nscal; ++s) {
+      Y[s] = w0_(m, nmhd + s, k, j, i);
+    }
+    const Real nb = w0_(m, IDN, k, j, i)/mb;
+    const Real T = temp_(m, 0, k, j, i);
+    dv(m, i_dv + 0, k, j, i) = nb*mb*(1.0 + eos_.GetSpecificInternalEnergy(nb, T, Y));
+    dv(m, i_dv + 1, k, j, i) = eos_.GetEntropyPerBaryon(nb, T, Y);
+    dv(m, i_dv + 4, k, j, i) = eos_.GetTransitionWeight(nb, T);
+    if (!(nb > 0.0) || !(T > 0.0)) {
+      dv(m, i_dv + 2, k, j, i) = nan;
+      dv(m, i_dv + 3, k, j, i) = nan;
+      return;
+    }
+    const Real np = nb*(1.0 + h), nm = nb*(1.0 - h);
+    const Real tp = T*(1.0 + h), tm = T*(1.0 - h);
+    const Real dn = 2.0*h*nb, dt = 2.0*h*T;
+    const Real p0 = eos_.GetPressure(nb, T, Y);
+    const Real pn = (eos_.GetPressure(np, T, Y) - eos_.GetPressure(nm, T, Y))/dn;
+    const Real pt = (eos_.GetPressure(nb, tp, Y) - eos_.GetPressure(nb, tm, Y))/dt;
+    const Real sn = (eos_.GetEntropyPerBaryon(np, T, Y) -
+                     eos_.GetEntropyPerBaryon(nm, T, Y))/dn;
+    const Real st = (eos_.GetEntropyPerBaryon(nb, tp, Y) -
+                     eos_.GetEntropyPerBaryon(nb, tm, Y))/dt;
+    const Real en = mb*(np*(1.0 + eos_.GetSpecificInternalEnergy(np, T, Y)) -
+                        nm*(1.0 + eos_.GetSpecificInternalEnergy(nm, T, Y)))/dn;
+    const Real et = nb*mb*(eos_.GetSpecificInternalEnergy(nb, tp, Y) -
+                           eos_.GetSpecificInternalEnergy(nb, tm, Y))/dt;
+    dv(m, i_dv + 2, k, j, i) = nb/p0*(pn - pt*sn/st);
+    dv(m, i_dv + 3, k, j, i) = (en*pt - et*pn)/(sn*pt - st*pn);
+  });
+
+  par_for("dyngr_stability_criteria", DevExeSpace(), 0, nmb1, ks, ke, js, je, is, ie,
+  KOKKOS_LAMBDA(const int m, const int k, const int j, const int i) {
+    const Real x = CellCenterX(i - is, nx1, size.d_view(m).x1min, size.d_view(m).x1max);
+    const Real y = CellCenterX(j - js, nx2, size.d_view(m).x2min, size.d_view(m).x2max);
+    const Real z = CellCenterX(k - ks, nx3, size.d_view(m).x3min, size.d_view(m).x3max);
+    const Real r = sqrt(x*x + y*y + z*z);
+    const Real i2dx = 0.5/size.d_view(m).dx1;
+    const Real i2dy = 0.5/size.d_view(m).dx2;
+    const Real i2dz = 0.5/size.d_view(m).dx3;
+    Real g[3][3] = {{0.0}};
+    for (int q = 0; q < 3; ++q) {
+      const int iq = (q == 2) ? IPR : i_dv + q;
+      const DvceArray5D<Real> &f = (q == 2) ? w0_ : dv;
+      g[q][0] = (f(m, iq, k, j, i+1) - f(m, iq, k, j, i-1))*i2dx;
+      if (multi_d) {
+        g[q][1] = (f(m, iq, k, j+1, i) - f(m, iq, k, j-1, i))*i2dy;
+      }
+      if (three_d) {
+        g[q][2] = (f(m, iq, k+1, j, i) - f(m, iq, k-1, j, i))*i2dz;
+      }
+    }
+    if (!(r > 0.0)) {
+      for (int q = 5; q < 9; ++q) {
+        dv(m, i_dv + q, k, j, i) = nan;
+      }
+      return;
+    }
+    const Real de_dr = (x*g[0][0] + y*g[0][1] + z*g[0][2])/r;
+    const Real ds_dr = (x*g[1][0] + y*g[1][1] + z*g[1][2])/r;
+    const Real dp_dr = (x*g[2][0] + y*g[2][1] + z*g[2][2])/r;
+    const Real e = dv(m, i_dv + 0, k, j, i);
+    const Real p = w0_(m, IPR, k, j, i);
+    const Real gam1 = dv(m, i_dv + 2, k, j, i);
+    const Real deds = dv(m, i_dv + 3, k, j, i);
+    const Real a_s = deds*ds_dr/(e + p);
+    const Real a_l = de_dr/(e + p) - dp_dr/(gam1*p);
+    dv(m, i_dv + 5, k, j, i) = a_s;
+    dv(m, i_dv + 6, k, j, i) = a_l;
+    dv(m, i_dv + 7, k, j, i) = dp_dr/(e + p)*a_s;
+    dv(m, i_dv + 8, k, j, i) = dp_dr/(e + p)*a_l;
+  });
 }
 
 template<class EOSPolicy, class ErrorPolicy>

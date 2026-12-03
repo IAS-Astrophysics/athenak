@@ -115,6 +115,7 @@ class DynGRMHD {
   // electron-lepton chemical potentials in code units, evaluated from the
   // current w0 and temperature.
   virtual void ChemicalPotentials(DvceArray5D<Real> &dv, int i_dv) = 0;
+  virtual void StabilityCriteria(DvceArray5D<Real> &dv, int i_dv) = 0;
 
   // Rescale the mass-fraction species in u0 so that they sum to u0(IDN) exactly.
   void EnforceSpeciesSum(DvceArray5D<Real> &u, int il, int iu, int jl, int ju,
@@ -214,6 +215,7 @@ class DynGRMHDPS : public DynGRMHD {
                              const Real dt, DvceArray5D<Real> &u0, int nghost);
 
   virtual void ChemicalPotentials(DvceArray5D<Real> &dv, int i_dv);
+  virtual void StabilityCriteria(DvceArray5D<Real> &dv, int i_dv);
 
   virtual Primitive::UnitSystem GetCodeUnitSystem() {
     return eos.ps.GetEOSMutable().GetCodeUnitSystem();

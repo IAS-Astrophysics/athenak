@@ -217,6 +217,13 @@ BaseTypeOutput::BaseTypeOutput(ParameterInput *pin, Mesh *pm, OutputParameters o
        << std::endl;
     exit(EXIT_FAILURE);
   }
+  if ((ivar==180) && (pm->pmb_pack->pdyngr == nullptr)) {
+    std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__ << std::endl
+       << "Output of mhd_stability requested in <output> block '"
+       << out_params.block_name << "' but DynGRMHD object not constructed."
+       << std::endl;
+    exit(EXIT_FAILURE);
+  }
   if ((ivar==176) && (pm->pmb_pack->prhine == nullptr)) {
     std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__ << std::endl
        << "Output of rhine_aux requested in <output> block '"
@@ -568,6 +575,21 @@ BaseTypeOutput::BaseTypeOutput(ParameterInput *pin, Mesh *pm, OutputParameters o
       outvars.emplace_back("mu_b", i_derived + 0, &(derived_var));
       outvars.emplace_back("mu_q", i_derived + 1, &(derived_var));
       outvars.emplace_back("mu_le", i_derived + 2, &(derived_var));
+    }
+
+    if (variable.compare("mhd_stability") == 0) {
+      out_params.contains_derived = true;
+      out_params.n_derived += 9;
+      int i_derived = out_params.n_derived - 9;
+      outvars.emplace_back("stab_e", i_derived + 0, &(derived_var));
+      outvars.emplace_back("stab_s", i_derived + 1, &(derived_var));
+      outvars.emplace_back("stab_gamma1", i_derived + 2, &(derived_var));
+      outvars.emplace_back("stab_deds_P", i_derived + 3, &(derived_var));
+      outvars.emplace_back("stab_w", i_derived + 4, &(derived_var));
+      outvars.emplace_back("stab_A_S", i_derived + 5, &(derived_var));
+      outvars.emplace_back("stab_A_L", i_derived + 6, &(derived_var));
+      outvars.emplace_back("stab_N2_S", i_derived + 7, &(derived_var));
+      outvars.emplace_back("stab_N2_L", i_derived + 8, &(derived_var));
     }
 
     // hydro/mhd z-component of vorticity (useful in 2D)
