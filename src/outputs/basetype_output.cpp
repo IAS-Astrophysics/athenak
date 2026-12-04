@@ -88,7 +88,8 @@ BaseTypeOutput::BaseTypeOutput(ParameterInput *pin, Mesh *pm, OutputParameters o
     std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__ << std::endl
        << "Output of DynMHD variable requested in <output> block '"
        << out_params.block_name << "' but no DynMHD object has been constructed."
-       << std::endl << "Input file is likely missing a <adm> or <z4c>, and/or <mhd> block" << std::endl;
+       << std::endl << "Input file is likely missing a <adm> or <z4c>, and/or <mhd> block"
+       << std::endl;
     exit(EXIT_FAILURE);
   }
   if ((ivar==179) &&
@@ -195,7 +196,8 @@ BaseTypeOutput::BaseTypeOutput(ParameterInput *pin, Mesh *pm, OutputParameters o
   // it previously stopped at 166 and left rad_m1_J/H/n/fnu/e/absF to segfault instead.
   if (((ivar>=154) && (ivar<172)) || (ivar==178)) {
     if (pm->pmb_pack->pradm1 == nullptr) {
-      std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__ << std::endl
+      std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
+                << std::endl
          << "Output of radiation m1 variables requested in <output> block '"
          << out_params.block_name << "' but radiation M1 object not constructed."
          << std::endl << "Input file is likely missing corresponding block" << std::endl;
@@ -844,13 +846,14 @@ BaseTypeOutput::BaseTypeOutput(ParameterInput *pin, Mesh *pm, OutputParameters o
     }
   }
 
-  // radiation m1 lab number density
-  if (out_params.variable.compare("rad_m1_N") == 0 ||
-      out_params.variable.compare("rad_m1_moments") == 0) {
+  // radiation m1 lab number density (only evolved when there is more than one species)
+  if ((out_params.variable.compare("rad_m1_N") == 0 ||
+       out_params.variable.compare("rad_m1_moments") == 0) &&
+      pm->pmb_pack->pradm1->nvars > M1_N_IDX) {
     for (int nuidx = 0; nuidx < pm->pmb_pack->pradm1->nspecies; ++nuidx) {
       outvars.emplace_back(
           "N:" + std::to_string(nuidx),
-          radiationm1::CombinedIdx(nuidx, 4, pm->pmb_pack->pradm1->nvars),
+          radiationm1::CombinedIdx(nuidx, M1_N_IDX, pm->pmb_pack->pradm1->nvars),
           &(pm->pmb_pack->pradm1->u0));
     }
   }
@@ -1010,7 +1013,8 @@ BaseTypeOutput::BaseTypeOutput(ParameterInput *pin, Mesh *pm, OutputParameters o
       outvars.emplace_back("n:" + std::to_string(nuidx), nspec + nuidx, &(derived_var));
     }
     for (int nuidx = 0; nuidx < nspec; ++nuidx) {
-      outvars.emplace_back("chi:" + std::to_string(nuidx), 2*nspec + nuidx, &(derived_var));
+      outvars.emplace_back("chi:" + std::to_string(nuidx), 2*nspec + nuidx,
+                           &(derived_var));
     }
   }
 

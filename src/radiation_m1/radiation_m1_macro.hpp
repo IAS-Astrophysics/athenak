@@ -1,5 +1,5 @@
-#ifndef RADIATION_M1_MACRO_HPP
-#define RADIATION_M1_MACRO_HPP
+#ifndef RADIATION_M1_RADIATION_M1_MACRO_HPP_
+#define RADIATION_M1_RADIATION_M1_MACRO_HPP_
 
 //========================================================================================
 // AthenaXXX astrophysical plasma code
@@ -30,4 +30,4 @@
   DO(Primitive::EOSTransition<Primitive::NormalLogs>,          \
      Primitive::ResetFloorTransition)
 
-#endif // RADIATION_M1_MACRO_HPP
+#endif  // RADIATION_M1_RADIATION_M1_MACRO_HPP_

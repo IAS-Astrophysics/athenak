@@ -168,6 +168,7 @@ add_executable(
         pgen/unit_tests/gauss_legendre.cpp
         pgen/unit_tests/efl_eigen_grhd.cpp
         pgen/unit_tests/dyngr_frame.cpp
+        pgen/unit_tests/rad_m1_core.cpp
 
         radiation/radiation.cpp
         radiation/radiation_fluxes.cpp

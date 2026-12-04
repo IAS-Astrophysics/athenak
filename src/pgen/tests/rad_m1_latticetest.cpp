@@ -9,6 +9,9 @@
 // C++ headers
 
 // Athena++ headers
+#include <cstdio>
+#include <iostream>
+
 #include "athena.hpp"
 #include "coordinates/adm.hpp"
 #include "mesh/mesh.hpp"
@@ -23,8 +26,6 @@
 
 void ProblemGenerator::RadiationM1LatticeTest(ParameterInput *pin,
                                               const bool restart) {
-  if (restart) return;
-
   MeshBlockPack *pmbp = pmy_mesh_->pmb_pack;
 
   if (pmbp->pradm1 == nullptr) {
@@ -53,7 +54,12 @@ void ProblemGenerator::RadiationM1LatticeTest(ParameterInput *pin,
     exit(EXIT_FAILURE);
   }
 
-  pmbp->pradm1->toy_opacity_fn = radiationm1::ToyOpacity{radiationm1::ToyOpacityModel::Lattice};
+  pmbp->pradm1->toy_opacity_fn =
+      radiationm1::ToyOpacity{radiationm1::ToyOpacityModel::Lattice};
+
+  // The toy opacity model is not stored in the restart file, so it must be set
+  // again on restart before returning.
+  if (restart) return;
 
   // capture variables for kernel
   auto &indcs = pmy_mesh_->mb_indcs;

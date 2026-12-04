@@ -94,6 +94,7 @@ class ProblemGenerator {
   void GaussLegendre(ParameterInput *pin, const bool restart);
   void EFLEigenGRHD(ParameterInput *pin, const bool restart);
   void DynGRFrame(ParameterInput *pin, const bool restart);
+  void RadM1Core(ParameterInput *pin, const bool restart);
 
   // Generic error output function (using difference u0-u1)
   void OutputErrors(ParameterInput *pin, Mesh *pm);
