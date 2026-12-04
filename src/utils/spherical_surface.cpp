@@ -88,11 +88,6 @@ SphericalSurface::SphericalSurface(MeshBlockPack *pmy_pack, int ntheta,
   Kokkos::realloc(interp_indcs, npoints, 4);
   Kokkos::realloc(interp_wghts, npoints, 2 * ng, 3);
 
-  // stamp of the mesh the indices below are computed against
-  MeshRefinement *pmr = pmy_pack->pmesh->pmr;
-  amr_nmb_created = (pmr == nullptr) ? 0 : pmr->nmb_created;
-  amr_nmb_deleted = (pmr == nullptr) ? 0 : pmr->nmb_deleted;
-
   InitializeAngleAndWeights();
   InitializeRadius();
   SetInterpolationIndices();
@@ -200,6 +195,12 @@ bool SphericalSurface::SetCenter(Real xc_new, Real yc_new, Real zc_new) {
 //         interpolation onto the sphere
 
 void SphericalSurface::SetInterpolationIndices() {
+  // record the mesh these indices are built against, so that every caller (constructor,
+  // SetCenter, UpdateInterpolationOnMeshChange) keeps the AMR stamp up to date
+  MeshRefinement *pmr = pmy_pack->pmesh->pmr;
+  amr_nmb_created = (pmr == nullptr) ? 0 : pmr->nmb_created;
+  amr_nmb_deleted = (pmr == nullptr) ? 0 : pmr->nmb_deleted;
+
   auto &size = pmy_pack->pmb->mb_size;
   int nmb = pmy_pack->nmb_thispack;
   auto &rcoord = cart_pos;
@@ -252,8 +253,6 @@ void SphericalSurface::UpdateInterpolationOnMeshChange() {
   if (pmr == nullptr) return;
   if (pmr->nmb_created == amr_nmb_created && pmr->nmb_deleted == amr_nmb_deleted) return;
 
-  amr_nmb_created = pmr->nmb_created;
-  amr_nmb_deleted = pmr->nmb_deleted;
   SetInterpolationIndices();
   SetInterpolationWeights();
 

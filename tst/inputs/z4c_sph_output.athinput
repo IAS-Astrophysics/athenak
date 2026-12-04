@@ -1,0 +1,116 @@
+# AthenaK input file for the SphericalSurface (file_type = sph) output MPI test
+# A boosted puncture on a small statically refined mesh, stopped at cycle 0 so that the
+# field data are independent of the domain decomposition.
+
+<comment>
+problem   = sph output consistency between 1 and N MPI ranks
+reference =
+
+<job>
+basename  = z4c_sph   # problem ID: basename of output filenames
+
+<mesh>
+nghost    = 4         # Number of ghost cells
+nx1       = 32        # Number of zones in X1-direction
+x1min     = -8        # minimum value of X1
+x1max     = 8         # maximum value of X1
+ix1_bc    = outflow   # inner-X1 boundary flag
+ox1_bc    = outflow   # outer-X1 boundary flag
+
+nx2       = 32        # Number of zones in X2-direction
+x2min     = -8        # minimum value of X2
+x2max     = 8         # maximum value of X2
+ix2_bc    = outflow   # inner-X2 boundary flag
+ox2_bc    = outflow   # outer-X2 boundary flag
+
+nx3       = 32        # Number of zones in X3-direction
+x3min     = -8        # minimum value of X3
+x3max     = 8         # maximum value of X3
+ix3_bc    = outflow   # inner-X3 boundary flag
+ox3_bc    = outflow   # outer-X3 boundary flag
+
+<meshblock>
+nx1       = 8         # Number of cells in each MeshBlock, X1-dir
+nx2       = 8         # Number of cells in each MeshBlock, X2-dir
+nx3       = 8         # Number of cells in each MeshBlock, X3-dir
+
+<mesh_refinement>
+refinement       = static    # surfaces cross MeshBlocks on several levels
+
+<refined_region1>
+level = 1
+x1min = -4
+x1max = 4
+x2min = -4
+x2max = 4
+x3min = -4
+x3max = 4
+
+<refined_region2>
+level = 2
+x1min = -2
+x1max = 2
+x2min = -2
+x2max = 2
+x3min = -2
+x3max = 2
+
+<time>
+evolution  = dynamic    # dynamic/kinematic/static
+integrator = rk4        # time integration algorithm
+cfl_number = 0.4        # The Courant, Friedrichs, & Lewy (CFL) Number
+nlim       = 0          # cycle limit: only the initial data are written
+tlim       = 1          # time limit
+ndiag      = 1          # cycles between diagostic output
+
+<z4c>
+lapse_harmonic  = 0.0   # Harmonic lapse parameter mu_L
+lapse_oplog     = 2.0   # 1+log lapse parameter
+shift_eta       = 2.0   # Shift damping term
+diss            = 0.1   # Kreiss-Oliger dissipation parameter
+chi_div_floor   = 0.00001
+damp_kappa1     = 0.02  # Constraint damping factor 1
+damp_kappa2     = 0.00
+
+# Puncture tracker, used as the center of the sph outputs with center_tracker = 0
+co_0_type       = BH
+co_0_x          = 0.0
+co_0_y          = 0.0
+co_0_z          = 0.0
+co_0_mass       = 1.0
+
+<problem>
+pgen_name = z4c_boosted_puncture
+punc_ADM_mass = 1.0
+punc_velocity_x1 = 0.5
+
+# single variable on an explicit list of radii
+<output1>
+file_type      = sph
+variable       = z4c_alpha
+dt             = 1.0
+radii          = 0.7, 2.3, 5.1
+ntheta         = 9
+nphi           = 16
+center_tracker = -1
+xc             = 0.0
+yc             = 0.0
+zc             = 0.0
+
+# group of variables on log-spaced radii with a cell centered uniform theta grid
+<output2>
+file_type       = sph
+variable        = adm
+dt              = 1.0
+nradii          = 3
+r_min           = 1.1
+r_max           = 4.3
+r_spacing       = log
+ntheta          = 8
+nphi            = 12
+theta_spacing   = uniform_theta
+theta_centering = cell
+center_tracker  = -1
+xc              = 0.0
+yc              = 0.0
+zc              = 0.0
