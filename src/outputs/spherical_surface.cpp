@@ -11,6 +11,11 @@
 //!   ntheta, nphi, theta_spacing, theta_centering        angular grid, see
 //!                                                       ParseAngleOptions
 //!   xc, yc, zc                                          center of the surfaces
+//!   center_tracker                                      index of a compact object
+//!                                                       tracker to follow, or -1
+//!                                                       (default) for a fixed center.
+//!                                                       xc/yc/zc are then an offset
+//!                                                       from the tracked position.
 //!   weights                                             write the surface element of
 //!                                                       each point (default true)
 //!
@@ -25,6 +30,7 @@
 #include <cmath>
 #include <cstdio>  // snprintf
 #include <fstream>
+#include <iomanip>
 #include <iostream>
 #include <sstream>
 #include <string>
@@ -35,6 +41,8 @@
 #include "mesh/mesh.hpp"
 #include "parameter_input.hpp"
 #include "outputs.hpp"
+#include "z4c/z4c.hpp"
+#include "z4c/compact_object_tracker.hpp"
 
 namespace {
 //! \fn std::vector<Real> ParseRadii(ParameterInput *pin, const OutputParameters &op)
@@ -192,6 +200,27 @@ SphericalSurfaceOutput::SphericalSurfaceOutput(ParameterInput *pin, Mesh *pm,
   Real xc = pin->GetOrAddReal(op.block_name, "xc", 0.0);
   Real yc = pin->GetOrAddReal(op.block_name, "yc", 0.0);
   Real zc = pin->GetOrAddReal(op.block_name, "zc", 0.0);
+  center_tracker = pin->GetOrAddInteger(op.block_name, "center_tracker", -1);
+  xc_off = xc;
+  yc_off = yc;
+  zc_off = zc;
+  if (center_tracker >= 0) {
+    z4c::Z4c *pz4c = pm->pmb_pack->pz4c;
+    if (pz4c == nullptr) {
+      std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
+                << std::endl << "center_tracker = " << center_tracker
+                << " in output block '" << op.block_name
+                << "' requires z4c, which is not enabled" << std::endl;
+      exit(EXIT_FAILURE);
+    }
+    if (static_cast<std::size_t>(center_tracker) >= pz4c->ptracker.size()) {
+      std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
+                << std::endl << "center_tracker = " << center_tracker
+                << " in output block '" << op.block_name << "' is out of range for "
+                << pz4c->ptracker.size() << " compact object tracker(s)" << std::endl;
+      exit(EXIT_FAILURE);
+    }
+  }
   // the quadrature weights are only useful when integrating over the surface, so they
   // can be switched off if not needed
   dump_weights = pin->GetOrAddBoolean(op.block_name, "weights", true);
@@ -201,37 +230,75 @@ SphericalSurfaceOutput::SphericalSurfaceOutput(ParameterInput *pin, Mesh *pm,
 SphericalSurfaceOutput::~SphericalSurfaceOutput() { delete psurf; }
 
 void SphericalSurfaceOutput::LoadOutputData(Mesh *pm) {
-  // If AMR is enabled we need to reset the CartesianGrid
-  if (pm->adaptive) {
-    psurf->SetInterpolationIndices();
-    psurf->SetInterpolationWeights();
+  if (center_tracker >= 0) {
+    CompactObjectTracker *pt = pm->pmb_pack->pz4c->ptracker[center_tracker].get();
+    psurf->SetCenter(pt->GetPos(0) + xc_off, pt->GetPos(1) + yc_off,
+                     pt->GetPos(2) + zc_off);
   }
 
-  int nout_vars = outvars.size();
-  Kokkos::realloc(outarray, nout_vars, 1, 1, 1, psurf->npoints);
-
-  // Calculate derived variables, if required
   if (out_params.contains_derived) {
     ComputeDerivedVariable(out_params.variable, pm);
   }
 
+  int nout_vars = outvars.size();
+  int npoints = psurf->npoints;
+  std::vector<int> own_idx;
+  std::vector<Real> own_vals;
   for (int n = 0; n < nout_vars; ++n) {
     psurf->InterpolateToSphere(outvars[n].data_index, *(outvars[n].data_ptr));
-    auto v_slice = Kokkos::subview(outarray, n, 0, 0, 0, Kokkos::ALL);
-    Kokkos::deep_copy(v_slice, psurf->interp_vals.h_view);
+    if (n == 0) {
+      auto &iindcs = psurf->interp_indcs.h_view;
+      for (int p = 0; p < npoints; ++p) {
+        if (iindcs(p, 0) != -1) own_idx.push_back(p);
+      }
+      own_vals.resize(own_idx.size() * nout_vars);
+    }
+    auto &ivals = psurf->interp_vals.h_view;
+    for (std::size_t k = 0; k < own_idx.size(); ++k) {
+      own_vals[k * nout_vars + n] = ivals(own_idx[k]);
+    }
   }
-#if MPI_PARALLEL_ENABLED
-  // Note that InterpolateToSphere will set zero values for points not owned by
-  // current rank
-  int count = nout_vars * psurf->npoints;
+
+  // each point is owned by exactly one rank, so gather only owned points on rank 0
   if (0 == global_variable::my_rank) {
-    MPI_Reduce(MPI_IN_PLACE, outarray.data(), count, MPI_ATHENA_REAL, MPI_SUM,
-               0, MPI_COMM_WORLD);
-  } else {
-    MPI_Reduce(outarray.data(), outarray.data(), count, MPI_ATHENA_REAL,
-               MPI_SUM, 0, MPI_COMM_WORLD);
+    Kokkos::realloc(outarray, nout_vars, 1, 1, 1, npoints);
+    Kokkos::deep_copy(outarray, 0.0);
   }
+  int nown = static_cast<int>(own_idx.size());
+#if MPI_PARALLEL_ENABLED
+  int nranks = global_variable::nranks;
+  std::vector<int> counts(nranks, 0), displs(nranks, 0);
+  MPI_Gather(&nown, 1, MPI_INT, counts.data(), 1, MPI_INT, 0, MPI_COMM_WORLD);
+  int ntot = 0;
+  if (0 == global_variable::my_rank) {
+    for (int r = 0; r < nranks; ++r) {
+      displs[r] = ntot;
+      ntot += counts[r];
+    }
+  }
+  std::vector<int> all_idx(ntot);
+  std::vector<Real> all_vals(static_cast<std::size_t>(ntot) * nout_vars);
+  MPI_Gatherv(own_idx.data(), nown, MPI_INT, all_idx.data(), counts.data(),
+              displs.data(), MPI_INT, 0, MPI_COMM_WORLD);
+  MPI_Datatype point_type;
+  MPI_Type_contiguous(nout_vars, MPI_ATHENA_REAL, &point_type);
+  MPI_Type_commit(&point_type);
+  MPI_Gatherv(own_vals.data(), nown, point_type, all_vals.data(), counts.data(),
+              displs.data(), point_type, 0, MPI_COMM_WORLD);
+  MPI_Type_free(&point_type);
+#else
+  int ntot = nown;
+  std::vector<int> &all_idx = own_idx;
+  std::vector<Real> &all_vals = own_vals;
 #endif
+  if (0 == global_variable::my_rank) {
+    for (int k = 0; k < ntot; ++k) {
+      for (int n = 0; n < nout_vars; ++n) {
+        outarray(n, 0, 0, 0, all_idx[k]) = all_vals[static_cast<std::size_t>(k) *
+                                                    nout_vars + n];
+      }
+    }
+  }
 }
 
 void SphericalSurfaceOutput::WriteOutputFile(Mesh *pm, ParameterInput *pin) {
@@ -260,11 +327,14 @@ void SphericalSurfaceOutput::WriteOutputFile(Mesh *pm, ParameterInput *pin) {
     std::ofstream ofile(fname, std::ios::binary);
 
     ofile << "# vtk DataFile Version 3.0" << std::endl;
+    const std::streamsize hdr_prec = ofile.precision();
     ofile << "# AthenaK data at time=" << pm->time
           << " cycle=" << pm->ncycle << " nradii=" << nradii
           << " rmin=" << psurf->radii.h_view(0)
           << " rmax=" << psurf->radii.h_view(nradii-1)
-          << " xc=" << psurf->xc << " yc=" << psurf->yc << " zc=" << psurf->zc
+          << " xc=" << std::setprecision(17) << psurf->xc
+          << " yc=" << psurf->yc << " zc=" << psurf->zc
+          << std::setprecision(hdr_prec)
           << " theta_spacing=" << SpacingName(psurf->theta_spacing)
           << " theta_centering=" << CenteringName(psurf->theta_centering)
           << std::endl;
@@ -275,20 +345,23 @@ void SphericalSurfaceOutput::WriteOutputFile(Mesh *pm, ParameterInput *pin) {
           << " " << psurf->nphi << std::endl;
     ofile << "POINTS " << psurf->npoints << " float\n";
 
-    for (int i = 0; i < psurf->nangles; ++i) {
-      for (int r = 0; r < nradii; ++r) {
-        float dline[3] = {static_cast<float>(psurf->radii.h_view(r)),
-                          static_cast<float>(psurf->polar_pos.h_view(i, 0)),
-                          static_cast<float>(psurf->polar_pos.h_view(i, 1))};
-        if (!big_end) {
-          Swap4Bytes(&dline[0]);
-          Swap4Bytes(&dline[1]);
-          Swap4Bytes(&dline[2]);
-        }
+    std::vector<float> buf(3 * static_cast<std::size_t>(psurf->npoints));
+    auto write_buf = [&](std::size_t count) {
+      if (!big_end) {
+        for (std::size_t k = 0; k < count; ++k) Swap4Bytes(&buf[k]);
+      }
+      ofile.write(reinterpret_cast<char *>(buf.data()), count * sizeof(float));
+    };
 
-        ofile.write(reinterpret_cast<char *>(&dline[0]), 3 * sizeof(float));
+    for (int i = 0; i < nangles; ++i) {
+      for (int r = 0; r < nradii; ++r) {
+        std::size_t k = 3 * (static_cast<std::size_t>(i) * nradii + r);
+        buf[k] = static_cast<float>(psurf->radii.h_view(r));
+        buf[k + 1] = static_cast<float>(psurf->polar_pos.h_view(i, 0));
+        buf[k + 2] = static_cast<float>(psurf->polar_pos.h_view(i, 1));
       }
     }
+    write_buf(3 * static_cast<std::size_t>(psurf->npoints));
 
     float t = static_cast<float>(pm->time);
     if (!big_end) {
@@ -320,32 +393,27 @@ void SphericalSurfaceOutput::WriteOutputFile(Mesh *pm, ParameterInput *pin) {
     if (dump_weights) {
       ofile << "\nSCALARS weights float 1" << std::endl;
       ofile << "LOOKUP_TABLE default" << std::endl;
-      for (int i = 0; i < psurf->nangles; ++i) {
+      for (int i = 0; i < nangles; ++i) {
         for (int r = 0; r < nradii; ++r) {
           Real rad = psurf->radii.h_view(r);
-          // int_weights is the solid angle of the point, r^2*dOmega its surface element
-          float d = rad * rad * psurf->int_weights.h_view(i);
-          if (!big_end) {
-            Swap4Bytes(&d);
-          }
-          ofile.write(reinterpret_cast<char *>(&d), sizeof(float));
+          buf[static_cast<std::size_t>(i) * nradii + r] =
+              rad * rad * psurf->int_weights.h_view(i);
         }
       }
+      write_buf(psurf->npoints);
     }
 
     int nout_vars = outvars.size();
     for (int n = 0; n < nout_vars; ++n) {
       ofile << "\nSCALARS " << outvars[n].label << " float 1" << std::endl;
       ofile << "LOOKUP_TABLE default" << std::endl;
-      for (int i = 0; i < psurf->nangles; ++i) {
-        for (int r = 0; r < nradii; ++r) {
-          float d = outarray(n, 0, 0, 0, r*nangles + i);
-          if (!big_end) {
-            Swap4Bytes(&d);
-          }
-          ofile.write(reinterpret_cast<char *>(&d), sizeof(float));
+      for (int r = 0; r < nradii; ++r) {
+        for (int i = 0; i < nangles; ++i) {
+          buf[static_cast<std::size_t>(i) * nradii + r] =
+              static_cast<float>(outarray(n, 0, 0, 0, r * nangles + i));
         }
       }
+      write_buf(psurf->npoints);
     }
 
 #if MPI_PARALLEL_ENABLED

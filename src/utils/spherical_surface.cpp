@@ -88,11 +88,6 @@ SphericalSurface::SphericalSurface(MeshBlockPack *pmy_pack, int ntheta,
   Kokkos::realloc(interp_indcs, npoints, 4);
   Kokkos::realloc(interp_wghts, npoints, 2 * ng, 3);
 
-  // stamp of the mesh the indices below are computed against
-  MeshRefinement *pmr = pmy_pack->pmesh->pmr;
-  amr_nmb_created = (pmr == nullptr) ? 0 : pmr->nmb_created;
-  amr_nmb_deleted = (pmr == nullptr) ? 0 : pmr->nmb_deleted;
-
   InitializeAngleAndWeights();
   InitializeRadius();
   SetInterpolationIndices();
@@ -176,61 +171,68 @@ void SphericalSurface::InitializeRadius() {
 }
 
 //----------------------------------------------------------------------------------------
+//! \fn bool SphericalSurface::SetCenter
+//! \brief move the center of the surfaces to (xc_new,yc_new,zc_new)
+
+bool SphericalSurface::SetCenter(Real xc_new, Real yc_new, Real zc_new) {
+  if (xc_new == xc && yc_new == yc && zc_new == zc) return false;
+
+  xc = xc_new;
+  yc = yc_new;
+  zc = zc_new;
+
+  InitializeRadius();
+  SetInterpolationIndices();
+  SetInterpolationWeights();
+
+  return true;
+}
+
+//----------------------------------------------------------------------------------------
 //! \fn void SphericalSurface::SetInterpolationIndices
 //! \brief determine which MeshBlocks and MeshBlock zones therein that will be
 //! used in
 //         interpolation onto the sphere
 
 void SphericalSurface::SetInterpolationIndices() {
-  auto &size = pmy_pack->pmb->mb_size;
+  // record the mesh these indices are built against, so that every caller (constructor,
+  // SetCenter, UpdateInterpolationOnMeshChange) keeps the AMR stamp up to date
+  MeshRefinement *pmr = pmy_pack->pmesh->pmr;
+  amr_nmb_created = (pmr == nullptr) ? 0 : pmr->nmb_created;
+  amr_nmb_deleted = (pmr == nullptr) ? 0 : pmr->nmb_deleted;
 
-  int nmb1 = pmy_pack->nmb_thispack - 1;
-  int nang1 = npoints - 1;
+  auto &size = pmy_pack->pmb->mb_size;
+  int nmb = pmy_pack->nmb_thispack;
   auto &rcoord = cart_pos;
   auto &iindcs = interp_indcs;
-  for (int n = 0; n <= nang1; ++n) {
-    // indices default to -1 if angle does not reside in this MeshBlockPack
-    iindcs.h_view(n, 0) = -1;
-    iindcs.h_view(n, 1) = -1;
-    iindcs.h_view(n, 2) = -1;
-    iindcs.h_view(n, 3) = -1;
-    for (int m = 0; m <= nmb1; ++m) {
-      // extract MeshBlock bounds
-      Real &x1min = size.h_view(m).x1min;
-      Real &x1max = size.h_view(m).x1max;
-      Real &x2min = size.h_view(m).x2min;
-      Real &x2max = size.h_view(m).x2max;
-      Real &x3min = size.h_view(m).x3min;
-      Real &x3max = size.h_view(m).x3max;
-
-      // extract MeshBlock grid cell spacings
-      Real &dx1 = size.h_view(m).dx1;
-      Real &dx2 = size.h_view(m).dx2;
-      Real &dx3 = size.h_view(m).dx3;
-
-      // save MeshBlock and zone indicies for nearest position to spherical
-      // patch center if this angle position resides in this MeshBlock
-      if ((rcoord.h_view(n, 0) >= x1min && rcoord.h_view(n, 0) < x1max) &&
-          (rcoord.h_view(n, 1) >= x2min && rcoord.h_view(n, 1) < x2max) &&
-          (rcoord.h_view(n, 2) >= x3min && rcoord.h_view(n, 2) < x3max)) {
-        iindcs.h_view(n, 0) = m;
-        iindcs.h_view(n, 1) = static_cast<int>(
-            std::floor((rcoord.h_view(n, 0) - (x1min + dx1 / 2.0)) / dx1));
-        iindcs.h_view(n, 2) = static_cast<int>(
-            std::floor((rcoord.h_view(n, 1) - (x2min + dx2 / 2.0)) / dx2));
-        iindcs.h_view(n, 3) = static_cast<int>(
-            std::floor((rcoord.h_view(n, 2) - (x3min + dx3 / 2.0)) / dx3));
-        // MeshBlock bounds half-open; no other block can own this points
+  par_for("sph_indcs", DevExeSpace(), 0, npoints - 1, KOKKOS_LAMBDA(int n) {
+    Real x = rcoord.d_view(n, 0);
+    Real y = rcoord.d_view(n, 1);
+    Real z = rcoord.d_view(n, 2);
+    iindcs.d_view(n, 0) = -1;
+    iindcs.d_view(n, 1) = -1;
+    iindcs.d_view(n, 2) = -1;
+    iindcs.d_view(n, 3) = -1;
+    for (int m = 0; m < nmb; ++m) {
+      Real x1min = size.d_view(m).x1min, x1max = size.d_view(m).x1max;
+      Real x2min = size.d_view(m).x2min, x2max = size.d_view(m).x2max;
+      Real x3min = size.d_view(m).x3min, x3max = size.d_view(m).x3max;
+      if (x >= x1min && x < x1max && y >= x2min && y < x2max &&
+          z >= x3min && z < x3max) {
+        Real dx1 = size.d_view(m).dx1;
+        Real dx2 = size.d_view(m).dx2;
+        Real dx3 = size.d_view(m).dx3;
+        iindcs.d_view(n, 0) = m;
+        iindcs.d_view(n, 1) = static_cast<int>(floor((x - (x1min + dx1 / 2.0)) / dx1));
+        iindcs.d_view(n, 2) = static_cast<int>(floor((y - (x2min + dx2 / 2.0)) / dx2));
+        iindcs.d_view(n, 3) = static_cast<int>(floor((z - (x3min + dx3 / 2.0)) / dx3));
         break;
       }
     }
-  }
+  });
 
-  // sync dual arrays
-  interp_indcs.template modify<HostMemSpace>();
-  interp_indcs.template sync<DevExeSpace>();
-
-  return;
+  interp_indcs.template modify<DevExeSpace>();
+  interp_indcs.template sync<HostMemSpace>();
 }
 
 //----------------------------------------------------------------------------------------
@@ -251,8 +253,6 @@ void SphericalSurface::UpdateInterpolationOnMeshChange() {
   if (pmr == nullptr) return;
   if (pmr->nmb_created == amr_nmb_created && pmr->nmb_deleted == amr_nmb_deleted) return;
 
-  amr_nmb_created = pmr->nmb_created;
-  amr_nmb_deleted = pmr->nmb_deleted;
   SetInterpolationIndices();
   SetInterpolationWeights();
 
@@ -266,70 +266,53 @@ void SphericalSurface::UpdateInterpolationOnMeshChange() {
 void SphericalSurface::SetInterpolationWeights() {
   auto &indcs = pmy_pack->pmesh->mb_indcs;
   auto &size = pmy_pack->pmb->mb_size;
-  int &ng = indcs.ng;
-
+  int ng = indcs.ng;
+  int nx1 = indcs.nx1, nx2 = indcs.nx2, nx3 = indcs.nx3;
+  auto &rcoord = cart_pos;
   auto &iindcs = interp_indcs;
   auto &iwghts = interp_wghts;
-  for (int n = 0; n < npoints; ++n) {
-    // extract indices
-    int &ii0 = iindcs.h_view(n, 0);
-    int &ii1 = iindcs.h_view(n, 1);
-    int &ii2 = iindcs.h_view(n, 2);
-    int &ii3 = iindcs.h_view(n, 3);
-
-    if (ii0 == -1) {  // angle not on this rank
+  par_for("sph_wghts", DevExeSpace(), 0, npoints - 1, KOKKOS_LAMBDA(int n) {
+    int ii0 = iindcs.d_view(n, 0);
+    if (ii0 == -1) {
       for (int i = 0; i < 2 * ng; ++i) {
-        iwghts.h_view(n, i, 0) = 0.0;
-        iwghts.h_view(n, i, 1) = 0.0;
-        iwghts.h_view(n, i, 2) = 0.0;
+        iwghts.d_view(n, i, 0) = 0.0;
+        iwghts.d_view(n, i, 1) = 0.0;
+        iwghts.d_view(n, i, 2) = 0.0;
       }
-    } else {
-      // extract spherical grid positions
-      Real &x0 = cart_pos.h_view(n, 0);
-      Real &y0 = cart_pos.h_view(n, 1);
-      Real &z0 = cart_pos.h_view(n, 2);
-
-      // extract MeshBlock bounds
-      Real &x1min = size.h_view(ii0).x1min;
-      Real &x1max = size.h_view(ii0).x1max;
-      Real &x2min = size.h_view(ii0).x2min;
-      Real &x2max = size.h_view(ii0).x2max;
-      Real &x3min = size.h_view(ii0).x3min;
-      Real &x3max = size.h_view(ii0).x3max;
-
-      // set interpolation weights
-      for (int i = 0; i < 2 * ng; ++i) {
-        iwghts.h_view(n, i, 0) = 1.;
-        iwghts.h_view(n, i, 1) = 1.;
-        iwghts.h_view(n, i, 2) = 1.;
-        for (int j = 0; j < 2 * ng; ++j) {
-          if (j != i) {
-            Real x1vpi1 =
-                CellCenterX(ii1 - ng + i + 1, indcs.nx1, x1min, x1max);
-            Real x1vpj1 =
-                CellCenterX(ii1 - ng + j + 1, indcs.nx1, x1min, x1max);
-            iwghts.h_view(n, i, 0) *= (x0 - x1vpj1) / (x1vpi1 - x1vpj1);
-            Real x2vpi1 =
-                CellCenterX(ii2 - ng + i + 1, indcs.nx2, x2min, x2max);
-            Real x2vpj1 =
-                CellCenterX(ii2 - ng + j + 1, indcs.nx2, x2min, x2max);
-            iwghts.h_view(n, i, 1) *= (y0 - x2vpj1) / (x2vpi1 - x2vpj1);
-            Real x3vpi1 =
-                CellCenterX(ii3 - ng + i + 1, indcs.nx3, x3min, x3max);
-            Real x3vpj1 =
-                CellCenterX(ii3 - ng + j + 1, indcs.nx3, x3min, x3max);
-            iwghts.h_view(n, i, 2) *= (z0 - x3vpj1) / (x3vpi1 - x3vpj1);
-          }
+      return;
+    }
+    int ii1 = iindcs.d_view(n, 1);
+    int ii2 = iindcs.d_view(n, 2);
+    int ii3 = iindcs.d_view(n, 3);
+    Real x0 = rcoord.d_view(n, 0);
+    Real y0 = rcoord.d_view(n, 1);
+    Real z0 = rcoord.d_view(n, 2);
+    Real x1min = size.d_view(ii0).x1min, x1max = size.d_view(ii0).x1max;
+    Real x2min = size.d_view(ii0).x2min, x2max = size.d_view(ii0).x2max;
+    Real x3min = size.d_view(ii0).x3min, x3max = size.d_view(ii0).x3max;
+    for (int i = 0; i < 2 * ng; ++i) {
+      Real w1 = 1.0, w2 = 1.0, w3 = 1.0;
+      for (int j = 0; j < 2 * ng; ++j) {
+        if (j != i) {
+          Real x1i = CellCenterX(ii1 - ng + i + 1, nx1, x1min, x1max);
+          Real x1j = CellCenterX(ii1 - ng + j + 1, nx1, x1min, x1max);
+          w1 *= (x0 - x1j) / (x1i - x1j);
+          Real x2i = CellCenterX(ii2 - ng + i + 1, nx2, x2min, x2max);
+          Real x2j = CellCenterX(ii2 - ng + j + 1, nx2, x2min, x2max);
+          w2 *= (y0 - x2j) / (x2i - x2j);
+          Real x3i = CellCenterX(ii3 - ng + i + 1, nx3, x3min, x3max);
+          Real x3j = CellCenterX(ii3 - ng + j + 1, nx3, x3min, x3max);
+          w3 *= (z0 - x3j) / (x3i - x3j);
         }
       }
+      iwghts.d_view(n, i, 0) = w1;
+      iwghts.d_view(n, i, 1) = w2;
+      iwghts.d_view(n, i, 2) = w3;
     }
-  }
+  });
 
-  // sync dual arrays
-  interp_wghts.template modify<HostMemSpace>();
-  interp_wghts.template sync<DevExeSpace>();
-
-  return;
+  // only the device copy is used, skip the large host sync
+  interp_wghts.template modify<DevExeSpace>();
 }
 //----------------------------------------------------------------------------------------
 //! \fn void SphericalSurface::InterpolateToSphere
