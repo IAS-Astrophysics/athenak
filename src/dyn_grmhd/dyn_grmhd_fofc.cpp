@@ -202,6 +202,7 @@ void DynGRMHDPS<EOSPolicy, ErrorPolicy>::FOFC(Driver *pdriver, int stage) {
 
   auto &use_fofc_ = pmy_pack->pmhd->use_fofc;
   auto fofc_ = pmy_pack->pmhd->fofc;
+  const bool upwind_scalars_ = upwind_scalars;
   auto fofc_scal_ = pmy_pack->pmhd->fofc_scal;
   auto &eos_ = eos;
   auto &use_excise_ = pmy_pack->pcoord->coord_data.bh_excise;
@@ -282,7 +283,10 @@ void DynGRMHDPS<EOSPolicy, ErrorPolicy>::FOFC(Driver *pdriver, int stage) {
 
       // Calculate fluxes of scalars
       for (int n = 0; n < nscal_; n++) {
-        if (fofc_flag || fofc_scal_(m,n,k,j,i)) {
+        if (fofc_flag && !upwind_scalars_) {
+          // First-order solver flux: same flux and dissipation as tau
+          flx1(m, nmhd_ + n, k, j, i) = flux[CYD + n];
+        } else if (fofc_flag || fofc_scal_(m,n,k,j,i)) {
           if (flx1(m, IDN, k, j, i) >= 0.0) {
             flx1(m, nmhd_ + n, k, j, i) = flx1(m,IDN,k,j,i)*wli[PYF + n];
           } else {
@@ -326,7 +330,10 @@ void DynGRMHDPS<EOSPolicy, ErrorPolicy>::FOFC(Driver *pdriver, int stage) {
 
         // Calculate fluxes of scalars
         for (int n = 0; n < nscal_; n++) {
-          if (fofc_flag || fofc_scal_(m,n,k,j,i)) {
+          if (fofc_flag && !upwind_scalars_) {
+            // First-order solver flux: same flux and dissipation as tau
+            flx2(m, nmhd_ + n, k, j, i) = flux[CYD + n];
+          } else if (fofc_flag || fofc_scal_(m,n,k,j,i)) {
             if (flx2(m, IDN, k, j, i) >= 0.0) {
               flx2(m, nmhd_ + n, k, j, i) = flx2(m,IDN,k,j,i)*wlj[PYF + n];
             } else {
@@ -371,7 +378,10 @@ void DynGRMHDPS<EOSPolicy, ErrorPolicy>::FOFC(Driver *pdriver, int stage) {
 
         // Calculate fluxes of scalars
         for (int n = 0; n < nscal_; n++) {
-          if (fofc_flag || fofc_scal_(m,n,k,j,i)) {
+          if (fofc_flag && !upwind_scalars_) {
+            // First-order solver flux: same flux and dissipation as tau
+            flx3(m, nmhd_ + n, k, j, i) = flux[CYD + n];
+          } else if (fofc_flag || fofc_scal_(m,n,k,j,i)) {
             if (flx3(m, IDN, k, j, i) >= 0.0) {
               flx3(m, nmhd_ + n, k, j, i) = flx3(m,IDN,k,j,i)*wmk[PYF + n];
             } else {
@@ -450,7 +460,10 @@ void DynGRMHDPS<EOSPolicy, ErrorPolicy>::FOFC(Driver *pdriver, int stage) {
 
       // Calculate fluxes of scalars
       for (int n = 0; n < nscal_; n++) {
-        if (fofc_flag || fofc_scal_(m,n,k,j,i)) {
+        if (fofc_flag && !upwind_scalars_) {
+          // First-order solver flux: same flux and dissipation as tau
+          flx1(m, nmhd_ + n, k, j, i+1) = flux[CYD + n];
+        } else if (fofc_flag || fofc_scal_(m,n,k,j,i)) {
           if (flx1(m, IDN, k, j, i+1) >= 0.0) {
             flx1(m, nmhd_ + n, k, j, i+1) = flx1(m,IDN,k,j,i+1)*wli[PYF + n];
           } else {
@@ -494,7 +507,10 @@ void DynGRMHDPS<EOSPolicy, ErrorPolicy>::FOFC(Driver *pdriver, int stage) {
 
         // Calculate fluxes of scalars
         for (int n = 0; n < nscal_; n++) {
-          if (fofc_flag || fofc_scal_(m,n,k,j,i)) {
+          if (fofc_flag && !upwind_scalars_) {
+            // First-order solver flux: same flux and dissipation as tau
+            flx2(m, nmhd_ + n, k, j+1, i) = flux[CYD + n];
+          } else if (fofc_flag || fofc_scal_(m,n,k,j,i)) {
             if (flx2(m, IDN, k, j+1, i) >= 0.0) {
               flx2(m, nmhd_ + n, k, j+1, i) = flx2(m,IDN,k,j+1,i)*wlj[PYF + n];
             } else {
@@ -539,7 +555,10 @@ void DynGRMHDPS<EOSPolicy, ErrorPolicy>::FOFC(Driver *pdriver, int stage) {
 
         // Calculate fluxes of scalars
         for (int n = 0; n < nscal_; n++) {
-          if (fofc_flag || fofc_scal_(m,n,k,j,i)) {
+          if (fofc_flag && !upwind_scalars_) {
+            // First-order solver flux: same flux and dissipation as tau
+            flx3(m, nmhd_ + n, k+1, j, i) = flux[CYD + n];
+          } else if (fofc_flag || fofc_scal_(m,n,k,j,i)) {
             if (flx3(m, IDN, k+1, j, i) >= 0.0) {
               flx3(m, nmhd_ + n, k+1, j, i) = flx3(m,IDN,k+1,j,i)*wmk[PYF + n];
             } else {
