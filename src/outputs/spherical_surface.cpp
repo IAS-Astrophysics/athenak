@@ -7,7 +7,8 @@
 //! \brief writes data on a SphericalSurface sub-grid in binary VTK format
 //!
 //! Parameters of an <output> block with file_type = sph:
-//!   radius | radii | (nradii, r_min, r_max, r_spacing)  surface radii, see ParseRadii
+//!   radius | radii | (nradii, r_min, r_max, r_spacing,
+//!                                             r_scale)  surface radii, see ParseRadii
 //!   ntheta, nphi, theta_spacing, theta_centering        angular grid, see
 //!                                                       ParseAngleOptions
 //!   xc, yc, zc                                          center of the surfaces
@@ -50,7 +51,7 @@ namespace {
 //! Accepted formats:
 //!   radius = 100.0                  (single surface)
 //!   radii  = 10.0, 20.0, 50.0       (explicit list)
-//!   r_min, r_max, nradii, r_spacing (linear or log-spaced list)
+//!   r_min, r_max, nradii, r_spacing (linear, log-spaced, or sinh-spaced list)
 std::vector<Real> ParseRadii(ParameterInput *pin, const OutputParameters &op) {
   std::vector<Real> rad;
   bool has_radius = pin->DoesParameterExist(op.block_name, "radius");
@@ -108,6 +109,18 @@ std::vector<Real> ParseRadii(ParameterInput *pin, const OutputParameters &op) {
       exit(EXIT_FAILURE);
     }
 
+    Real x0 = 0.0, x1 = 0.0, rscale = 0.0;
+    if (spacing.compare("sinh") == 0) {
+      rscale = pin->GetReal(op.block_name, "r_scale");
+      if (rscale <= 0.0) {
+        std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
+                  << std::endl << "r_scale = " << rscale << " must be greater than 0 "
+                  << "in output block '" << op.block_name << "'" << std::endl;
+        exit(EXIT_FAILURE);
+      }
+      x0 = std::asinh(rmin / rscale);
+      x1 = std::asinh(rmax / rscale);
+    }
     for (int i = 0; i < nradii; ++i) {
       // if nradii == 1, then single surface sits at r_min
       Real f = (nradii > 1) ? static_cast<Real>(i)/static_cast<Real>(nradii - 1) : 0.0;
@@ -115,11 +128,13 @@ std::vector<Real> ParseRadii(ParameterInput *pin, const OutputParameters &op) {
         rad.push_back(rmin * std::pow(rmax/rmin, f));
       } else if (spacing.compare("linear") == 0) {
         rad.push_back(rmin + (rmax - rmin) * f);
+      } else if (spacing.compare("sinh") == 0) {
+        rad.push_back(rscale * std::sinh(x0 + (x1 - x0) * f));
       } else {
         std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
                   << std::endl << "Unrecognized r_spacing = '" << spacing
                   << "' in output block '" << op.block_name
-                  << "' (must be 'linear' or 'log')" << std::endl;
+                  << "' (must be 'linear', 'log', or 'sinh')" << std::endl;
         exit(EXIT_FAILURE);
       }
     }
@@ -336,8 +351,16 @@ void SphericalSurfaceOutput::WriteOutputFile(Mesh *pm, ParameterInput *pin) {
           << " yc=" << psurf->yc << " zc=" << psurf->zc
           << std::setprecision(hdr_prec)
           << " theta_spacing=" << SpacingName(psurf->theta_spacing)
-          << " theta_centering=" << CenteringName(psurf->theta_centering)
-          << std::endl;
+          << " theta_centering=" << CenteringName(psurf->theta_centering);
+    const std::string &blk = out_params.block_name;
+    if (pin->DoesParameterExist(blk, "r_spacing")) {
+      ofile << " r_spacing=" << pin->GetString(blk, "r_spacing");
+    }
+    if (pin->DoesParameterExist(blk, "r_scale")) {
+      ofile << " r_scale=" << std::setprecision(17) << pin->GetReal(blk, "r_scale")
+            << std::setprecision(hdr_prec);
+    }
+    ofile << std::endl;
     ofile << "BINARY" << std::endl;
     ofile << "DATASET STRUCTURED_GRID" << std::endl;
     // radius varies fastest, then theta, then phi
