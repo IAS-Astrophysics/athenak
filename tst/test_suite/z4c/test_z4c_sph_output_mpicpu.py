@@ -71,7 +71,8 @@ def lapse_values(content):
     npoints = int(re.search(rb"POINTS (\d+) float", content).group(1))
     pos = content.index(b"LOOKUP_TABLE default\n", content.index(b"SCALARS z4c_alpha"))
     pos += len(b"LOOKUP_TABLE default\n")
-    return struct.unpack(">" + str(npoints) + "f", content[pos : pos + 4 * npoints])
+    end = pos + 4 * npoints
+    return struct.unpack(">" + str(npoints) + "f", content[pos:end])
 
 
 def remove_outputs():
