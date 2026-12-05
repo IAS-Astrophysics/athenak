@@ -21,6 +21,8 @@
 #include "mesh/mesh.hpp"
 #include "coordinates/adm.hpp"
 #include "z4c/z4c.hpp"
+#include "z4c/z4c_amr.hpp"
+#include "z4c/compact_object_tracker.hpp"
 #include "coordinates/coordinates.hpp"
 #include "coordinates/cell_locations.hpp"
 #include "eos/eos.hpp"
@@ -56,19 +58,159 @@ static Real A2(const tov::TOVStar& tov_, const TOVEOS& eos, bool isotropic,
 KOKKOS_INLINE_FUNCTION
 static Real DipoleAphi(const TOVBFieldSeed& bf, Real x1, Real x2, Real x3);
 
-// Prototypes for user-defined BCs and history
+struct TOVBoost {
+  bool active;
+  Real x0[3];
+  Real lam[4][4];
+  Real ilam[4][4];
+};
+
+static TOVBoost ReadTOVBoost(ParameterInput *pin) {
+  auto get = [pin](const char *name) -> Real {
+    return pin->DoesParameterExist("problem", name) ? pin->GetReal("problem", name) : 0.0;
+  };
+  TOVBoost b;
+  b.x0[0] = get("x_0_x1");
+  b.x0[1] = get("x_0_x2");
+  b.x0[2] = get("x_0_x3");
+  Real v[3];
+  v[0] = get("v_b_x1");
+  v[1] = get("v_b_x2");
+  v[2] = get("v_b_x3");
+  const Real v2 = SQR(v[0]) + SQR(v[1]) + SQR(v[2]);
+  if (!(v2 < 1.0)) {
+    std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__ << std::endl
+              << "The TOV boost velocity problem/v_b_x1..3 must satisfy |v| < 1, but "
+              << "|v|^2 = " << v2 << std::endl;
+    exit(EXIT_FAILURE);
+  }
+  b.active = (v2 > 0.0);
+  for (int a = 0; a < 4; ++a) {
+    for (int c = 0; c < 4; ++c) {
+      b.lam[a][c] = (a == c) ? 1.0 : 0.0;
+      b.ilam[a][c] = (a == c) ? 1.0 : 0.0;
+    }
+  }
+  if (b.active) {
+    const Real gam = 1.0/sqrt(1.0 - v2);
+    b.lam[0][0] = gam;
+    b.ilam[0][0] = gam;
+    for (int a = 0; a < 3; ++a) {
+      b.lam[0][a+1] = b.lam[a+1][0] = -gam*v[a];
+      b.ilam[0][a+1] = b.ilam[a+1][0] = gam*v[a];
+      for (int c = 0; c < 3; ++c) {
+        const Real s = gam*gam/(gam + 1.0)*v[a]*v[c];
+        b.lam[a+1][c+1] += s;
+        b.ilam[a+1][c+1] += s;
+      }
+    }
+  }
+  return b;
+}
+
+KOKKOS_INLINE_FUNCTION
+static void BoostTOVPoint(const TOVBoost &b, const Real y[3], const Real r,
+                          const Real alp, const Real dalp, const Real psi4,
+                          const Real dpsi4, const Real ut[3], Real &alp_l,
+                          Real beta_l[3], Real g_l[3][3], Real k_l[3][3],
+                          Real ut_l[3]) {
+  const Real g_dd[4] = {-alp*alp, psi4, psi4, psi4};
+  const Real g_uu[4] = {-1.0/(alp*alp), 1.0/psi4, 1.0/psi4, 1.0/psi4};
+
+  Real dg[4][4];
+  for (int c = 0; c < 4; ++c) {
+    for (int a = 0; a < 4; ++a) {
+      dg[c][a] = 0.0;
+    }
+  }
+  if (r > 0.0) {
+    for (int c = 1; c < 4; ++c) {
+      const Real nc = y[c-1]/r;
+      dg[c][0] = -2.0*alp*dalp*nc;
+      dg[c][1] = dpsi4*nc;
+      dg[c][2] = dpsi4*nc;
+      dg[c][3] = dpsi4*nc;
+    }
+  }
+
+  Real chr[4][4][4];
+  for (int a = 0; a < 4; ++a) {
+    for (int c1 = 0; c1 < 4; ++c1) {
+      for (int c2 = 0; c2 < 4; ++c2) {
+        Real s = 0.0;
+        if (a == c2) s += dg[c1][a];
+        if (a == c1) s += dg[c2][a];
+        if (c1 == c2) s -= dg[a][c1];
+        chr[a][c1][c2] = 0.5*g_uu[a]*s;
+      }
+    }
+  }
+
+  Real gl_dd[4][4], gl_uu[4][4];
+  for (int mu = 0; mu < 4; ++mu) {
+    for (int nu = 0; nu < 4; ++nu) {
+      Real sd = 0.0, su = 0.0;
+      for (int a = 0; a < 4; ++a) {
+        sd += b.lam[a][mu]*b.lam[a][nu]*g_dd[a];
+        su += b.ilam[mu][a]*b.ilam[nu][a]*g_uu[a];
+      }
+      gl_dd[mu][nu] = sd;
+      gl_uu[mu][nu] = su;
+    }
+  }
+  alp_l = 1.0/sqrt(-gl_uu[0][0]);
+  for (int i = 0; i < 3; ++i) {
+    beta_l[i] = -gl_uu[0][i+1]/gl_uu[0][0];
+  }
+
+  for (int i = 0; i < 3; ++i) {
+    for (int j = 0; j < 3; ++j) {
+      g_l[i][j] = gl_dd[i+1][j+1];
+      Real s = 0.0;
+      for (int a = 0; a < 4; ++a) {
+        for (int c1 = 0; c1 < 4; ++c1) {
+          for (int c2 = 0; c2 < 4; ++c2) {
+            s += b.ilam[0][a]*b.lam[c1][i+1]*b.lam[c2][j+1]*chr[a][c1][c2];
+          }
+        }
+      }
+      k_l[i][j] = -alp_l*s;
+    }
+  }
+
+  const Real w = sqrt(1.0 + psi4*(SQR(ut[0]) + SQR(ut[1]) + SQR(ut[2])));
+  const Real u[4] = {w/alp, ut[0], ut[1], ut[2]};
+  Real ul[4];
+  for (int mu = 0; mu < 4; ++mu) {
+    ul[mu] = 0.0;
+    for (int a = 0; a < 4; ++a) {
+      ul[mu] += b.ilam[mu][a]*u[a];
+    }
+  }
+  const Real wl = alp_l*ul[0];
+  for (int i = 0; i < 3; ++i) {
+    ut_l[i] = ul[i+1] + wl*beta_l[i]/alp_l;
+  }
+}
+
 void TOVHistory(HistoryData *pdata, Mesh *pm);
+void TOVRefinementCondition(MeshBlockPack *pmbp);
 
 namespace {
 struct TOVParams {
   tov::TOVStar my_tov;
   bool isotropic;
   bool minkowski;
+  Real x0[3];
 
-  TOVParams(tov::TOVStar& tov_star, bool isotropic_, bool minkowski_) :
+  TOVParams(tov::TOVStar& tov_star, bool isotropic_, bool minkowski_,
+            const Real x0_[3]) :
       my_tov(std::move(tov_star)) {
     isotropic = isotropic_;
     minkowski = minkowski_;
+    for (int a = 0; a < 3; ++a) {
+      x0[a] = x0_[a];
+    }
   }
 };
 
@@ -90,7 +232,8 @@ void SolveTOV(ParameterInput *pin, Mesh* pmy_mesh_) {
   if (pmbp->padm->is_dynamic || pmy_mesh_->adaptive) {
     TOVEOS eos{pin};
     auto my_tov = tov::TOVStar::ConstructTOV(pin, eos, false);
-    ptov_params = new TOVParams(my_tov, isotropic, minkowski);
+    const TOVBoost bst = ReadTOVBoost(pin);
+    ptov_params = new TOVParams(my_tov, isotropic, minkowski, bst.x0);
   }
 }
 
@@ -104,9 +247,41 @@ void SetupTOV(ParameterInput *pin, Mesh* pmy_mesh_) {
 
   MeshBlockPack *pmbp = pmy_mesh_->pmb_pack;
 
+  const TOVBoost bst = ReadTOVBoost(pin);
+  if (bst.active && (!isotropic || minkowski || pmbp->pz4c == nullptr)) {
+    std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__ << std::endl
+              << "A boosted TOV star (problem/v_b_x1..3 != 0) needs problem/isotropic = "
+              << "true, problem/minkowski = false and a <z4c> block: a moving star "
+              << "cannot run on a static metric." << std::endl;
+    exit(EXIT_FAILURE);
+  }
+  for (int d = 0; d < 3; ++d) {
+    if ((bst.x0[d] != 0.0 || bst.lam[0][d+1] != 0.0) &&
+        (pmy_mesh_->mesh_bcs[2*d] == BoundaryFlag::reflect ||
+         pmy_mesh_->mesh_bcs[2*d+1] == BoundaryFlag::reflect)) {
+      std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
+                << std::endl << "problem/x_0_x" << d+1 << " or problem/v_b_x" << d+1
+                << " is nonzero, but a boundary normal to x" << d+1 << " reflects: "
+                << "its mirror image would be a second star." << std::endl;
+      exit(EXIT_FAILURE);
+    }
+  }
+
   // Use the TOV solver with the specified EOS.
   TOVEOS eos{pin};
   auto my_tov = tov::TOVStar::ConstructTOV(pin, eos);
+
+  if (global_variable::my_rank == 0 &&
+      (bst.active || bst.x0[0] != 0.0 || bst.x0[1] != 0.0 || bst.x0[2] != 0.0)) {
+    std::cout << "TOV centre: (" << bst.x0[0] << ", " << bst.x0[1] << ", " << bst.x0[2]
+              << ")";
+    if (bst.active) {
+      std::cout << ", boost v = (" << -bst.lam[0][1]/bst.lam[0][0] << ", "
+                << -bst.lam[0][2]/bst.lam[0][0] << ", " << -bst.lam[0][3]/bst.lam[0][0]
+                << "), Lorentz factor " << bst.lam[0][0];
+    }
+    std::cout << std::endl;
+  }
 
   constexpr bool use_ye = tov::UsesYe<TOVEOS>;
   Real ye_atmo = pin->GetOrAddReal("mhd", "s0_atmosphere", 0.5);
@@ -149,10 +324,21 @@ void SetupTOV(ParameterInput *pin, Mesh* pmy_mesh_) {
     Real &x3max = size.d_view(m).x3max;
     Real x3v = CellCenterX(k-ks, indcs.nx3, x3min, x3max);
 
+    Real y1 = x1v - bst.x0[0];
+    Real y2 = x2v - bst.x0[1];
+    Real y3 = x3v - bst.x0[2];
+    if (bst.active) {
+      const Real z1 = bst.lam[1][1]*y1 + bst.lam[1][2]*y2 + bst.lam[1][3]*y3;
+      const Real z2 = bst.lam[2][1]*y1 + bst.lam[2][2]*y2 + bst.lam[2][3]*y3;
+      const Real z3 = bst.lam[3][1]*y1 + bst.lam[3][2]*y2 + bst.lam[3][3]*y3;
+      y1 = z1;
+      y2 = z2;
+      y3 = z3;
+    }
+
     // Calculate the rest-mass density, pressure, and mass for a specific isotropic
     // radial coordinate.
-    Real r = sqrt(SQR(x1v) + SQR(x2v) + SQR(x3v));
-    Real s = sqrt(SQR(x1v) + SQR(x2v));
+    Real r = sqrt(SQR(y1) + SQR(y2) + SQR(y3));
     Real rho, p, mass, alp, r_schw;
     Real vr = 0.;
     Real p_pert = 0.;
@@ -190,9 +376,9 @@ void SetupTOV(ParameterInput *pin, Mesh* pmy_mesh_) {
     //w0_(m,IPR,k,j,i) = fmax(p*(1. + p_pert), tov_.pfloor);
     w0_(m,IDN,k,j,i) = rho;
     w0_(m,IPR,k,j,i) = p*(1. + p_pert);
-    w0_(m,IVX,k,j,i) = vr*x1v/r;
-    w0_(m,IVY,k,j,i) = vr*x2v/r;
-    w0_(m,IVZ,k,j,i) = vr*x3v/r;
+    w0_(m,IVX,k,j,i) = (r > 0.0) ? vr*y1/r : 0.0;
+    w0_(m,IVY,k,j,i) = (r > 0.0) ? vr*y2/r : 0.0;
+    w0_(m,IVZ,k,j,i) = (r > 0.0) ? vr*y3/r : 0.0;
     auto &nvars = nvars_;
     auto &nscal = nscal_;
     if (use_ye && nscal >= 1) {
@@ -212,19 +398,19 @@ void SetupTOV(ParameterInput *pin, Mesh* pmy_mesh_) {
         fmet = (1./(1. - 2*mass/r) - 1.)/(r*r);
       }
 
-      adm.g_dd(m,0,0,k,j,i) = x1v*x1v*fmet + 1.0;
-      adm.g_dd(m,0,1,k,j,i) = x1v*x2v*fmet;
-      adm.g_dd(m,0,2,k,j,i) = x1v*x3v*fmet;
-      adm.g_dd(m,1,1,k,j,i) = x2v*x2v*fmet + 1.0;
-      adm.g_dd(m,1,2,k,j,i) = x2v*x3v*fmet;
-      adm.g_dd(m,2,2,k,j,i) = x3v*x3v*fmet + 1.0;
+      adm.g_dd(m,0,0,k,j,i) = y1*y1*fmet + 1.0;
+      adm.g_dd(m,0,1,k,j,i) = y1*y2*fmet;
+      adm.g_dd(m,0,2,k,j,i) = y1*y3*fmet;
+      adm.g_dd(m,1,1,k,j,i) = y2*y2*fmet + 1.0;
+      adm.g_dd(m,1,2,k,j,i) = y2*y3*fmet;
+      adm.g_dd(m,2,2,k,j,i) = y3*y3*fmet + 1.0;
       Real det = adm::SpatialDet(
               adm.g_dd(m,0,0,k,j,i), adm.g_dd(m,0,1,k,j,i),
               adm.g_dd(m,0,2,k,j,i), adm.g_dd(m,1,1,k,j,i),
               adm.g_dd(m,1,2,k,j,i), adm.g_dd(m,2,2,k,j,i));
       adm.psi4(m,k,j,i) = pow(det, 1./3.);
     } else {
-      Real fmet = 1.;
+      Real fmet = tov_.R.d_view(1)/tov_.R_iso.d_view(1);
       if (r > 0) {
         fmet = r_schw/r;
       }
@@ -237,6 +423,44 @@ void SetupTOV(ParameterInput *pin, Mesh* pmy_mesh_) {
     adm.beta_u(m,0,k,j,i) = adm.beta_u(m,1,k,j,i) = adm.beta_u(m,2,k,j,i) = 0.0;
     adm.vK_dd(m,0,0,k,j,i) = adm.vK_dd(m,0,1,k,j,i) = adm.vK_dd(m,0,2,k,j,i) = 0.0;
     adm.vK_dd(m,1,1,k,j,i) = adm.vK_dd(m,1,2,k,j,i) = adm.vK_dd(m,2,2,k,j,i) = 0.0;
+
+    if (bst.active) {
+      const Real psi4 = adm.psi4(m,k,j,i);
+      Real dalp = 0.0, dpsi4 = 0.0;
+      if (r > 0.0) {
+        if (r < tov_.R_edge_iso) {
+          Real md = mass;
+          if (r < tov_.R_iso.d_view(1)) {
+            const Real q = r_schw/tov_.R.d_view(1);
+            md = tov_.M.d_view(1)*q*q*q;
+          }
+          const Real f = sqrt(1.0 - 2.0*md/r_schw);
+          dalp = alp*(md + 4.0*M_PI*r_schw*r_schw*r_schw*p)/(r_schw*r*f);
+          dpsi4 = -4.0*psi4*md/(r_schw*(1.0 + f)*r);
+        } else {
+          const Real q = 1.0 + 0.5*mass/r;
+          dalp = mass/(r*r*q*q);
+          dpsi4 = -2.0*mass*q*q*q/(r*r);
+        }
+      }
+      const Real y[3] = {y1, y2, y3};
+      const Real ut[3] = {w0_(m,IVX,k,j,i), w0_(m,IVY,k,j,i), w0_(m,IVZ,k,j,i)};
+      Real alp_l, beta_l[3], g_l[3][3], k_l[3][3], ut_l[3];
+      BoostTOVPoint(bst, y, r, alp, dalp, psi4, dpsi4, ut, alp_l, beta_l, g_l, k_l,
+                    ut_l);
+      adm.alpha(m,k,j,i) = alp_l;
+      for (int a = 0; a < 3; ++a) {
+        adm.beta_u(m,a,k,j,i) = beta_l[a];
+        w0_(m,IVX+a,k,j,i) = ut_l[a];
+        for (int c = a; c < 3; ++c) {
+          adm.g_dd(m,a,c,k,j,i) = g_l[a][c];
+          adm.vK_dd(m,a,c,k,j,i) = k_l[a][c];
+        }
+      }
+      Real det = adm::SpatialDet(g_l[0][0], g_l[0][1], g_l[0][2],
+                                 g_l[1][1], g_l[1][2], g_l[2][2]);
+      adm.psi4(m,k,j,i) = pow(det, 1./3.);
+    }
   });
 
   // parse some parameters
@@ -261,6 +485,13 @@ void SetupTOV(ParameterInput *pin, Mesh* pmy_mesh_) {
               << "Unknown problem/bfield_type '" << bfield_type << "'. "
               << "Valid options are 'pressure_poloidal' and 'current_loop'."
               << std::endl;
+    exit(EXIT_FAILURE);
+  }
+  if (bst.active && (dipole || b_norm != 0.0)) {
+    std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__ << std::endl
+              << "A boosted TOV star must be unmagnetised (problem/b_norm = 0 with "
+              << "problem/bfield_type = pressure_poloidal): the seed field is not "
+              << "Lorentz-transformed." << std::endl;
     exit(EXIT_FAILURE);
   }
 
@@ -307,24 +538,24 @@ void SetupTOV(ParameterInput *pin, Mesh* pmy_mesh_) {
     Real &x1min = size.d_view(m).x1min;
     Real &x1max = size.d_view(m).x1max;
     int nx1 = indcs.nx1;
-    Real x1v = CellCenterX(i-is, nx1, x1min, x1max);
-    Real x1f = LeftEdgeX(i-is,nx1,x1min,x1max);
+    Real x1v = CellCenterX(i-is, nx1, x1min, x1max) - bst.x0[0];
+    Real x1f = LeftEdgeX(i-is,nx1,x1min,x1max) - bst.x0[0];
 
     Real &x2min = size.d_view(m).x2min;
     Real &x2max = size.d_view(m).x2max;
     int nx2 = indcs.nx2;
-    Real x2v = CellCenterX(j-js, nx2, x2min, x2max);
-    Real x2f = LeftEdgeX(j-js,nx2,x2min,x2max);
+    Real x2v = CellCenterX(j-js, nx2, x2min, x2max) - bst.x0[1];
+    Real x2f = LeftEdgeX(j-js,nx2,x2min,x2max) - bst.x0[1];
 
     Real &x3min = size.d_view(m).x3min;
     Real &x3max = size.d_view(m).x3max;
     int nx3 = indcs.nx3;
-    Real x3v = CellCenterX(k-ks, nx3, x3min, x3max);
-    Real x3f = LeftEdgeX(k-ks,nx3,x3min,x3max);
+    Real x3v = CellCenterX(k-ks, nx3, x3min, x3max) - bst.x0[2];
+    Real x3f = LeftEdgeX(k-ks,nx3,x3min,x3max) - bst.x0[2];
 
-    Real x1fp1 = LeftEdgeX(i+1-is, nx1, x1min, x1max);
-    Real x2fp1 = LeftEdgeX(j+1-js, nx2, x2min, x2max);
-    Real x3fp1 = LeftEdgeX(k+1-ks, nx3, x3min, x3max);
+    Real x1fp1 = LeftEdgeX(i+1-is, nx1, x1min, x1max) - bst.x0[0];
+    Real x2fp1 = LeftEdgeX(j+1-js, nx2, x2min, x2max) - bst.x0[1];
+    Real x3fp1 = LeftEdgeX(k+1-ks, nx3, x3min, x3max) - bst.x0[2];
     Real dx1 = size.d_view(m).dx1;
     Real dx2 = size.d_view(m).dx2;
     Real dx3 = size.d_view(m).dx3;
@@ -448,7 +679,7 @@ void SetupTOV(ParameterInput *pin, Mesh* pmy_mesh_) {
 
   // Copy the TOV to another object for storage if needed.
   if (pmbp->padm->is_dynamic || pmy_mesh_->adaptive == true) {
-    ptov_params = new TOVParams(my_tov, isotropic, minkowski);
+    ptov_params = new TOVParams(my_tov, isotropic, minkowski, bst.x0);
   }
 }
 
@@ -469,6 +700,28 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
   user_hist_func = &TOVHistory;
   pgen_final_func = &FinalizeTOV;
   pmbp->padm->SetADMVariables = &SetADMVariablesToTOV;
+  if (pmbp->pz4c != nullptr) {
+    user_ref_func = &TOVRefinementCondition;
+  }
+  bool user_amr = false;
+  for (auto it = pin->block.begin(); it != pin->block.end(); ++it) {
+    if (it->block_name.compare(0, 13, "amr_criterion") == 0 &&
+        pin->GetString(it->block_name, "method") == "user") {
+      user_amr = true;
+    }
+  }
+  if (user_amr) {
+    std::string zm = (pmbp->pz4c == nullptr) ? "" : pin->GetString("z4c_amr", "method");
+    if (pmbp->pz4c == nullptr ||
+        (zm == "tracker" && pmbp->pz4c->ptracker.size() == 0) ||
+        (zm == "trivial" && !pin->DoesParameterExist("z4c_amr", "radius_0_rad"))) {
+      std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
+                << std::endl << "<amr_criterionN> method = user needs <z4c>, and "
+                << "<z4c_amr> must refine something: method = tracker with <z4c> "
+                << "co_0_type, chi, dchi, or radius_0_rad." << std::endl;
+      exit(EXIT_FAILURE);
+    }
+  }
 
   // initialize primitive variables for restart
   if (restart) {
@@ -498,6 +751,18 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
               << "Unknown EOS requested for TOV star problem" << std::endl
               << "Defaulting to fixed polytropic EOS" << std::endl;
     SetupTOV<tov::PolytropeEOS>(pin, pmy_mesh_);
+  }
+
+  if (pmbp->pz4c != nullptr && pmbp->pz4c->ptracker.size() > 0) {
+    const TOVBoost bst = ReadTOVBoost(pin);
+    if (bst.active || bst.x0[0] != 0.0 || bst.x0[1] != 0.0 || bst.x0[2] != 0.0) {
+      Real pos[3] = {bst.x0[0], bst.x0[1], bst.x0[2]};
+      pmbp->pz4c->ptracker[0]->SetPos(pos);
+      if (global_variable::my_rank == 0) {
+        std::cout << "Tracker 0 starts at the TOV centre (<z4c> co_0_x/y/z ignored)"
+                  << std::endl;
+      }
+    }
   }
 
   // Mesh block info for loop limits
@@ -587,22 +852,25 @@ void SetADMVariablesToTOV(MeshBlockPack *pmbp) {
   auto& tov_ = ptov_params->my_tov;
   bool isotropic = ptov_params->isotropic;
   bool minkowski = ptov_params->minkowski;
+  const Real x0a = ptov_params->x0[0];
+  const Real x0b = ptov_params->x0[1];
+  const Real x0c = ptov_params->x0[2];
   par_for("update_adm_vars", DevExeSpace(), 0,nmb-1,0,(n3-1),0,(n2-1),0,(n1-1),
   KOKKOS_LAMBDA(int m, int k, int j, int i) {
     Real &x1min = size.d_view(m).x1min;
     Real &x1max = size.d_view(m).x1max;
     int nx1 = indcs.nx1;
-    Real x1v = CellCenterX(i-is, nx1, x1min, x1max);
+    Real x1v = CellCenterX(i-is, nx1, x1min, x1max) - x0a;
 
     Real &x2min = size.d_view(m).x2min;
     Real &x2max = size.d_view(m).x2max;
     int nx2 = indcs.nx2;
-    Real x2v = CellCenterX(j-js, nx2, x2min, x2max);
+    Real x2v = CellCenterX(j-js, nx2, x2min, x2max) - x0b;
 
     Real &x3min = size.d_view(m).x3min;
     Real &x3max = size.d_view(m).x3max;
     int nx3 = indcs.nx3;
-    Real x3v = CellCenterX(k-ks, nx3, x3min, x3max);
+    Real x3v = CellCenterX(k-ks, nx3, x3min, x3max) - x0c;
 
     Real r = sqrt(SQR(x1v) + SQR(x2v) + SQR(x3v));
     Real s = sqrt(SQR(x1v) + SQR(x2v));
@@ -640,7 +908,7 @@ void SetADMVariablesToTOV(MeshBlockPack *pmbp) {
               adm.g_dd(m,1,2,k,j,i), adm.g_dd(m,2,2,k,j,i));
       adm.psi4(m,k,j,i) = pow(det, 1./3.);
     } else {
-      Real fmet = 1.;
+      Real fmet = tov_.R.d_view(1)/tov_.R_iso.d_view(1);
       if (r > 0) {
         fmet = r_schw/r;
       }
@@ -654,6 +922,10 @@ void SetADMVariablesToTOV(MeshBlockPack *pmbp) {
     adm.vK_dd(m,0,0,k,j,i) = adm.vK_dd(m,0,1,k,j,i) = adm.vK_dd(m,0,2,k,j,i) = 0.0;
     adm.vK_dd(m,1,1,k,j,i) = adm.vK_dd(m,1,2,k,j,i) = adm.vK_dd(m,2,2,k,j,i) = 0.0;
   });
+}
+
+void TOVRefinementCondition(MeshBlockPack *pmbp) {
+  pmbp->pz4c->pamr->Refine(pmbp);
 }
 
 // Cleanup at the end of the run
