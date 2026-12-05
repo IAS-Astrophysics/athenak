@@ -6,12 +6,15 @@
 // Licensed under the 3-clause BSD License (the "LICENSE")
 //========================================================================================
 
+#include <array>
 #include <cstdint>
 #include <string>
+#include <vector>
 
 #include "athena.hpp"
 #include "parameter_input.hpp"
 
+class Mesh;
 class MeshBlockPack;
 
 namespace dyngr {
@@ -138,6 +141,9 @@ struct EFLData {
   std::int64_t nblk_short = 0;
   std::int64_t nblk_all = 0;
 
+  std::vector<int> age;
+  std::vector<std::array<std::int32_t, 4>> age_loc;
+
   void AllocateArrays(MeshBlockPack *ppack, bool ho_flux, bool atm_halo, Real cmax);
 
   void AllocateMHD(MeshBlockPack *ppack, EFLHOScheme scheme, bool diag);
@@ -149,8 +155,18 @@ struct EFLData {
   KOKKOS_INLINE_FUNCTION
   int Slot(const int j) const { return (head - j + kNRing) % kNRing; }
 
+  std::vector<int> AgesOnMesh(Mesh *pm) const;
+
+  bool FollowMesh(Mesh *pm);
+
   void ReportCounters(int ncycle);
   int last_report_cycle = -1;
+
+  void WriteRestartSection(Mesh *pm, IOWrapper &resfile, IOWrapperSizeT offset,
+                           bool single_file_per_rank) const;
+
+  bool ReadRestartSection(Mesh *pm, IOWrapper &resfile, IOWrapperSizeT offset,
+                          bool single_file_per_rank);
 };
 
 } // namespace efl

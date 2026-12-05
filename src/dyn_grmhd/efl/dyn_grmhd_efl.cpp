@@ -6,6 +6,7 @@
 
 #include <math.h>
 
+#include <algorithm>
 #include <cstdlib>
 
 #include <iostream>
@@ -199,24 +200,32 @@ TaskStatus DynGRMHDPS<EOSPolicy, ErrorPolicy>::UpdateEFL(Driver *pdrive, int sta
     efl_data.initialized = true;
   }
 
-  if (efl_data.amr) {
-    const int seq = pmy_pack->pmesh->GetAMRLoadBalanceUpdateSeq();
-    if (efl_data.mesh_seq >= 0 && seq != efl_data.mesh_seq) {
-      efl_data.nregrid += 1;
-      Kokkos::deep_copy(efl_data.coarse_er, efl_params.cmax);
-    }
-    efl_data.mesh_seq = seq;
-    auto &ncyc = pmy_pack->pmesh->pmr->ncyc_since_ref;
+  if (efl_data.amr && efl_data.FollowMesh(pmy_pack->pmesh)) {
+    efl_data.nregrid += 1;
+    Kokkos::deep_copy(efl_data.coarse_er, efl_params.cmax);
+  }
+  {
     const int gids = pmy_pack->gids;
     const int nmb = pmy_pack->nmb_thispack;
+    bool changed = false;
     for (int m = 0; m < nmb; ++m) {
-      const int full = (ncyc(gids + m) >= efl::kNRing - 1) ? 1 : 0;
+      const int full = (efl_data.age[gids + m] >= efl::kNRing - 1) ? 1 : 0;
+      changed = changed || (efl_data.ring_full.h_view(m) != full);
       efl_data.ring_full.h_view(m) = full;
-      efl_data.nblk_short += 1 - full;
+      if (efl_data.amr) {
+        efl_data.nblk_short += 1 - full;
+      }
     }
-    efl_data.nblk_all += nmb;
-    efl_data.ring_full.template modify<HostMemSpace>();
-    efl_data.ring_full.template sync<DevExeSpace>();
+    if (efl_data.amr) {
+      efl_data.nblk_all += nmb;
+    }
+    if (changed) {
+      efl_data.ring_full.template modify<HostMemSpace>();
+      efl_data.ring_full.template sync<DevExeSpace>();
+    }
+    for (int &a : efl_data.age) {
+      a = std::min(a + 1, efl::kNRing - 1);
+    }
   }
 
   efl_data.AdvanceRing(pmy_pack->pmesh->time);

@@ -23,6 +23,7 @@
 #include "hydro/hydro.hpp"
 #include "mhd/mhd.hpp"
 #include "coordinates/adm.hpp"
+#include "dyn_grmhd/dyn_grmhd.hpp"
 #include "z4c/compact_object_tracker.hpp"
 #include "z4c/z4c.hpp"
 #include "radiation/radiation.hpp"
@@ -636,6 +637,13 @@ ProblemGenerator::ProblemGenerator(ParameterInput *pin, Mesh *pm, IOWrapper resf
     // calculate offset of zoom data, i.e., after all previous data
     IOWrapperSizeT zoom_offset = headeroffset + data_size * pm->nmb_total;
     pm->pzoom->ReadRestartFile(resfile, zoom_offset, single_file_per_rank);
+  }
+
+  dyngr::DynGRMHD *pdyngr = pm->pmb_pack->pdyngr;
+  if (pdyngr != nullptr && pdyngr->efl_params.enabled && pm->pzoom == nullptr) {
+    IOWrapperSizeT efl_offset = headeroffset
+        + data_size*(single_file_per_rank ? pm->nmb_thisrank : pm->nmb_total);
+    pdyngr->efl_data.ReadRestartSection(pm, resfile, efl_offset, single_file_per_rank);
   }
 
   // Check that user defined BCs were enrolled if needed
