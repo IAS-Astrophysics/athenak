@@ -6,6 +6,7 @@
 
 #include <math.h>
 
+#include <algorithm>
 #include <cstdlib>
 
 #include <iostream>
@@ -118,14 +119,6 @@ TaskStatus DynGRMHDPS<EOSPolicy, ErrorPolicy>::UpdateEFL(Driver *pdrive, int sta
                   << "or rk3." << std::endl;
         std::exit(EXIT_FAILURE);
       }
-      if (efl_params.prim_amp && efl_params.ho_scheme == efl::EFLHOScheme::cs5) {
-        std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
-                  << std::endl << "efl_acoustic_amp = primitive is implemented for the "
-                  << "GRHD characteristic flux only.  This run has "
-                  << "a magnetic field (max|B| = " << bmax << ") and uses the GRMHD face "
-                  << "kernel: use efl_acoustic_amp = conserved." << std::endl;
-        std::exit(EXIT_FAILURE);
-      }
       efl_data.AllocateMHD(pmy_pack, efl_params.ho_scheme, efl_params.diag);
       if (global_variable::my_rank == 0) {
         const bool echo = (efl_params.ho_scheme == efl::EFLHOScheme::echo);
@@ -168,6 +161,9 @@ TaskStatus DynGRMHDPS<EOSPolicy, ErrorPolicy>::UpdateEFL(Driver *pdrive, int sta
           } else {
             std::cout << ", kt = " << efl::ThermalKt(eos);
           }
+          std::cout << (efl_params.prim_amp ?
+                        ", wave amplitudes from primitive differences" :
+                        ", wave amplitudes from conserved differences");
         }
         std::cout << (efl_params.diag ? ", counters on" : "") << std::endl;
       }
@@ -204,24 +200,32 @@ TaskStatus DynGRMHDPS<EOSPolicy, ErrorPolicy>::UpdateEFL(Driver *pdrive, int sta
     efl_data.initialized = true;
   }
 
-  if (efl_data.amr) {
-    const int seq = pmy_pack->pmesh->GetAMRLoadBalanceUpdateSeq();
-    if (efl_data.mesh_seq >= 0 && seq != efl_data.mesh_seq) {
-      efl_data.nregrid += 1;
-      Kokkos::deep_copy(efl_data.coarse_er, efl_params.cmax);
-    }
-    efl_data.mesh_seq = seq;
-    auto &ncyc = pmy_pack->pmesh->pmr->ncyc_since_ref;
+  if (efl_data.amr && efl_data.FollowMesh(pmy_pack->pmesh)) {
+    efl_data.nregrid += 1;
+    Kokkos::deep_copy(efl_data.coarse_er, efl_params.cmax);
+  }
+  {
     const int gids = pmy_pack->gids;
     const int nmb = pmy_pack->nmb_thispack;
+    bool changed = false;
     for (int m = 0; m < nmb; ++m) {
-      const int full = (ncyc(gids + m) >= efl::kNRing - 1) ? 1 : 0;
+      const int full = (efl_data.age[gids + m] >= efl::kNRing - 1) ? 1 : 0;
+      changed = changed || (efl_data.ring_full.h_view(m) != full);
       efl_data.ring_full.h_view(m) = full;
-      efl_data.nblk_short += 1 - full;
+      if (efl_data.amr) {
+        efl_data.nblk_short += 1 - full;
+      }
     }
-    efl_data.nblk_all += nmb;
-    efl_data.ring_full.template modify<HostMemSpace>();
-    efl_data.ring_full.template sync<DevExeSpace>();
+    if (efl_data.amr) {
+      efl_data.nblk_all += nmb;
+    }
+    if (changed) {
+      efl_data.ring_full.template modify<HostMemSpace>();
+      efl_data.ring_full.template sync<DevExeSpace>();
+    }
+    for (int &a : efl_data.age) {
+      a = std::min(a + 1, efl::kNRing - 1);
+    }
   }
 
   efl_data.AdvanceRing(pmy_pack->pmesh->time);
@@ -582,6 +586,7 @@ void DynGRMHDPS<EOSPolicy, ErrorPolicy>::EFLDirectionMHD() {
   a.face_rule = efl_params.face_rule;
   a.diag = efl_params.diag;
   a.echo = (efl_params.ho_scheme == efl::EFLHOScheme::echo);
+  a.prim_amp = efl_params.prim_amp;
   a.lag_lapse = (efl_params.diag && cdata.bh_excise &&
                  cdata.excision_scheme == ExcisionScheme::lapse) ? cdata.excise_lapse
                                                                  : -1.0;

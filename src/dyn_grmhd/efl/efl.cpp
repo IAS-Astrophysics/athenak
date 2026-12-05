@@ -5,12 +5,17 @@
 //========================================================================================
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 
 #include <iostream>
+#include <map>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "athena.hpp"
 #include "globals.hpp"
@@ -192,6 +197,8 @@ void EFLData::AllocateArrays(MeshBlockPack *ppack, bool ho_flux, bool atm_halo,
   ring_full.template modify<HostMemSpace>();
   ring_full.template sync<DevExeSpace>();
   amr = ppack->pmesh->adaptive;
+  age.assign(ppack->pmesh->nmb_total, amr ? 0 : kNRing - 1);
+  age_loc.clear();
   nregrid = 0;
   nblk_short = 0;
   nblk_all = 0;
@@ -272,6 +279,45 @@ void EFLData::BuildTimeWeights() {
   wtab[0] = -sum;
 }
 
+std::vector<int> EFLData::AgesOnMesh(Mesh *pm) const {
+  if (mesh_seq < 0 || pm->GetAMRLoadBalanceUpdateSeq() == mesh_seq) {
+    return age;
+  }
+  std::map<std::array<std::int32_t, 4>, int> old;
+  for (std::size_t g = 0; g < age_loc.size(); ++g) {
+    old[age_loc[g]] = age[g];
+  }
+  std::vector<int> a(pm->nmb_total, 0);
+  for (int g = 0; g < pm->nmb_total; ++g) {
+    if (pm->pmr->ncyc_since_ref(g) > 0) {
+      const LogicalLocation &l = pm->lloc_eachmb[g];
+      auto it = old.find({l.level, l.lx1, l.lx2, l.lx3});
+      if (it != old.end()) {
+        a[g] = it->second;
+      }
+    }
+  }
+  return a;
+}
+
+bool EFLData::FollowMesh(Mesh *pm) {
+  const int seq = pm->GetAMRLoadBalanceUpdateSeq();
+  if (seq == mesh_seq) {
+    return false;
+  }
+  const bool regrid = (mesh_seq >= 0);
+  if (regrid) {
+    age = AgesOnMesh(pm);
+  }
+  age_loc.resize(pm->nmb_total);
+  for (int g = 0; g < pm->nmb_total; ++g) {
+    const LogicalLocation &l = pm->lloc_eachmb[g];
+    age_loc[g] = {l.level, l.lx1, l.lx2, l.lx3};
+  }
+  mesh_seq = seq;
+  return regrid;
+}
+
 void EFLData::ReportCounters(int ncycle) {
   const int since = last_report_cycle;
   last_report_cycle = ncycle;
@@ -339,6 +385,194 @@ void EFLData::ReportCounters(int ncycle) {
             << " | kt clamped " << c[kKtClamp]
             << ((att - app != lo) ? "  ### COUNTER MISMATCH" : "")
             << std::endl;
+}
+
+namespace {
+constexpr char kRestartMagic[8] = {'E', 'F', 'L', 'H', 'I', 'S', 'T', '3'};
+constexpr int kRestartVersion = 2;
+constexpr int kRestartSlots = kNRing - 1;
+
+struct RestartHeader {
+  char magic[8];
+  int version, nslots, n1, n2, n3, head, nvalid, ncycle_since_start, nage;
+  Real t_slot[kNRing];
+};
+
+void CollectiveRange(Mesh *pm, int &nmb_min, int &nmb_max) {
+  nmb_max = pm->nmb_eachrank[0];
+  nmb_min = pm->nmb_eachrank[0];
+  for (int i = 0; i < global_variable::nranks; ++i) {
+    nmb_max = std::max(nmb_max, pm->nmb_eachrank[i]);
+    nmb_min = std::min(nmb_min, pm->nmb_eachrank[i]);
+  }
+}
+
+void RestartIOError(const char *what, int line) {
+  std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << line << std::endl
+            << "EFL history " << what << " correctly, restart file is broken."
+            << std::endl;
+  std::exit(EXIT_FAILURE);
+}
+} // namespace
+
+void EFLData::WriteRestartSection(Mesh *pm, IOWrapper &resfile, IOWrapperSizeT offset,
+                                  bool single_file_per_rank) const {
+  auto &indcs = pm->mb_indcs;
+  const int n1 = indcs.nx1 + 2*indcs.ng;
+  const int n2 = (indcs.nx2 > 1)? (indcs.nx2 + 2*indcs.ng) : 1;
+  const int n3 = (indcs.nx3 > 1)? (indcs.nx3 + 2*indcs.ng) : 1;
+  const int nmb = pm->pmb_pack->nmb_thispack;
+  const std::vector<int> a = AgesOnMesh(pm);
+  const int nage = static_cast<int>(a.size());
+
+  if (global_variable::my_rank == 0 || single_file_per_rank) {
+    RestartHeader h;
+    std::memset(&h, 0, sizeof(h));
+    std::memcpy(h.magic, kRestartMagic, sizeof(h.magic));
+    h.version = kRestartVersion;
+    h.nslots = kRestartSlots;
+    h.n1 = n1;
+    h.n2 = n2;
+    h.n3 = n3;
+    h.head = head;
+    h.nvalid = nvalid;
+    h.ncycle_since_start = ncycle_since_start;
+    h.nage = nage;
+    for (int j = 0; j < kNRing; ++j) {
+      h.t_slot[j] = t_slot[j];
+    }
+    if (resfile.Write_any_type_at(&h, sizeof(h), offset, "byte", single_file_per_rank)
+        != sizeof(h)) {
+      RestartIOError("header not written", __LINE__);
+    }
+    const std::size_t nwrite = resfile.Write_any_type_at(
+        a.data(), nage, offset + sizeof(RestartHeader), "int", single_file_per_rank);
+    if (nwrite != static_cast<std::size_t>(nage)) {
+      RestartIOError("ages not written", __LINE__);
+    }
+  }
+
+  HostArray5D<Real> hs("efl-rst-out", nmb, kNRing, n3, n2, n1);
+  Kokkos::deep_copy(hs, Kokkos::subview(s, std::make_pair(0, nmb), Kokkos::ALL,
+                                        Kokkos::ALL, Kokkos::ALL, Kokkos::ALL));
+
+  const IOWrapperSizeT cnt = static_cast<IOWrapperSizeT>(n1)*n2*n3;
+  IOWrapperSizeT base = offset + sizeof(RestartHeader) + nage*sizeof(int);
+  if (!single_file_per_rank) {
+    base += kRestartSlots*cnt*sizeof(Real)*pm->gids_eachrank[global_variable::my_rank];
+  }
+  int nmb_min, nmb_max;
+  CollectiveRange(pm, nmb_min, nmb_max);
+  for (int m = 0; m < nmb_max; ++m) {
+    for (int j = 0; j < kRestartSlots; ++j) {
+      const IOWrapperSizeT off = base + (m*kRestartSlots + j)*cnt*sizeof(Real);
+      std::size_t nwrite = cnt;
+      if (m < nmb_min) {
+        auto ptr = Kokkos::subview(hs, m, Slot(j), Kokkos::ALL, Kokkos::ALL, Kokkos::ALL);
+        nwrite = resfile.Write_any_type_at_all(ptr.data(), cnt, off, "Real",
+                                               single_file_per_rank);
+      } else if (m < nmb) {
+        auto ptr = Kokkos::subview(hs, m, Slot(j), Kokkos::ALL, Kokkos::ALL, Kokkos::ALL);
+        nwrite = resfile.Write_any_type_at(ptr.data(), cnt, off, "Real",
+                                           single_file_per_rank);
+      }
+      if (nwrite != cnt) {
+        RestartIOError("not written", __LINE__);
+      }
+    }
+  }
+}
+
+bool EFLData::ReadRestartSection(Mesh *pm, IOWrapper &resfile, IOWrapperSizeT offset,
+                                 bool single_file_per_rank) {
+  auto &indcs = pm->mb_indcs;
+  const int n1 = indcs.nx1 + 2*indcs.ng;
+  const int n2 = (indcs.nx2 > 1)? (indcs.nx2 + 2*indcs.ng) : 1;
+  const int n3 = (indcs.nx3 > 1)? (indcs.nx3 + 2*indcs.ng) : 1;
+  const int nmb = pm->pmb_pack->nmb_thispack;
+  const int nage = pm->nmb_total;
+
+  RestartHeader h;
+  std::memset(&h, 0, sizeof(h));
+  std::vector<int> a(nage, 0);
+  int found = 0;
+  if (global_variable::my_rank == 0 || single_file_per_rank) {
+    const std::size_t nread = resfile.Read_bytes_at(&h, 1, sizeof(h), offset,
+                                                    single_file_per_rank);
+    found = (nread == sizeof(h) &&
+             std::memcmp(h.magic, kRestartMagic, sizeof(h.magic)) == 0 &&
+             h.version == kRestartVersion && h.nslots == kRestartSlots &&
+             h.n1 == n1 && h.n2 == n2 && h.n3 == n3 && h.nage == nage) ? 1 : 0;
+    if (found) {
+      const std::size_t nage_read = resfile.Read_bytes_at(
+          a.data(), sizeof(int), nage, offset + sizeof(RestartHeader),
+          single_file_per_rank);
+      if (nage_read != static_cast<std::size_t>(nage)) {
+        RestartIOError("ages not read", __LINE__);
+      }
+    }
+  }
+#if MPI_PARALLEL_ENABLED
+  if (!single_file_per_rank) {
+    MPI_Bcast(&found, 1, MPI_INT, 0, MPI_COMM_WORLD);
+    MPI_Bcast(&h, sizeof(h), MPI_CHAR, 0, MPI_COMM_WORLD);
+    MPI_Bcast(a.data(), nage, MPI_INT, 0, MPI_COMM_WORLD);
+  }
+#endif
+  if (!found) {
+    if (global_variable::my_rank == 0) {
+      std::cout << "EFL: this restart file holds no entropy history this build can read "
+                << "(none, or another layout or block size): the limiter starts again "
+                << "as at the start of a run." << std::endl;
+    }
+    return false;
+  }
+
+  head = h.head;
+  nvalid = h.nvalid;
+  ncycle_since_start = h.ncycle_since_start;
+  for (int j = 0; j < kNRing; ++j) {
+    t_slot[j] = h.t_slot[j];
+  }
+  age = a;
+
+  HostArray5D<Real> hs("efl-rst-in", nmb, kNRing, n3, n2, n1);
+  const IOWrapperSizeT cnt = static_cast<IOWrapperSizeT>(n1)*n2*n3;
+  IOWrapperSizeT base = offset + sizeof(RestartHeader) + nage*sizeof(int);
+  if (!single_file_per_rank) {
+    base += kRestartSlots*cnt*sizeof(Real)*pm->gids_eachrank[global_variable::my_rank];
+  }
+  int nmb_min, nmb_max;
+  CollectiveRange(pm, nmb_min, nmb_max);
+  for (int m = 0; m < nmb_max; ++m) {
+    for (int j = 0; j < kRestartSlots; ++j) {
+      const IOWrapperSizeT off = base + (m*kRestartSlots + j)*cnt*sizeof(Real);
+      std::size_t nread = cnt;
+      if (m < nmb_min) {
+        auto ptr = Kokkos::subview(hs, m, Slot(j), Kokkos::ALL, Kokkos::ALL, Kokkos::ALL);
+        nread = resfile.Read_Reals_at_all(ptr.data(), cnt, off, single_file_per_rank);
+      } else if (m < nmb) {
+        auto ptr = Kokkos::subview(hs, m, Slot(j), Kokkos::ALL, Kokkos::ALL, Kokkos::ALL);
+        nread = resfile.Read_Reals_at(ptr.data(), cnt, off, single_file_per_rank);
+      }
+      if (nread != cnt) {
+        RestartIOError("not read", __LINE__);
+      }
+    }
+  }
+  Kokkos::deep_copy(Kokkos::subview(s, std::make_pair(0, nmb), Kokkos::ALL, Kokkos::ALL,
+                                    Kokkos::ALL, Kokkos::ALL), hs);
+  if (global_variable::my_rank == 0) {
+    int nshort = 0;
+    for (int g = 0; g < nage; ++g) {
+      nshort += (age[g] < kNRing - 1) ? 1 : 0;
+    }
+    std::cout << "EFL: entropy history restored from the restart file, " << nvalid
+              << " levels, newest at t = " << t_slot[head] << ", " << ncycle_since_start
+              << " cycles since the limiter started, " << nshort << " of " << nage
+              << " blocks with a short ring." << std::endl;
+  }
+  return true;
 }
 
 } // namespace efl

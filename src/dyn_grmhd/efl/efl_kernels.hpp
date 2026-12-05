@@ -380,6 +380,7 @@ struct EFLFaceArgsMHD {
   DvceArray4D<std::uint8_t> fstat;
   EFLFaceRule face_rule = EFLFaceRule::mean;
   bool diag = false, echo = false;
+  bool prim_amp = false;
   Real lag_lapse = -1.0;
 };
 
