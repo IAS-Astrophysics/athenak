@@ -89,8 +89,8 @@ struct MHDFaceStencil {
 };
 } // namespace
 
-template<int Dir, MHDScheme S>
-void LaunchHOFacesMHD(const EFLFaceArgsMHD &a, const FaceRange &r, const int nmb) {
+template<int Dir, MHDScheme S, bool kPrimAmp>
+void LaunchHOFacesMHDAmp(const EFLFaceArgsMHD &a, const FaceRange &r, const int nmb) {
   static_assert(Dir >= 0 && Dir <= 2, "Dir must be 0, 1 or 2");
   static_assert(S == MHDScheme::kChar, "the MHD face kernel is instantiated for kChar "
                 "only (the componentwise flux is its in-kernel fallback)");
@@ -125,8 +125,11 @@ void LaunchHOFacesMHD(const EFLFaceArgsMHD &a, const FaceRange &r, const int nmb
   loader.beta_u = a.adm.beta_u;
   loader.alpha = a.adm.alpha;
 
-  const char *name = (Dir == 0) ? "efl_mhd_char_x1" :
-                     ((Dir == 1) ? "efl_mhd_char_x2" : "efl_mhd_char_x3");
+  const char *name = kPrimAmp ?
+      ((Dir == 0) ? "efl_mhd_char_prim_x1" :
+       ((Dir == 1) ? "efl_mhd_char_prim_x2" : "efl_mhd_char_prim_x3")) :
+      ((Dir == 0) ? "efl_mhd_char_x1" :
+       ((Dir == 1) ? "efl_mhd_char_x2" : "efl_mhd_char_x3"));
 
   par_for(name, DevExeSpace(), 0, nmb-1, r.kl, r.ku, r.jl, r.ju, r.il, r.iu,
   KOKKOS_LAMBDA(const int m, const int k, const int j, const int i) {
@@ -168,7 +171,7 @@ void LaunchHOFacesMHD(const EFLFaceArgsMHD &a, const FaceRange &r, const int nmb
       }
     } else {
       const MHDFaceStencil<Dir> stencil{loader, m, k, j, i};
-      const int st = HOFaceFluxGRMHDAt<S, DissRoute::kDOT, MHDLayoutDefault>(
+      const int st = HOFaceFluxGRMHDAt<S, DissRoute::kDOT, MHDLayoutDefault, kPrimAmp>(
           stencil, b0f(m,k,j,i), fho, dg);
       if (st != kMHDFaceOK) {
         if (diag) {
@@ -214,6 +217,15 @@ void LaunchHOFacesMHD(const EFLFaceArgsMHD &a, const FaceRange &r, const int nmb
       }
     }
   });
+}
+
+template<int Dir, MHDScheme S>
+void LaunchHOFacesMHD(const EFLFaceArgsMHD &a, const FaceRange &r, const int nmb) {
+  if (a.prim_amp) {
+    LaunchHOFacesMHDAmp<Dir, S, true>(a, r, nmb);
+  } else {
+    LaunchHOFacesMHDAmp<Dir, S, false>(a, r, nmb);
+  }
 }
 
 template void LaunchHOFacesMHD<0, MHDScheme::kChar>(const EFLFaceArgsMHD &a,
