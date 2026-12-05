@@ -429,8 +429,73 @@ struct MHDC6D5Stash<true> {
   }
 };
 
+template<class Loader>
+KOKKOS_FORCEINLINE_FUNCTION
+void PrimD5(const Loader &load, Real d5w[6]) {
+  Real dd[6];
+  EFL_SRMHD_UNROLL
+  for (int q = 0; q < 3; ++q) {
+    MHDCell cl, cr;
+    load(q, cl);
+    load(5 - q, cr);
+    const Real wl[6] = {cl.u[0], cl.u[1], cl.u[2], cl.p, cl.Bd[1]*cl.isg,
+                        cl.Bd[2]*cl.isg};
+    const Real wr[6] = {cr.u[0], cr.u[1], cr.u[2], cr.p, cr.Bd[1]*cr.isg,
+                        cr.Bd[2]*cr.isg};
+    EFL_SRMHD_UNROLL
+    for (int k = 0; k < 6; ++k) {
+      const Real dk = wr[k] - wl[k];
+      if (q == 0) {
+        dd[k] = dk;
+      } else if (q == 1) {
+        dd[k] = dd[k] - 5.0*dk;
+      } else {
+        d5w[k] = dd[k] + 10.0*dk;
+      }
+    }
+  }
+}
+
+KOKKOS_FORCEINLINE_FUNCTION
+void PrimWaveInput(const frame::FaceFrame &fr, const srmhd::LocalState &ls,
+                   const Real ie, const Real ise, const Real d5w[6], Real w[7]) {
+  const Real duc[3] = {d5w[0], d5w[1], d5w[2]};
+  Real du[3];
+  frame::VecToLocal(fr, duc, du);
+  const Real dp = d5w[3]*ie;
+  const Real db1 = fr.s22*d5w[4]*ise;
+  const Real db2 = (fr.s32*d5w[4] + fr.s33*d5w[5])*ise;
+  const Real iw = 1.0/ls.w;
+  const Real dw = (ls.u[0]*du[0] + ls.u[1]*du[1] + ls.u[2]*du[2])*iw;
+  Real dv[3];
+  EFL_SRMHD_UNROLL
+  for (int a = 0; a < 3; ++a) {
+    dv[a] = (du[a] - ls.v[a]*dw)*iw;
+  }
+  const Real drho = dp/(ls.h*ls.cs2);
+  const Real drhoh = (1.0 + 1.0/ls.cs2)*dp;
+  const Real bb = ls.B[0]*ls.B[0] + ls.B[1]*ls.B[1] + ls.B[2]*ls.B[2];
+  const Real dbb = 2.0*(ls.B[1]*db1 + ls.B[2]*db2);
+  const Real bv = ls.B[0]*ls.v[0] + ls.B[1]*ls.v[1] + ls.B[2]*ls.v[2];
+  const Real dbv = db1*ls.v[1] + db2*ls.v[2] +
+                   ls.B[0]*dv[0] + ls.B[1]*dv[1] + ls.B[2]*dv[2];
+  const Real eh = ls.rhoh*ls.w*ls.w + bb;
+  const Real deh = drhoh*ls.w*ls.w + 2.0*ls.rhoh*ls.w*dw + dbb;
+  const Real dB[3] = {0.0, db1, db2};
+  const Real sg = fr.sdetg;
+  w[0] = sg*(drho*ls.w + ls.rho*dw);
+  EFL_SRMHD_UNROLL
+  for (int a = 0; a < 3; ++a) {
+    w[1 + a] = sg*(deh*ls.v[a] + eh*dv[a] - dbv*ls.B[a] - bv*dB[a]);
+  }
+  w[4] = sg*(deh - dp - 0.5*(dbb*iw*iw - 2.0*bb*iw*iw*iw*dw + 2.0*bv*dbv) -
+             drho*ls.w - ls.rho*dw);
+  w[5] = sg*db1;
+  w[6] = sg*db2;
+}
+
 template<MHDScheme S, DissRoute R = DissRoute::kDOT, class Lay = MHDLayoutDefault,
-         class Loader>
+         bool kPrimAmp = false, class Loader>
 KOKKOS_FORCEINLINE_FUNCTION
 int HOFaceFluxGRMHDAt(const Loader &load, const Real b0f, Real fho[7], MHDFaceDiag &dg,
                       Real *d_out = nullptr) {
@@ -555,11 +620,17 @@ int HOFaceFluxGRMHDAt(const Loader &load, const Real b0f, Real fho[7], MHDFaceDi
             srmhd::RFace rf;
             srmhd::MakeRFace(ls, lam, rf);
             Real w[7];
-            frame::CoordToLocal<7>(fr, d5, w);
-            EFL_SRMHD_UNROLL
-            for (int n = 0; n < 5; ++n) w[n] = w[n]*ie;
-            w[5] = w[5]*ise;
-            w[6] = w[6]*ise;
+            if constexpr (kPrimAmp) {
+              Real d5w[6];
+              PrimD5(load, d5w);
+              PrimWaveInput(fr, ls, ie, ise, d5w, w);
+            } else {
+              frame::CoordToLocal<7>(fr, d5, w);
+              EFL_SRMHD_UNROLL
+              for (int n = 0; n < 5; ++n) w[n] = w[n]*ie;
+              w[5] = w[5]*ise;
+              w[6] = w[6]*ise;
+            }
             Real wmax = 0.0;
             EFL_SRMHD_UNROLL
             for (int n = 0; n < 7; ++n) {
@@ -615,6 +686,12 @@ int HOFaceFluxGRMHDAt(const Loader &load, const Real b0f, Real fho[7], MHDFaceDi
               }
             }
           } else {
+            [[maybe_unused]] Real wp[7];
+            if constexpr (kPrimAmp) {
+              Real d5w[6];
+              PrimD5(load, d5w);
+              PrimWaveInput(fr, ls, ie, ise, d5w, wp);
+            }
             MHDFrameStash<Lay::kStashFrame, 9> fst;
             fst.store(fr);
             srmhd::LU7 f;
@@ -637,11 +714,15 @@ int HOFaceFluxGRMHDAt(const Loader &load, const Real b0f, Real fho[7], MHDFaceDi
                 const frame::FaceFrame fb = fst.load();
                 cds.load(c6, d5);
                 Real w[7];
-                frame::CoordToLocal<7>(fb, d5, w);
-                EFL_SRMHD_UNROLL
-                for (int n = 0; n < 5; ++n) w[n] = w[n]*ie;
-                w[5] = w[5]*ise;
-                w[6] = w[6]*ise;
+                if constexpr (kPrimAmp) {
+                  for (int n = 0; n < 7; ++n) w[n] = wp[n];
+                } else {
+                  frame::CoordToLocal<7>(fb, d5, w);
+                  EFL_SRMHD_UNROLL
+                  for (int n = 0; n < 5; ++n) w[n] = w[n]*ie;
+                  w[5] = w[5]*ise;
+                  w[6] = w[6]*ise;
+                }
                 Real wmax = 0.0;
                 EFL_SRMHD_UNROLL
                 for (int n = 0; n < 7; ++n) {
