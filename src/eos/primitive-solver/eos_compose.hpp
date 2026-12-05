@@ -17,6 +17,7 @@
 
 #include <string>
 #include <limits>
+#include <type_traits>
 
 #include <Kokkos_Core.hpp>
 
@@ -42,7 +43,8 @@ class EOSCompOSE : public EOSPolicyInterface, public LogPolicy, public SupportsE
     ECMUB   = 2,  //! baryon chemical potential [MeV]
     ECMUQ   = 3,  //! charge chemical potential [MeV]
     ECMUL   = 4,  //! lepton chemical potential [MeV]
-    ECLOGE  = 5,  //! log (total energy density / 1 MeV fm^-3)
+    ECLOGE  = 5,  //! log (total energy density / 1 MeV fm^-3); for NQT logs the log of
+                  //! the energy per baryon minus m_mn_eff [MeV]
     ECCS    = 6,  //! sound speed [c]
     ECNVARS = 7
   };
@@ -66,6 +68,7 @@ class EOSCompOSE : public EOSPolicyInterface, public LogPolicy, public SupportsE
     m_nt = 0;
     m_ny = 0;
     m_min_h = std::numeric_limits<Real>::max();
+    m_mn_eff = 0.0;
     mb =    std::numeric_limits<Real>::quiet_NaN();
     min_n = std::numeric_limits<Real>::quiet_NaN();
     max_n = std::numeric_limits<Real>::quiet_NaN();
@@ -92,11 +95,19 @@ class EOSCompOSE : public EOSPolicyInterface, public LogPolicy, public SupportsE
     assert (m_initialized);
     if (n < min_n) {
       return min_T;
-    } else if (e <= 0.0) {
-      return min_T;
     }
-    Real log_e = log2_(e);
-    return temperature_from_var(ECLOGE, log_e, n, Y[0]);
+    if constexpr (std::is_same_v<LogPolicy, NQTLogs>) {
+      Real const eps_res = e/n - m_mn_eff;
+      if (eps_res <= 0.0) {
+        return min_T;
+      }
+      return temperature_from_var(ECLOGE, log2_(eps_res), n, Y[0]);
+    } else {
+      if (e <= 0.0) {
+        return min_T;
+      }
+      return temperature_from_var(ECLOGE, log2_(e), n, Y[0]);
+    }
   }
 
   /// Calculate the temperature using.
@@ -115,7 +126,11 @@ class EOSCompOSE : public EOSPolicyInterface, public LogPolicy, public SupportsE
   KOKKOS_INLINE_FUNCTION Real Energy(Real n, Real T, const Real *Y) const {
     assert (m_initialized);
     Real log_e = eval_at_nty(ECLOGE, n, T, Y[0]);
-    return exp2_(log_e);
+    if constexpr (std::is_same_v<LogPolicy, NQTLogs>) {
+      return n*(m_mn_eff + exp2_(log_e));
+    } else {
+      return exp2_(log_e);
+    }
   }
 
   /// Calculate the pressure using.
@@ -743,6 +758,10 @@ class EOSCompOSE : public EOSPolicyInterface, public LogPolicy, public SupportsE
   size_t m_nn, m_nt, m_ny;
   // Minimum enthalpy per baryon
   Real m_min_h;
+  // NQT only: the tabulated energy is log2(e/n - m_mn_eff), m_mn_eff = (1 + eps0) m_n
+  // [MeV] being just below the lowest e/n of the table. The NQT logs are not scale
+  // covariant, so tabulating e ~ m_n n directly breaks the first law at grid scale.
+  Real m_mn_eff;
 
   // bool to protect against access of uninitialized table and prevent repeated reading
   // of table
