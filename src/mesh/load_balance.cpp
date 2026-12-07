@@ -868,17 +868,17 @@ void MeshRefinement::ClearRecvAndUnpackAMR() {
     UnpackAMRBuffersCC(pz4c->u0, pz4c->coarse_u0, ncc_recv, nfc_recv);
     ncc_recv += pz4c->nz4c;
   }
-  // recv_data is a fixed-length buffer (allocated once in the MeshRefinement ctor and
-  // reused every AMR cycle), so it must NOT be shrunk here -- doing so leaves it at size
-  // 1 for the next cross-rank migration, which then receives out of bounds. recvbuf is
-  // resized to nmb_recv each cycle in InitRecvAMR, so releasing it here is fine.
-  Kokkos::realloc(recvbuf, 1);
   DvceArray5D<Real> *efl_ring = (pmy_mesh->pmb_pack->pdyngr != nullptr) ?
                                 pmy_mesh->pmb_pack->pdyngr->EFLRingForAMR() : nullptr;
   if (efl_ring != nullptr) {
     UnpackAMRBuffersCC(*efl_ring, *efl_ring, ncc_recv, nfc_recv);
     ncc_recv += efl_ring->extent_int(1);
   }
+  // recv_data is a fixed-length buffer (allocated once in the MeshRefinement ctor and
+  // reused every AMR cycle), so it must NOT be shrunk here -- doing so leaves it at size
+  // 1 for the next cross-rank migration, which then receives out of bounds. recvbuf is
+  // resized to nmb_recv each cycle in InitRecvAMR, so releasing it here is fine.
+  Kokkos::realloc(recvbuf, 1);
 #endif
   return;
 }
