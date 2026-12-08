@@ -31,6 +31,7 @@
 #include "radiation/radiation.hpp"
 #include "radiation/radiation_tetrad.hpp"
 #include "radiation_m1/radiation_m1.hpp"
+#include "radiation_m1/radiation_m1_calc_closure.hpp"
 #include "radiation_m1/radiation_m1_helpers.hpp"
 #include "coordinates/adm.hpp"
 #include "particles/particles.hpp"
@@ -91,6 +92,10 @@ void BaseTypeOutput::ComputeDerivedVariable(std::string name, Mesh *pm) {
   int &is = indcs.is;  int &ie  = indcs.ie;
   int &js = indcs.js;  int &je  = indcs.je;
   int &ks = indcs.ks;  int &ke  = indcs.ke;
+  // Variables that are pointwise functions of fields with valid ghost zones are filled
+  // over the whole MeshBlock including ghost zones. Outputs that interpolate (sph) read
+  // the ghost zones, and would otherwise pick up zeros next to MeshBlock faces.
+  int il = 0, iu = n1 - 1, jl = 0, ju = n2 - 1, kl = 0, ku = n3 - 1;
   auto &size = pm->pmb_pack->pmb->mb_size;
   auto &multi_d = pm->multi_d;
   auto &three_d = pm->three_d;
@@ -112,7 +117,7 @@ void BaseTypeOutput::ComputeDerivedVariable(std::string name, Mesh *pm) {
     }
     auto &w0_ = (pm->pmb_pack->phydro != nullptr) ?
       pm->pmb_pack->phydro->w0 : pm->pmb_pack->pmhd->w0;
-    par_for("temperature", DevExeSpace(), 0, (nmb-1), ks, ke, js, je, is, ie,
+    par_for("temperature", DevExeSpace(), 0, (nmb-1), kl, ku, jl, ju, il, iu,
     KOKKOS_LAMBDA(int m, int k, int j, int i) {
       dv(m,i_dv,k,j,i) = w0_(m,IEN,k,j,i) / w0_(m,IDN,k,j,i);
     });
@@ -930,13 +935,12 @@ void BaseTypeOutput::ComputeDerivedVariable(std::string name, Mesh *pm) {
 
   // magnitude of bmag = |bcc|
   // Calculated from cell-centered fields.
-  // Not computed in ghost zones since requires derivative
   if (name.compare("mhd_bmag") == 0) {
     if (derived_var.extent(4) <= 1)
       Kokkos::realloc(derived_var, nmb_alloc, n_dv, n3, n2, n1);
     auto dv = derived_var;
     auto &bcc = pm->pmb_pack->pmhd->bcc0;
-    par_for("bmag", DevExeSpace(), 0, (nmb-1), ks, ke, js, je, is, ie,
+    par_for("bmag", DevExeSpace(), 0, (nmb-1), kl, ku, jl, ju, il, iu,
     KOKKOS_LAMBDA(int m, int k, int j, int i) {
       dv(m,i_dv,k,j,i) = sqrt( bcc(m,IBX,k,j,i)*bcc(m,IBX,k,j,i)
                           + bcc(m,IBY,k,j,i)*bcc(m,IBY,k,j,i)
@@ -1293,7 +1297,9 @@ void BaseTypeOutput::ComputeDerivedVariable(std::string name, Mesh *pm) {
     auto dv = derived_var;
 
     auto u0_  = pradm1->u0;
-    auto chi_ = pradm1->chi;
+    // The closure is recomputed from the current fields rather than read from
+    // pradm1->chi, which is not updated in ghost zones after the last time update.
+    auto BrentFunc_ = pradm1->BrentFunc;
     auto &adm = pm->pmb_pack->padm->adm;
     RadiationM1Params params_ = pradm1->params;
 
@@ -1315,7 +1321,7 @@ void BaseTypeOutput::ComputeDerivedVariable(std::string name, Mesh *pm) {
       w0_ = pradm1->w0;
     }
 
-    par_for("rad_m1_fluidframe", DevExeSpace(), 0, (nmb-1), ks, ke, js, je, is, ie,
+    par_for("rad_m1_fluidframe", DevExeSpace(), 0, (nmb-1), kl, ku, jl, ju, il, iu,
     KOKKOS_LAMBDA(int m, int k, int j, int i) {
       // Load 4-metric, its inverse, shift and normal vector
       Real garr_dd[16];
@@ -1368,17 +1374,19 @@ void BaseTypeOutput::ComputeDerivedVariable(std::string name, Mesh *pm) {
       calc_proj(u_d, u_u, proj_ud); // proj^i_a
 
       for (int nuidx = 0; nuidx < nspecies_; ++nuidx) {
-        const Real E = u0_(m, CombinedIdx(nuidx, M1_E_IDX, nvars_), k, j, i);
+        Real E = u0_(m, CombinedIdx(nuidx, M1_E_IDX, nvars_), k, j, i);
         AthenaPointTensor<Real, TensorSymm::NONE, 4, 1> F_d{};
         pack_F_d(beta_u(1), beta_u(2), beta_u(3),
                  u0_(m, CombinedIdx(nuidx, M1_FX_IDX, nvars_), k, j, i),
                  u0_(m, CombinedIdx(nuidx, M1_FY_IDX, nvars_), k, j, i),
                  u0_(m, CombinedIdx(nuidx, M1_FZ_IDX, nvars_), k, j, i), F_d);
+        apply_floor(g_uu, E, F_d, params_);
 
-        // Radiation stress tensor
+        // Closure and radiation stress tensor, as in FloorAndCalcClosure
+        Real chi{};
         AthenaPointTensor<Real, TensorSymm::SYM2, 4, 2> P_dd{};
-        apply_closure(g_dd, g_uu, n_d, w_lorentz, u_u, v_d, proj_ud, E, F_d,
-                      chi_(m,nuidx,k,j,i), P_dd, params_);
+        calc_closure(BrentFunc_, g_dd, g_uu, n_d, w_lorentz, u_u, v_d, proj_ud, E, F_d,
+                     chi, P_dd, params_, params_.closure_type);
         AthenaPointTensor<Real, TensorSymm::SYM2, 4, 2> T_dd{};
         assemble_rT(n_d, E, F_d, P_dd, T_dd);
 
@@ -1446,7 +1454,7 @@ void BaseTypeOutput::ComputeDerivedVariable(std::string name, Mesh *pm) {
               adm.g_dd(m, 1, 2, k, j, i), adm.g_dd(m, 2, 2, k, j, i)));
           dv(m, nuidx, k, j, i) = J * ene_conv / volform;
           dv(m, nspecies_ + nuidx, k, j, i) = nnu / volform;
-          dv(m, 2*nspecies_ + nuidx, k, j, i) = chi_(m, nuidx, k, j, i);
+          dv(m, 2*nspecies_ + nuidx, k, j, i) = chi;
         } else {
           Real nnu = 0.0;
           if (nvars_ > M1_N_IDX) {
@@ -1472,7 +1480,7 @@ void BaseTypeOutput::ComputeDerivedVariable(std::string name, Mesh *pm) {
       w0_ = pm->pmb_pack->phydro->w0;
     }
 
-    par_for("u_t", DevExeSpace(), 0, (nmb-1), ks, ke, js, je, is, ie,
+    par_for("u_t", DevExeSpace(), 0, (nmb-1), kl, ku, jl, ju, il, iu,
     KOKKOS_LAMBDA(int m, int k, int j, int i) {
       const Real alpha = adm.alpha(m,k,j,i);
       const Real betax = adm.beta_u(m,0,k,j,i);
@@ -1509,7 +1517,7 @@ void BaseTypeOutput::ComputeDerivedVariable(std::string name, Mesh *pm) {
     } else {
       w0_ = pm->pmb_pack->phydro->w0;
     }
-    par_for("win_Vi", DevExeSpace(), 0, (nmb-1), ks, ke, js, je, is, ie,
+    par_for("win_Vi", DevExeSpace(), 0, (nmb-1), kl, ku, jl, ju, il, iu,
     KOKKOS_LAMBDA(int m, int k, int j, int i) {
       const Real alpha = adm.alpha(m,k,j,i);
       const Real betax = adm.beta_u(m,0,k,j,i);
@@ -1587,7 +1595,7 @@ void BaseTypeOutput::ComputeDerivedVariable(std::string name, Mesh *pm) {
     int nx2_ = indcs.nx2;
     int nx3_ = indcs.nx3;
     int idv_local = i_dv;
-    par_for("r_sph", DevExeSpace(), 0, (nmb-1), ks, ke, js, je, is, ie,
+    par_for("r_sph", DevExeSpace(), 0, (nmb-1), kl, ku, jl, ju, il, iu,
     KOKKOS_LAMBDA(int m, int k, int j, int i) {
       Real x1v = CellCenterX(i-is, nx1_, size.d_view(m).x1min,
                                          size.d_view(m).x1max);
