@@ -31,6 +31,7 @@
 #include "radiation/radiation.hpp"
 #include "radiation/radiation_tetrad.hpp"
 #include "radiation_m1/radiation_m1.hpp"
+#include "radiation_m1/radiation_m1_calc_closure.hpp"
 #include "radiation_m1/radiation_m1_helpers.hpp"
 #include "coordinates/adm.hpp"
 #include "particles/particles.hpp"
@@ -1296,7 +1297,9 @@ void BaseTypeOutput::ComputeDerivedVariable(std::string name, Mesh *pm) {
     auto dv = derived_var;
 
     auto u0_  = pradm1->u0;
-    auto chi_ = pradm1->chi;
+    // The closure is recomputed from the current fields rather than read from
+    // pradm1->chi, which is not updated in ghost zones after the last time update.
+    auto BrentFunc_ = pradm1->BrentFunc;
     auto &adm = pm->pmb_pack->padm->adm;
     RadiationM1Params params_ = pradm1->params;
 
@@ -1371,17 +1374,19 @@ void BaseTypeOutput::ComputeDerivedVariable(std::string name, Mesh *pm) {
       calc_proj(u_d, u_u, proj_ud); // proj^i_a
 
       for (int nuidx = 0; nuidx < nspecies_; ++nuidx) {
-        const Real E = u0_(m, CombinedIdx(nuidx, M1_E_IDX, nvars_), k, j, i);
+        Real E = u0_(m, CombinedIdx(nuidx, M1_E_IDX, nvars_), k, j, i);
         AthenaPointTensor<Real, TensorSymm::NONE, 4, 1> F_d{};
         pack_F_d(beta_u(1), beta_u(2), beta_u(3),
                  u0_(m, CombinedIdx(nuidx, M1_FX_IDX, nvars_), k, j, i),
                  u0_(m, CombinedIdx(nuidx, M1_FY_IDX, nvars_), k, j, i),
                  u0_(m, CombinedIdx(nuidx, M1_FZ_IDX, nvars_), k, j, i), F_d);
+        apply_floor(g_uu, E, F_d, params_);
 
-        // Radiation stress tensor
+        // Closure and radiation stress tensor, as in FloorAndCalcClosure
+        Real chi{};
         AthenaPointTensor<Real, TensorSymm::SYM2, 4, 2> P_dd{};
-        apply_closure(g_dd, g_uu, n_d, w_lorentz, u_u, v_d, proj_ud, E, F_d,
-                      chi_(m,nuidx,k,j,i), P_dd, params_);
+        calc_closure(BrentFunc_, g_dd, g_uu, n_d, w_lorentz, u_u, v_d, proj_ud, E, F_d,
+                     chi, P_dd, params_, params_.closure_type);
         AthenaPointTensor<Real, TensorSymm::SYM2, 4, 2> T_dd{};
         assemble_rT(n_d, E, F_d, P_dd, T_dd);
 
@@ -1449,7 +1454,7 @@ void BaseTypeOutput::ComputeDerivedVariable(std::string name, Mesh *pm) {
               adm.g_dd(m, 1, 2, k, j, i), adm.g_dd(m, 2, 2, k, j, i)));
           dv(m, nuidx, k, j, i) = J * ene_conv / volform;
           dv(m, nspecies_ + nuidx, k, j, i) = nnu / volform;
-          dv(m, 2*nspecies_ + nuidx, k, j, i) = chi_(m, nuidx, k, j, i);
+          dv(m, 2*nspecies_ + nuidx, k, j, i) = chi;
         } else {
           Real nnu = 0.0;
           if (nvars_ > M1_N_IDX) {
