@@ -236,6 +236,14 @@ struct DvceEdgeFld4D {
 // 1D-range, and thread teams for use with inner vector threads. Experiments in K-Athena
 // and Parthenon indicate that 1D-range policy is generally faster than multidimensional
 // MD-range policy, so the latter is not used.
+// On host execution spaces (Serial, OpenMP) the multi-D loops parallelize over rows and
+// run the i-loop inside, so indices are computed once per row and the i-loop vectorizes.
+
+// true for execution spaces that run on the host CPU
+template <typename ExeSpace>
+inline constexpr bool host_exe_space =
+    Kokkos::SpaceAccessibility<ExeSpace, Kokkos::HostSpace>::accessible;
+
 //------------------------------
 // 1D loop using Kokkos 1D Range
 template <typename ExeSpace, typename Function>
@@ -261,14 +269,25 @@ inline void par_for(const std::string &name, ExeSpace exec_space,
   const int nj = ju - jl + 1;
   const int ni = iu - il + 1;
   const int nji  = nj * ni;
-  Kokkos::parallel_for(name, Kokkos::RangePolicy<ExeSpace>(exec_space, 0, nji),
-  KOKKOS_LAMBDA(const int &idx) {
-    // compute j,i indices of thread and call function
-    int j = (idx)/ni;
-    int i = (idx - j*ni) + il;
-    j += jl;
-    function(j, i);
-  });
+  if constexpr (host_exe_space<ExeSpace>) {
+    Kokkos::parallel_for(name, Kokkos::RangePolicy<ExeSpace>(exec_space, 0, nj),
+    KOKKOS_LAMBDA(const int &idx) {
+      // compute j index of row and loop over i
+      const int j = idx + jl;
+      for (int i = il; i <= iu; ++i) {
+        function(j, i);
+      }
+    });
+  } else {
+    Kokkos::parallel_for(name, Kokkos::RangePolicy<ExeSpace>(exec_space, 0, nji),
+    KOKKOS_LAMBDA(const int &idx) {
+      // compute j,i indices of thread and call function
+      int j = (idx)/ni;
+      int i = (idx - j*ni) + il;
+      j += jl;
+      function(j, i);
+    });
+  }
 }
 
 //------------------------------
@@ -283,16 +302,28 @@ inline void par_for(const std::string &name, ExeSpace exec_space,
   const int ni = iu - il + 1;
   const int nkji = nk * nj * ni;
   const int nji  = nj * ni;
-  Kokkos::parallel_for(name, Kokkos::RangePolicy<ExeSpace>(exec_space, 0, nkji),
-  KOKKOS_LAMBDA(const int &idx) {
-    // compute k,j,i indices of thread and call function
-    int k = (idx)/nji;
-    int j = (idx - k*nji)/ni;
-    int i = (idx - k*nji - j*ni) + il;
-    k += kl;
-    j += jl;
-    function(k, j, i);
-  });
+  if constexpr (host_exe_space<ExeSpace>) {
+    Kokkos::parallel_for(name, Kokkos::RangePolicy<ExeSpace>(exec_space, 0, nk*nj),
+    KOKKOS_LAMBDA(const int &idx) {
+      // compute k,j indices of row and loop over i
+      const int k = idx/nj + kl;
+      const int j = idx%nj + jl;
+      for (int i = il; i <= iu; ++i) {
+        function(k, j, i);
+      }
+    });
+  } else {
+    Kokkos::parallel_for(name, Kokkos::RangePolicy<ExeSpace>(exec_space, 0, nkji),
+    KOKKOS_LAMBDA(const int &idx) {
+      // compute k,j,i indices of thread and call function
+      int k = (idx)/nji;
+      int j = (idx - k*nji)/ni;
+      int i = (idx - k*nji - j*ni) + il;
+      k += kl;
+      j += jl;
+      function(k, j, i);
+    });
+  }
 }
 
 //------------------------------
@@ -310,18 +341,31 @@ inline void par_for(const std::string &name, ExeSpace exec_space,
   const int nnkji = nn * nk * nj * ni;
   const int nkji  = nk * nj * ni;
   const int nji   = nj * ni;
-  Kokkos::parallel_for(name, Kokkos::RangePolicy<ExeSpace>(exec_space, 0, nnkji),
-  KOKKOS_LAMBDA(const int &idx) {
-    // compute n,k,j,i indices of thread and call function
-    int n = (idx)/nkji;
-    int k = (idx - n*nkji)/nji;
-    int j = (idx - n*nkji - k*nji)/ni;
-    int i = (idx - n*nkji - k*nji - j*ni) + il;
-    n += nl;
-    k += kl;
-    j += jl;
-    function(n, k, j, i);
-  });
+  if constexpr (host_exe_space<ExeSpace>) {
+    Kokkos::parallel_for(name, Kokkos::RangePolicy<ExeSpace>(exec_space, 0, nn*nk*nj),
+    KOKKOS_LAMBDA(const int &idx) {
+      // compute n,k,j indices of row and loop over i
+      const int n = idx/(nk*nj) + nl;
+      const int k = (idx/nj)%nk + kl;
+      const int j = idx%nj + jl;
+      for (int i = il; i <= iu; ++i) {
+        function(n, k, j, i);
+      }
+    });
+  } else {
+    Kokkos::parallel_for(name, Kokkos::RangePolicy<ExeSpace>(exec_space, 0, nnkji),
+    KOKKOS_LAMBDA(const int &idx) {
+      // compute n,k,j,i indices of thread and call function
+      int n = (idx)/nkji;
+      int k = (idx - n*nkji)/nji;
+      int j = (idx - n*nkji - k*nji)/ni;
+      int i = (idx - n*nkji - k*nji - j*ni) + il;
+      n += nl;
+      k += kl;
+      j += jl;
+      function(n, k, j, i);
+    });
+  }
 }
 
 //------------------------------
@@ -342,20 +386,34 @@ inline void par_for(const std::string &name, ExeSpace exec_space,
   const int nnkji  = nn * nk * nj * ni;
   const int nkji   = nk * nj * ni;
   const int nji    = nj * ni;
-  Kokkos::parallel_for(name, Kokkos::RangePolicy<ExeSpace>(exec_space, 0, nmnkji),
-  KOKKOS_LAMBDA(const int &idx) {
-    // compute m,n,k,j,i indices of thread and call function
-    int m = (idx)/nnkji;
-    int n = (idx - m*nnkji)/nkji;
-    int k = (idx - m*nnkji - n*nkji)/nji;
-    int j = (idx - m*nnkji - n*nkji - k*nji)/ni;
-    int i = (idx - m*nnkji - n*nkji - k*nji - j*ni) + il;
-    m += ml;
-    n += nl;
-    k += kl;
-    j += jl;
-    function(m, n, k, j, i);
-  });
+  if constexpr (host_exe_space<ExeSpace>) {
+    Kokkos::parallel_for(name, Kokkos::RangePolicy<ExeSpace>(exec_space, 0, nm*nn*nk*nj),
+    KOKKOS_LAMBDA(const int &idx) {
+      // compute m,n,k,j indices of row and loop over i
+      const int m = idx/(nn*nk*nj) + ml;
+      const int n = (idx/(nk*nj))%nn + nl;
+      const int k = (idx/nj)%nk + kl;
+      const int j = idx%nj + jl;
+      for (int i = il; i <= iu; ++i) {
+        function(m, n, k, j, i);
+      }
+    });
+  } else {
+    Kokkos::parallel_for(name, Kokkos::RangePolicy<ExeSpace>(exec_space, 0, nmnkji),
+    KOKKOS_LAMBDA(const int &idx) {
+      // compute m,n,k,j,i indices of thread and call function
+      int m = (idx)/nnkji;
+      int n = (idx - m*nnkji)/nkji;
+      int k = (idx - m*nnkji - n*nkji)/nji;
+      int j = (idx - m*nnkji - n*nkji - k*nji)/ni;
+      int i = (idx - m*nnkji - n*nkji - k*nji - j*ni) + il;
+      m += ml;
+      n += nl;
+      k += kl;
+      j += jl;
+      function(m, n, k, j, i);
+    });
+  }
 }
 
 //------------------------------------------
