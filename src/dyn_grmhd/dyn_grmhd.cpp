@@ -182,6 +182,7 @@ DynGRMHD::DynGRMHD(MeshBlockPack *pp, ParameterInput *pin) :
   enforce_maximum = pin->GetOrAddBoolean("mhd", "enforce_maximum", true);
   dmp_M = pin->GetOrAddReal("mhd", "dmp_M", 1.2);
   scalar_pplimiter = pin->GetOrAddBoolean("mhd", "scalar_pplimiter", true);
+  flux_corr_fallback = pin->GetOrAddBoolean("mhd", "flux_corr_fallback", false);
   // Upwinding the species on the mass flux leaves them sharp but lets tau's dissipative
   // flux carry composition-dependent rest mass across a contact without the species
   // following (gr-athena: time/xorder_upwind_scalars). Off: the solver's flux.
@@ -243,6 +244,90 @@ DvceArray5D<Real> *DynGRMHD::EFLRingForAMR() {
     return &efl_data.s;
   }
   return nullptr;
+}
+
+namespace {
+// Indices of point (b,a) on MeshBlock face f = 0..5 (inner/outer x1, x2, x3), and of the
+// active cell next to it.
+struct BoundaryFace {
+  int dir;
+  int k, j, i;
+  int kc, jc, ic;
+  bool valid;
+
+  KOKKOS_INLINE_FUNCTION
+  BoundaryFace(const RegionIndcs &indcs, const int f, const int b, const int a) {
+    const bool outer = (f % 2 == 1);
+    dir = f/2;
+    if (dir == 0) {
+      valid = (a < indcs.nx2) && (b < indcs.nx3);
+      kc = indcs.ks + b; jc = indcs.js + a; ic = outer ? indcs.ie : indcs.is;
+    } else if (dir == 1) {
+      valid = (a < indcs.nx1) && (b < indcs.nx3);
+      kc = indcs.ks + b; jc = outer ? indcs.je : indcs.js; ic = indcs.is + a;
+    } else {
+      valid = (a < indcs.nx1) && (b < indcs.nx2);
+      kc = outer ? indcs.ke : indcs.ks; jc = indcs.js + b; ic = indcs.is + a;
+    }
+    k = kc + (outer && dir == 2);
+    j = jc + (outer && dir == 1);
+    i = ic + (outer && dir == 0);
+  }
+
+  KOKKOS_INLINE_FUNCTION
+  Real &Flux(const DvceArray5D<Real> &f1, const DvceArray5D<Real> &f2,
+             const DvceArray5D<Real> &f3, const int m, const int n) const {
+    return (dir == 0) ? f1(m,n,k,j,i) : ((dir == 1) ? f2(m,n,k,j,i) : f3(m,n,k,j,i));
+  }
+};
+} // namespace
+
+//----------------------------------------------------------------------------------------
+//! \fn TaskStatus DynGRMHD::SendFlux
+//! \brief Wrapper for MHD::SendFlux that first saves the fluxes to be corrected
+TaskStatus DynGRMHD::SendFlux(Driver *pdrive, int stage) {
+  if (flux_corr_fallback && pmy_pack->pmesh->multilevel) {
+    SaveBoundaryFluxes();
+  }
+  return pmy_pack->pmhd->SendFlux(pdrive, stage);
+}
+
+//----------------------------------------------------------------------------------------
+//! \fn TaskStatus DynGRMHD::RecvFlux
+//! \brief Wrapper for MHD::RecvFlux that undoes unsafe flux corrections
+TaskStatus DynGRMHD::RecvFlux(Driver *pdrive, int stage) {
+  TaskStatus tstat = pmy_pack->pmhd->RecvFlux(pdrive, stage);
+  if (tstat == TaskStatus::complete && flux_corr_fallback &&
+      pmy_pack->pmesh->multilevel) {
+    RestoreUnsafeFluxes(pdrive, stage);
+  }
+  return tstat;
+}
+
+//----------------------------------------------------------------------------------------
+//! \fn void DynGRMHD::SaveBoundaryFluxes
+//! \brief Save the fluxes on all MeshBlock boundaries
+void DynGRMHD::SaveBoundaryFluxes() {
+  auto indcs = pmy_pack->pmesh->mb_indcs;
+  auto flx1 = pmy_pack->pmhd->uflx.x1f;
+  auto flx2 = pmy_pack->pmhd->uflx.x2f;
+  auto flx3 = pmy_pack->pmhd->uflx.x3f;
+  const int nmb = pmy_pack->nmb_thispack;
+  const int nvar = pmy_pack->pmhd->nmhd + pmy_pack->pmhd->nscalars;
+  const int nface = pmy_pack->pmesh->three_d ? 6 : (pmy_pack->pmesh->multi_d ? 4 : 2);
+  const int nc = std::max(indcs.nx1, std::max(indcs.nx2, indcs.nx3));
+  if (bface_flx.extent_int(0) < nmb) {
+    Kokkos::realloc(bface_flx, std::max(nmb, pmy_pack->pmesh->nmb_maxperrank), nvar,
+                    nface, nc, nc);
+  }
+  auto saved = bface_flx;
+  par_for("save_bface_flx", DevExeSpace(), 0, nmb-1, 0, nvar-1, 0, nface-1, 0, nc-1,
+          0, nc-1, KOKKOS_LAMBDA(int m, int n, int f, int b, int a) {
+    const BoundaryFace bf(indcs, f, b, a);
+    if (bf.valid) {
+      saved(m,n,f,b,a) = bf.Flux(flx1, flx2, flx3, m, n);
+    }
+  });
 }
 
 //----------------------------------------------------------------------------------------
@@ -497,9 +582,9 @@ void DynGRMHDPS<EOSPolicy, ErrorPolicy>::QueueDynGRMHDTasks() {
                      Task_Run, {MHD_SetTmunu});
     }
   }
-  pnr->QueueTask(&MHD::SendFlux, pmhd, MHD_SendFlux, "MHD_SendFlux",
+  pnr->QueueTask(&DynGRMHD::SendFlux, this, MHD_SendFlux, "MHD_SendFlux",
                  Task_Run, {MHD_Flux});
-  pnr->QueueTask(&MHD::RecvFlux, pmhd, MHD_RecvFlux, "MHD_RecvFlux",
+  pnr->QueueTask(&DynGRMHD::RecvFlux, this, MHD_RecvFlux, "MHD_RecvFlux",
                  Task_Run, {MHD_SendFlux});
   if (pz4c != nullptr) {
     pnr->QueueTask(&MHD::RKUpdate, pmhd, MHD_ExplRK, "MHD_ExplRK", Task_Run,
@@ -655,6 +740,96 @@ TaskStatus DynGRMHDPS<EOSPolicy, ErrorPolicy>::ConToPrim(Driver *pdrive, int sta
   eos.ConsToPrim(pmy_pack->pmhd->u0, pmy_pack->pmhd->b0, pmy_pack->pmhd->bcc0,
                  pmy_pack->pmhd->w0, temperature, 0, n1m1, 0, n2m1, 0, n3m1, false);
   return TaskStatus::complete;
+}
+
+//----------------------------------------------------------------------------------------
+//! \fn void DynGRMHDPS::RestoreUnsafeFluxes
+//! \brief FOFC and the scalar limiter run before flux correction, so a corrected flux can
+//! still make the adjacent coarse cell unphysical. Restore the original flux there, at
+//! the cost of conservation at that face.
+template<class EOSPolicy, class ErrorPolicy>
+void DynGRMHDPS<EOSPolicy, ErrorPolicy>::RestoreUnsafeFluxes(Driver *pdrive, int stage) {
+  auto indcs = pmy_pack->pmesh->mb_indcs;
+  auto flx1 = pmy_pack->pmhd->uflx.x1f;
+  auto flx2 = pmy_pack->pmhd->uflx.x2f;
+  auto flx3 = pmy_pack->pmhd->uflx.x3f;
+  auto u0 = pmy_pack->pmhd->u0;
+  auto u1 = pmy_pack->pmhd->u1;
+  auto adm = pmy_pack->padm->adm;
+  auto size = pmy_pack->pmb->mb_size;
+  auto saved = bface_flx;
+  auto eos_ = eos.ps.GetEOS();
+  const int nmb = pmy_pack->nmb_thispack;
+  const int nmhd = pmy_pack->pmhd->nmhd;
+  const int nscal = pmy_pack->pmhd->nscalars;
+  const int nvar = nmhd + nscal;
+  const bool multi_d = pmy_pack->pmesh->multi_d;
+  const bool three_d = pmy_pack->pmesh->three_d;
+  const int nface = saved.extent_int(2);
+  const int nc = saved.extent_int(3);
+  const Real gam0 = pdrive->gam0[stage-1];
+  const Real gam1 = pdrive->gam1[stage-1];
+  const Real beta_dt = (pdrive->beta[stage-1])*(pmy_pack->pmesh->dt);
+  // tolerance on the species limits, to ignore round-off
+  constexpr Real ytol = 1.0e-10;
+
+  // Flag all faces first: a cell on a MeshBlock edge has several of them.
+  DvceArray4D<bool> unsafe("unsafe_flx", nmb, nface, nc, nc);
+  par_for("flag_unsafe_flx", DevExeSpace(), 0, nmb-1, 0, nface-1, 0, nc-1, 0, nc-1,
+  KOKKOS_LAMBDA(int m, int f, int b, int a) {
+    const BoundaryFace bf(indcs, f, b, a);
+    if (!bf.valid) {return;}
+    bool corrected = false;
+    for (int n = 0; n < nvar; ++n) {
+      corrected = corrected || (bf.Flux(flx1, flx2, flx3, m, n) != saved(m,n,f,b,a));
+    }
+    if (!corrected) {return;}
+
+    // Predict the update of the adjacent cell
+    const int k = bf.kc, j = bf.jc, i = bf.ic;
+    Real ut[NCONS];
+    for (int n = 0; n < nvar; ++n) {
+      Real divf = (flx1(m,n,k,j,i+1) - flx1(m,n,k,j,i))/size.d_view(m).dx1;
+      if (multi_d) {
+        divf += (flx2(m,n,k,j+1,i) - flx2(m,n,k,j,i))/size.d_view(m).dx2;
+      }
+      if (three_d) {
+        divf += (flx3(m,n,k+1,j,i) - flx3(m,n,k,j,i))/size.d_view(m).dx3;
+      }
+      ut[n] = gam0*u0(m,n,k,j,i) + gam1*u1(m,n,k,j,i) - beta_dt*divf;
+    }
+
+    const Real &D = ut[IDN];
+    const Real &tau = ut[IEN];
+    bool bad = !(D > 0.0) || !(tau > 0.0);
+    for (int n = 0; n < nscal; ++n) {
+      bad = bad || (ut[nmhd+n] < (eos_.GetMinimumSpeciesFraction(n) - ytol)*D) ||
+                   (ut[nmhd+n] > (eos_.GetMaximumSpeciesFraction(n) + ytol)*D);
+    }
+    if (!bad) {
+      const Real gxx = adm.g_dd(m,0,0,k,j,i), gxy = adm.g_dd(m,0,1,k,j,i);
+      const Real gxz = adm.g_dd(m,0,2,k,j,i), gyy = adm.g_dd(m,1,1,k,j,i);
+      const Real gyz = adm.g_dd(m,1,2,k,j,i), gzz = adm.g_dd(m,2,2,k,j,i);
+      const Real detg = adm::SpatialDet(gxx, gxy, gxz, gyy, gyz, gzz);
+      Real uxx, uxy, uxz, uyy, uyz, uzz;
+      adm::SpatialInv(1.0/detg, gxx, gxy, gxz, gyy, gyz, gzz,
+                      &uxx, &uxy, &uxz, &uyy, &uyz, &uzz);
+      const Real &Sx = ut[IM1], &Sy = ut[IM2], &Sz = ut[IM3];
+      const Real Ssq = uxx*Sx*Sx + uyy*Sy*Sy + uzz*Sz*Sz
+                     + 2.0*(uxy*Sx*Sy + uxz*Sx*Sz + uyz*Sy*Sz);
+      // limit for zero pressure and internal energy
+      bad = (Ssq >= tau*(tau + 2.0*D));
+    }
+    unsafe(m,f,b,a) = bad;
+  });
+
+  par_for("restore_flx", DevExeSpace(), 0, nmb-1, 0, nvar-1, 0, nface-1, 0, nc-1,
+          0, nc-1, KOKKOS_LAMBDA(int m, int n, int f, int b, int a) {
+    if (unsafe(m,f,b,a)) {
+      const BoundaryFace bf(indcs, f, b, a);
+      bf.Flux(flx1, flx2, flx3, m, n) = saved(m,n,f,b,a);
+    }
+  });
 }
 
 //----------------------------------------------------------------------------------------

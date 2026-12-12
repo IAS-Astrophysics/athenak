@@ -95,6 +95,13 @@ class DynGRMHD {
   TaskStatus UpdateExcisionMasks(Driver *d, int stage);
   TaskStatus ApplyPhysicalBCs(Driver *d, int stage);
 
+  // Flux correction, optionally keeping the coarse flux where the corrected one would
+  // make the adjacent coarse cell unphysical
+  TaskStatus SendFlux(Driver *d, int stage);
+  TaskStatus RecvFlux(Driver *d, int stage);
+  void SaveBoundaryFluxes();
+  virtual void RestoreUnsafeFluxes(Driver *d, int stage) = 0;
+
   TaskStatus EFLInitRecv(Driver *d, int stage);
   TaskStatus EFLClear(Driver *d, int stage);
 
@@ -160,6 +167,8 @@ class DynGRMHD {
   Real dmp_M;               // threshold multiplier for discrete maximum principle.
   bool fixed_evolution;     // Disable mhd evolution
   bool scalar_pplimiter;    // Apply positivity preserving limiter on scalar
+  bool flux_corr_fallback;  // undo flux correction at faces where it is unsafe
+  DvceArray5D<Real> bface_flx;  // MeshBlock-boundary fluxes before flux correction
   bool upwind_scalars;      // species flux = mass flux x upwind X (sharper) instead of
                             // the Riemann solver's own flux (consistent with tau)
   DvceArray4D<Real> efl_fd_lo;  // low-order mass flux before the EFL blend; used to
@@ -204,6 +213,8 @@ class DynGRMHDPS : public DynGRMHD {
 
   // functions
   virtual void QueueDynGRMHDTasks();
+
+  virtual void RestoreUnsafeFluxes(Driver *d, int stage);
 
   virtual TaskStatus ConToPrim(Driver* pdrive, int stage);
   virtual void ConToPrimBC(int is, int ie, int js, int je, int ks, int ke);

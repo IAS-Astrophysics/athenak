@@ -198,8 +198,14 @@ class PrimitiveSolver {
   Error CheckDensityValid(Real& mul, Real& muh, Real D, Real bsq,
                           Real rsq, Real rbsq, Real h_min) const;
 
+  //! \brief Largest |S|/D allowed for a given D and q = tau/D, reached at the minimum
+  //         temperature. The magnetic energy is neglected.
+  KOKKOS_INLINE_FUNCTION
+  Real MaxSpecificMomentum(Real D, Real q, Real *Y) const;
+
  public:
   Real tol;
+  bool rescale_momentum = false;  // retry failed solves with S limited to its maximum
 
   /// Constructor
   //PrimitiveSolver(EOS<EOSPolicy, ErrorPolicy> *eos) : peos(eos) {
@@ -492,56 +498,80 @@ SolverResult PrimitiveSolver<EOSPolicy, ErrorPolicy>::ConToPrim(Real prim[NPRIM]
     rsqr *= (factor*factor);
   }*/
 
-  // Bracket the root.
   Real min_h = eos.GetMinimumEnthalpy();
-  Real mul = 0.0;
-  Real muh = 1.0/min_h;
-  // Check if a tighter upper bound exists.
-  if (rsqr > min_h*min_h) {
-    Real mu = 0.0;
-    // We don't need the bound to be that tight, so we reduce
-    // the accuracy of the root solve for speed reasons.
-    Real mulc = mul;
-    Real mulh = muh;
-    bool result = root.NewtonSafe(UpperRoot, mulc, mulh, mu, 1e-10,
-                                  bsqr, rsqr, rbsqr, min_h);
-    // Scream if the bracketing failed.
-    if (!result) {
-      HandleFailure(prim, cons, b, g3d, solver_result);
-      solver_result.error = Error::BRACKETING_FAILED;
-      return solver_result;
-    } else {
-      // To avoid problems with the case where the root and the upper bound collide,
-      // we will perturb the bound slightly upward.
-      // TODO(JF): Is there a more rigorous way of treating this?
-      muh = mu*(1. + 1e-10);
-    }
-  }
-
-  // Check the corner case where the density is outside the permitted
-  // bounds according to the ErrorPolicy.
-  error = CheckDensityValid(mul, muh, D, bsqr, rsqr, rbsqr, min_h);
-  // TODO(JF): This is probably something that should be handled by the ErrorPolicy.
-  if (error != Error::SUCCESS) {
-    HandleFailure(prim, cons, b, g3d, solver_result);
-    solver_result.error = error;
-    return solver_result;
-  }
-
-
-  // Do the root solve. t_guess warm-starts the EOS's temperature-bracket
-  // search across the iterations of this one cell's root find; it is a local
-  // (not a member of the solver, which is shared across threads) so the reuse
-  // is thread-private by construction.
   Real n, P, T, mu;
-  int t_guess = -1;
-  bool result = root.FalsePosition(RootFunction, mul, muh, mu, tol,
-                                   D, q, bsqr, rsqr, rbsqr, Y, &eos, &n, &T, &P,
-                                   &t_guess);
-  // WARNING: the reported number of iterations is not thread-safe and should only be
-  // trusted on single-thread benchmarks.
-  solver_result.iterations = root.iterations;
-  if (!result) {
+  bool rescaled = false;
+  while (true) {
+    // Bracket the root.
+    Real mul = 0.0;
+    Real muh = 1.0/min_h;
+    // Check if a tighter upper bound exists.
+    if (rsqr > min_h*min_h) {
+      Real mu = 0.0;
+      // We don't need the bound to be that tight, so we reduce
+      // the accuracy of the root solve for speed reasons.
+      Real mulc = mul;
+      Real mulh = muh;
+      bool result = root.NewtonSafe(UpperRoot, mulc, mulh, mu, 1e-10,
+                                    bsqr, rsqr, rbsqr, min_h);
+      // Scream if the bracketing failed.
+      if (!result) {
+        HandleFailure(prim, cons, b, g3d, solver_result);
+        solver_result.error = Error::BRACKETING_FAILED;
+        return solver_result;
+      } else {
+        // To avoid problems with the case where the root and the upper bound collide,
+        // we will perturb the bound slightly upward.
+        // TODO(JF): Is there a more rigorous way of treating this?
+        muh = mu*(1. + 1e-10);
+      }
+    }
+
+    // Check the corner case where the density is outside the permitted
+    // bounds according to the ErrorPolicy.
+    error = CheckDensityValid(mul, muh, D, bsqr, rsqr, rbsqr, min_h);
+    // TODO(JF): This is probably something that should be handled by the ErrorPolicy.
+    if (error != Error::SUCCESS) {
+      HandleFailure(prim, cons, b, g3d, solver_result);
+      solver_result.error = error;
+      return solver_result;
+    }
+
+    // Do the root solve. t_guess warm-starts the EOS's temperature-bracket
+    // search across the iterations of this one cell's root find; it is a local
+    // (not a member of the solver, which is shared across threads) so the reuse
+    // is thread-private by construction.
+    int t_guess = -1;
+    bool result = root.FalsePosition(RootFunction, mul, muh, mu, tol,
+                                     D, q, bsqr, rsqr, rbsqr, Y, &eos, &n, &T, &P,
+                                     &t_guess);
+    // WARNING: the reported number of iterations is not thread-safe and should only be
+    // trusted on single-thread benchmarks.
+    solver_result.iterations = root.iterations;
+    if (result) {
+      break;
+    }
+
+    // If S is too large for any state with this D and tau, limit it and retry once. When
+    // only testing for floors, leave this as a failure so that FOFC is triggered.
+    if (rescale_momentum && !rescaled && !eos.IsConservedFlooringFailure() &&
+        bsqr < 0.1*fabs(q)) {
+      const Real rmax = MaxSpecificMomentum(D, q, Y)*(1.0 - 5e-7);
+      if (rsqr > rmax*rmax) {
+        const Real fac = rmax/sqrt(rsqr);
+        for (int a = 0; a < 3; a++) {
+          S_d[a] *= fac;
+          r_d[a] *= fac;
+          r_u[a] *= fac;
+        }
+        rb *= fac;
+        rbsqr = rb*rb;
+        rsqr = Contract(r_u, r_d);
+        solver_result.cons_adjusted = true;
+        rescaled = true;
+        continue;
+      }
+    }
     HandleFailure(prim, cons, b, g3d, solver_result);
     solver_result.error = Error::NO_SOLUTION;
     return solver_result;
@@ -592,6 +622,29 @@ SolverResult PrimitiveSolver<EOSPolicy, ErrorPolicy>::ConToPrim(Real prim[NPRIM]
   }
 
   return solver_result;
+}
+// }}}
+
+// MaxSpecificMomentum {{{
+template<typename EOSPolicy, typename ErrorPolicy>
+KOKKOS_INLINE_FUNCTION
+Real PrimitiveSolver<EOSPolicy, ErrorPolicy>::MaxSpecificMomentum(Real D, Real q,
+      Real *Y) const {
+  const Real mb = eos.GetBaryonMass();
+  Real T = 0.0;
+  eos.ApplyTemperatureLimits(T);
+  // Solve (tau + D) + P = D h W for W with n = D/(mb W).
+  Real W = fmax(1.0, 1.0 + q);
+  Real hW = 1.0 + q;
+  for (int it = 0; it < 8; it++) {
+    Real n = D/(mb*W);
+    eos.ApplyDensityLimits(n);
+    const Real P = eos.GetPressure(n, T, Y);
+    const Real h = (eos.GetEnergy(n, T, Y) + P)/(mb*n);
+    hW = 1.0 + q + P/D;
+    W = fmax(1.0, hW/h);
+  }
+  return hW*sqrt(fmax(0.0, 1.0 - 1.0/(W*W)));
 }
 // }}}
 
