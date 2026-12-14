@@ -550,9 +550,13 @@ void DynGRMHDPS<EOSPolicy, ErrorPolicy>::QueueDynGRMHDTasks() {
   // the NSE resync rewrites the composition and E_B at the current Ye, so running
   // it before M1 updates Ye leaves the two inconsistent for a full step. It is
   // queued in Task_AfterTimeIntegrator below instead.
+  constexpr bool nse_resync = std::is_base_of_v<SupportsTransition, EOSPolicy>;
   if (pmy_pack->prhine != nullptr && pmy_pack->pradm1 == nullptr) {
     pnr->QueueTask(&rhine::RHINE::PostStep, pmy_pack->prhine, MHD_RhinePost,
                    "MHD_RhinePost", Task_End);
+  } else if (nse_resync && pmy_pack->prhine == nullptr && pmy_pack->pradm1 == nullptr) {
+    pnr->QueueTask(&DynGRMHDPS<EOSPolicy, ErrorPolicy>::NSEResync, this, MHD_NSEResync,
+                   "MHD_NSEResync", Task_End);
   }
   pnr->QueueTask(&MHD::ClearSend, pmhd, MHD_ClearS, "MHD_ClearS", Task_End);
   pnr->QueueTask(&MHD::ClearRecv, pmhd, MHD_ClearR, "MHD_ClearR", Task_End);
@@ -581,6 +585,10 @@ void DynGRMHDPS<EOSPolicy, ErrorPolicy>::QueueDynGRMHDTasks() {
       pmy_pack->prhine->post_after_integrator = true;
       pnr->QueueTask(&rhine::RHINE::PostStep, pmy_pack->prhine, MHD_RhinePost,
                      "MHD_RhinePost", Task_AfterTimeIntegrator, {MHD_C2P});
+    } else if (nse_resync) {
+      nse_resync_after_integrator = true;
+      pnr->QueueTask(&DynGRMHDPS<EOSPolicy, ErrorPolicy>::NSEResync, this, MHD_NSEResync,
+                     "MHD_NSEResync", Task_AfterTimeIntegrator, {MHD_C2P});
     }
   }
 }
@@ -599,6 +607,55 @@ void DynGRMHDPS<EOSPolicy, ErrorPolicy>::PrimToConInit(int is, int ie, int js, i
     SetTmunu(nullptr, 0);
     fixed_evolution = fixed;
   }
+}
+
+//----------------------------------------------------------------------------------------
+//! \fn  TaskStatus DynGRMHDPS::NSEResync(Driver *pdrive, int stage)
+//  \brief Transition EOS: set the advected composition of NSE cells to the table values
+template<class EOSPolicy, class ErrorPolicy>
+TaskStatus DynGRMHDPS<EOSPolicy, ErrorPolicy>::NSEResync(Driver *pdrive, int stage) {
+  if constexpr (std::is_base_of_v<SupportsTransition, EOSPolicy>) {
+    if (fixed_evolution || pmy_pack->pmhd->nscalars < SCNVAR) {
+      return TaskStatus::complete;
+    }
+    if (!nse_resync_after_integrator && stage != pdrive->nexp_stages) {
+      return TaskStatus::complete;
+    }
+    auto &indcs = pmy_pack->pmesh->mb_indcs;
+    int ng = indcs.ng;
+    int n1m1 = indcs.nx1 + 2*ng - 1;
+    int n2m1 = (indcs.nx2 > 1) ? (indcs.nx2 + 2*ng - 1) : 0;
+    int n3m1 = (indcs.nx3 > 1) ? (indcs.nx3 + 2*ng - 1) : 0;
+
+    auto &w0 = pmy_pack->pmhd->w0;
+    auto &u0 = pmy_pack->pmhd->u0;
+    auto &temp = temperature;
+    auto &eos_ = eos.ps.GetEOS();
+    const Real mb = eos_.GetBaryonMass();
+    const Real t_conv = eos.ps.GetEOSMutable().GetCodeUnitSystem().TemperatureConversion(
+                            eos.ps.GetEOSMutable().GetEOSUnitSystem());
+
+    const bool excise = pmy_pack->pcoord->coord_data.bh_excise;
+    auto &excision_floor = pmy_pack->pcoord->excision_floor;
+
+    par_for("nse_resync", DevExeSpace(), 0, pmy_pack->nmb_thispack-1,
+            0, n3m1, 0, n2m1, 0, n1m1,
+    KOKKOS_LAMBDA(const int m, const int k, const int j, const int i) {
+      if (excise && excision_floor(m, k, j, i)) { return; }
+      Real Y[MAX_SPECIES] = {0.0};
+      for (int s = 0; s < SCNVAR; ++s) { Y[s] = w0(m, IYF + s, k, j, i); }
+      if (!eos_.NSEResync(w0(m, IDN, k, j, i)/mb, temp(m, 0, k, j, i)*t_conv, Y)) {
+        return;
+      }
+      // Ye (s = 0) is not part of the resync.
+      const Real D = u0(m, IDN, k, j, i);
+      for (int s = 1; s < SCNVAR; ++s) {
+        w0(m, IYF + s, k, j, i) = Y[s];
+        u0(m, IYF + s, k, j, i) = Y[s]*D;
+      }
+    });
+  }
+  return TaskStatus::complete;
 }
 
 //----------------------------------------------------------------------------------------

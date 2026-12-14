@@ -640,6 +640,30 @@ class EOSTransition : public EOSPolicyInterface, public LogPolicy,
     return Kokkos::fmax(min_EB, Kokkos::fmin(eps_comp - eps_helm, max_EB));
   }
 
+  //! \brief Overwrite the advected composition of a state in full NSE (w == 1) with the
+  //! table values. Returns false if Y was left unchanged.
+  KOKKOS_INLINE_FUNCTION bool NSEResync(Real n, Real T, Real *Y) const {
+    if (TransitionFactor(n, T) < 1.0) { return false; }
+    if (n < compose_eos.min_n || T < compose_eos.min_T) { return false; }
+    const Real xn = compose_eos.FrYn(n, T, Y);
+    const Real xp = compose_eos.FrYp(n, T, Y);
+    const Real xa = compose_eos.FrXa(n, T, Y);
+    const Real xh = compose_eos.FrXh(n, T, Y);
+    const Real xsum = xn + xp + xa + xh;
+    if (!(xsum > 0.0)) { return false; }
+    // Both read Y: evaluate before writing.
+    const Real ah = compose_eos.AN(n, T, Y);
+    const Real eb = GetNSEBindingEnergy(n, T, Y);
+    Y[SCXN] = xn/xsum;
+    Y[SCXP] = xp/xsum;
+    Y[SCXA] = xa/xsum;
+    Y[SCXH] = xh/xsum;
+    // The table values can lie outside the species limits.
+    Y[SCAH] = Kokkos::fmax(min_Y[SCAH], Kokkos::fmin(ah, max_Y[SCAH]));
+    Y[SCEB] = Kokkos::fmax(min_Y[SCEB], Kokkos::fmin(eb, max_Y[SCEB]));
+    return true;
+  }
+
   KOKKOS_INLINE_FUNCTION bool IsInitialized() const { return m_initialized; }
 
   KOKKOS_INLINE_FUNCTION void SetNSpecies(int n) {

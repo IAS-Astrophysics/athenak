@@ -103,6 +103,7 @@ class DynGRMHD {
   virtual void QueueDynGRMHDTasks() = 0;
 
   virtual TaskStatus ConToPrim(Driver* pdrive, int stage) = 0;
+  virtual TaskStatus NSEResync(Driver* pdrive, int stage) = 0;
   virtual void ConToPrimBC(int is, int ie, int js, int je, int ks, int ke) = 0;
   virtual void PrimToConInit(int is, int ie, int js, int je, int ks, int ke) = 0;
   virtual void ConvertInternalEnergyToPressure(int is, int ie,
@@ -159,6 +160,7 @@ class DynGRMHD {
   bool enforce_maximum;     // enforce local maximum principle during FOFC
   Real dmp_M;               // threshold multiplier for discrete maximum principle.
   bool fixed_evolution;     // Disable mhd evolution
+  bool nse_resync_after_integrator = false;  // NSEResync runs after the integrator
   bool scalar_pplimiter;    // Apply positivity preserving limiter on scalar
   bool upwind_scalars;      // species flux = mass flux x upwind X (sharper) instead of
                             // the Riemann solver's own flux (consistent with tau)
@@ -206,6 +208,7 @@ class DynGRMHDPS : public DynGRMHD {
   virtual void QueueDynGRMHDTasks();
 
   virtual TaskStatus ConToPrim(Driver* pdrive, int stage);
+  virtual TaskStatus NSEResync(Driver* pdrive, int stage);
   virtual void ConToPrimBC(int is, int ie, int js, int je, int ks, int ke);
   virtual void PrimToConInit(int is, int ie, int js, int je, int ks, int ke);
   virtual void ConvertInternalEnergyToPressure(int is, int ie,

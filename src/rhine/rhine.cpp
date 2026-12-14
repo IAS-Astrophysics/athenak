@@ -260,28 +260,15 @@ TaskStatus RHINE::NSEResyncEOS() {
     Real Y[MAX_SPECIES] = {0.0};
     for (int l = 0; l < N_RHINE_SCALARS; ++l) { Y[SCYE + l] = w0(m, I_YE + l, k, j, i); }
 
-    const Real xn = eos.FrYn(n_fm3, T, Y);
-    const Real xp = eos.FrYp(n_fm3, T, Y);
-    const Real xa = eos.FrXa(n_fm3, T, Y);
-    const Real xh = eos.FrXh(n_fm3, T, Y);
-    const Real xsum = xn + xp + xa + xh;
-    if (!(xsum > 0.0)) { return; }
-    const Real eb_old = w0(m, I_EB, k, j, i);
+    const Real eb_old = Y[SCEB];
+    if (!eos.NSEResync(n_fm3, T, Y)) { return; }
 
-    w0(m, I_XN, k, j, i) = xn / xsum;
-    w0(m, I_XP, k, j, i) = xp / xsum;
-    w0(m, I_XA, k, j, i) = xa / xsum;
-    w0(m, I_XH, k, j, i) = xh / xsum;
-    w0(m, I_AH, k, j, i) = eos.AN(n_fm3, T, Y);
-    w0(m, I_EB, k, j, i) = eos.GetNSEBindingEnergy(n_fm3, T, Y);
-
+    // Ye (l = 0) is not part of the resync.
     const Real D = u0(m, IDN, k, j, i);
-    u0(m, I_XN, k, j, i) = w0(m, I_XN, k, j, i) * D;
-    u0(m, I_XP, k, j, i) = w0(m, I_XP, k, j, i) * D;
-    u0(m, I_XA, k, j, i) = w0(m, I_XA, k, j, i) * D;
-    u0(m, I_XH, k, j, i) = w0(m, I_XH, k, j, i) * D;
-    u0(m, I_AH, k, j, i) = w0(m, I_AH, k, j, i) * D;
-    u0(m, I_EB, k, j, i) = w0(m, I_EB, k, j, i) * D;
+    for (int l = 1; l < N_RHINE_SCALARS; ++l) {
+      w0(m, I_YE + l, k, j, i) = Y[SCYE + l];
+      u0(m, I_YE + l, k, j, i) = Y[SCYE + l] * D;
+    }
 
     if (dt_code > 0.0 && k >= ks && k <= ke && j >= js && j <= je && i >= is && i <= ie) {
       const Real g11 = adm.g_dd(m,0,0,k,j,i), g12 = adm.g_dd(m,0,1,k,j,i);
