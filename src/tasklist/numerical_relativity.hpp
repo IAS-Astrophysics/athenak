@@ -42,6 +42,7 @@ enum TaskName {
   MHD_ExplRK,
   MHD_RhineSrc,
   MHD_RhinePost,
+  MHD_NSEResync,
   MHD_AddSrc,
   MHD_RestU,
   MHD_SendU,

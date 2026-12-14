@@ -556,6 +556,17 @@ class EOSTransition : public EOSPolicyInterface, public LogPolicy,
     return (helmholtz_eos.mp + me - helmholtz_eos.mn)/mb;
   }
 
+  //! \brief Range of E_B allowed by a composition: heavy nuclei bound as Fe-56 (lo) or
+  //! dissociated into nucleons (hi)
+  void BindingScalarBounds(const Real *Y, Real &lo, Real &hi) const {
+    const Real mn   = helmholtz_eos.mn;
+    const Real mH   = helmholtz_eos.mp + me;  // atomic 1H
+    const Real base = Y[SCXN]*mn + Y[SCXP]*mH + Y[SCXA]*(ma + 2*me)/4;
+    const Real q_h  = Y[SCYE] - Y[SCXP] - Y[SCXA]/2;  // charge of the heavy nuclei
+    lo = (base + Y[SCXH]*mFe/56.0)/mb - 1;
+    hi = (base + (Y[SCXH] - q_h)*mn + q_h*mH)/mb - 1;
+  }
+
   //--------------------------------------------------------------------------
   // Composition accessors (NSE composition where w==1, advected otherwise).
   //--------------------------------------------------------------------------
@@ -627,6 +638,30 @@ class EOSTransition : public EOSPolicyInterface, public LogPolicy,
     Real max_EB = (Y_NSE[SCXN]*mn + Y_NSE[SCXP]*mH + Y_NSE[SCXA]*(mn + mH)/2 +
                    Y_NSE[SCXH]*((1 - yq_h)*mn + yq_h*mH))/mb - 1;
     return Kokkos::fmax(min_EB, Kokkos::fmin(eps_comp - eps_helm, max_EB));
+  }
+
+  //! \brief Overwrite the advected composition of a state in full NSE (w == 1) with the
+  //! table values. Returns false if Y was left unchanged.
+  KOKKOS_INLINE_FUNCTION bool NSEResync(Real n, Real T, Real *Y) const {
+    if (TransitionFactor(n, T) < 1.0) { return false; }
+    if (n < compose_eos.min_n || T < compose_eos.min_T) { return false; }
+    const Real xn = compose_eos.FrYn(n, T, Y);
+    const Real xp = compose_eos.FrYp(n, T, Y);
+    const Real xa = compose_eos.FrXa(n, T, Y);
+    const Real xh = compose_eos.FrXh(n, T, Y);
+    const Real xsum = xn + xp + xa + xh;
+    if (!(xsum > 0.0)) { return false; }
+    // Both read Y: evaluate before writing.
+    const Real ah = compose_eos.AN(n, T, Y);
+    const Real eb = GetNSEBindingEnergy(n, T, Y);
+    Y[SCXN] = xn/xsum;
+    Y[SCXP] = xp/xsum;
+    Y[SCXA] = xa/xsum;
+    Y[SCXH] = xh/xsum;
+    // The table values can lie outside the species limits.
+    Y[SCAH] = Kokkos::fmax(min_Y[SCAH], Kokkos::fmin(ah, max_Y[SCAH]));
+    Y[SCEB] = Kokkos::fmax(min_Y[SCEB], Kokkos::fmin(eb, max_Y[SCEB]));
+    return true;
   }
 
   KOKKOS_INLINE_FUNCTION bool IsInitialized() const { return m_initialized; }

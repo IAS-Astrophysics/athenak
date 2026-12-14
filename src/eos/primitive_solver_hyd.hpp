@@ -181,6 +181,9 @@ class PrimitiveSolverHydro {
 
       assert(ps.GetEOSMutable().IsInitialized());
 
+      // Keep the value in use in the parameters for restarts.
+      pin->GetOrAddReal(block, "helm_n_max", ps.GetEOS().GetHelmholtzNMax());
+
       // Hand the table validity edges to the transition-aware error policy.
       if constexpr (std::is_same_v<Primitive::ResetFloorTransition, ErrorPolicy>) {
         Real ld_n, hd_n, ld_t, hd_t;
@@ -217,11 +220,52 @@ class PrimitiveSolverHydro {
     // Set maximum B^2/D
     ps.GetEOSMutable().SetMaximumMagnetization(pin->GetOrAddReal(block, "max_bsq", 1e6));
 
-    for (int n = 0; n < ps.GetEOS().GetNSpecies(); n++) {
-      std::stringstream spec_name;
-      spec_name << "s" << n << "_atmosphere";
-      ps.GetEOSMutable().SetSpeciesAtmosphere(
-          pin->GetOrAddReal(block, spec_name.str(), 0.0), n);
+    // Transition EOS: the atmosphere defaults to free nucleons
+    constexpr bool is_transition =
+        std::is_base_of_v<SupportsTransition, EOSPolicy>;
+    const int nspec = ps.GetEOS().GetNSpecies();
+    Real Y_atm[MAX_SPECIES] = {0.0};
+    for (int n = 0; n < nspec; n++) {
+      Real def = 0.0;
+      if constexpr (is_transition) {
+        if (n == SCYE) {
+          def = 0.5;
+        } else if (n == SCXN) {
+          def = 1.0 - Y_atm[SCYE];
+        } else if (n == SCXP) {
+          def = Y_atm[SCYE];
+        } else if (n == SCAH) {
+          def = 1.0;
+        } else if (n == SCEB) {
+          Real hi;
+          ps.GetEOS().BindingScalarBounds(Y_atm, def, hi);
+        }
+      }
+      ps.GetEOSMutable().SetSpeciesAtmosphere(pin->GetOrAddReal(
+          block, "s" + std::to_string(n) + "_atmosphere", def), n);
+      Y_atm[n] = ps.GetEOS().GetSpeciesAtmosphere(n);
+    }
+    if constexpr (is_transition) {
+      if (nspec >= SCNVAR) {
+        Real eb_lo, eb_hi;
+        ps.GetEOS().BindingScalarBounds(Y_atm, eb_lo, eb_hi);
+        const Real tol  = 1e-5;
+        const Real sumX = Y_atm[SCXN] + Y_atm[SCXP] + Y_atm[SCXA] + Y_atm[SCXH];
+        const Real q_h  = Y_atm[SCYE] - Y_atm[SCXP] - 0.5*Y_atm[SCXA];
+        if (fabs(sumX - 1.0) > tol || q_h < -tol || q_h > 0.5*Y_atm[SCXH] + tol ||
+            Y_atm[SCEB] < eb_lo - tol || Y_atm[SCEB] > eb_hi + tol) {
+          std::cout.precision(10);
+          std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
+                    << std::endl << "Inconsistent atmosphere composition (" << block
+                    << "/s*_atmosphere) for the transition EOS:" << std::endl
+                    << "  Xn + Xp + Xa + Xh = " << sumX << " (must be 1)" << std::endl
+                    << "  charge of heavy nuclei Ye - Xp - Xa/2 = " << q_h
+                    << " (must be in [0, Xh/2] = [0, " << 0.5*Y_atm[SCXH] << "])"
+                    << std::endl << "  binding scalar s" << SCEB << " = " << Y_atm[SCEB]
+                    << " (must be in [" << eb_lo << ", " << eb_hi << "])" << std::endl;
+          std::exit(EXIT_FAILURE);
+        }
+      }
     }
   }
 

@@ -492,6 +492,8 @@ void Driver::Initialize(Mesh *pmesh, ParameterInput *pin, Outputs *pout, bool re
     // NSE composition resync + RHINE diagnostics for the t = 0 output; needs dt.
     if (pmesh->pmb_pack->prhine != nullptr) {
       (void) pmesh->pmb_pack->prhine->PostStep(this, nexp_stages);
+    } else if (pmesh->pmb_pack->pdyngr != nullptr) {
+      (void) pmesh->pmb_pack->pdyngr->NSEResync(this, nexp_stages);
     }
 
     RefreshSTSCycleState(pmesh);
