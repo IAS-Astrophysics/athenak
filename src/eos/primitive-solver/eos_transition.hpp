@@ -556,6 +556,17 @@ class EOSTransition : public EOSPolicyInterface, public LogPolicy,
     return (helmholtz_eos.mp + me - helmholtz_eos.mn)/mb;
   }
 
+  //! \brief Range of E_B allowed by a composition: heavy nuclei bound as Fe-56 (lo) or
+  //! dissociated into nucleons (hi)
+  void BindingScalarBounds(const Real *Y, Real &lo, Real &hi) const {
+    const Real mn   = helmholtz_eos.mn;
+    const Real mH   = helmholtz_eos.mp + me;  // atomic 1H
+    const Real base = Y[SCXN]*mn + Y[SCXP]*mH + Y[SCXA]*(ma + 2*me)/4;
+    const Real q_h  = Y[SCYE] - Y[SCXP] - Y[SCXA]/2;  // charge of the heavy nuclei
+    lo = (base + Y[SCXH]*mFe/56.0)/mb - 1;
+    hi = (base + (Y[SCXH] - q_h)*mn + q_h*mH)/mb - 1;
+  }
+
   //--------------------------------------------------------------------------
   // Composition accessors (NSE composition where w==1, advected otherwise).
   //--------------------------------------------------------------------------

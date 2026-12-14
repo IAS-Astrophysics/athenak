@@ -56,7 +56,7 @@ void EOSTransition<LogPolicy>::SetBaryonMass(Real new_mb) {
   compose_eos.SetBaryonMass(new_mb);
   min_Y[SCEB] = mFe/(56.0*new_mb) - 1.0;      // most bound nucleus is Fe-56
   max_Y[SCEB] = helmholtz_eos.mn/new_mb - 1.0;  // free neutron limit
-  m_min_h     = mFe/56.0;
+  m_min_h     = std::min(new_mb, mFe/56.0);  // Coulomb can bind below Fe-56
   mb          = new_mb;
 }
 
