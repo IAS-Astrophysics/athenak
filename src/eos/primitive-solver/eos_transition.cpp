@@ -103,7 +103,9 @@ void EOSTransition<LogPolicy>::update_bounds() {
   max_Y[SCYE] = compose_eos.max_Y[SCYE];
 
   if (std::isnan(m_helm_n_max)) {
-    m_helm_n_max = std::min(helmholtz_eos.max_n, 1e-6);
+    // Default: a rest-mass density of 1e11 g/cm^3
+    m_helm_n_max = std::min(helmholtz_eos.max_n,
+                            1e11*MakeCGS().MassDensityConversion(eos_units)/mb);
   }
   if (std::isnan(m_helm_T_max)) {
     m_helm_T_max = std::min(helmholtz_eos.max_T, compose_eos.max_T);
@@ -204,7 +206,9 @@ void EOSTransition<LogPolicy>::InitializeTables(std::string fname,
   std::cout << "EOSTransition: mb = " << mb << " MeV (convention), mn = "
             << helmholtz_eos.mn << ", mp = " << helmholtz_eos.mp
             << " MeV (Qnp = " << helmholtz_eos.mn - helmholtz_eos.mp << ")\n"
-            << "  E_B window = [" << min_Y[SCEB] << ", " << max_Y[SCEB] << "]"
+            << "  E_B window = [" << min_Y[SCEB] << ", " << max_Y[SCEB] << "]\n"
+            << "  helm_n_max = " << m_helm_n_max << " fm^-3 ("
+            << m_helm_n_max*mb*eos_units.MassDensityConversion(MakeCGS()) << " g/cm^3)"
             << std::endl;
 }
 

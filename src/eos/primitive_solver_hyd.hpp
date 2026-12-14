@@ -181,6 +181,9 @@ class PrimitiveSolverHydro {
 
       assert(ps.GetEOSMutable().IsInitialized());
 
+      // Keep the value in use in the parameters for restarts.
+      pin->GetOrAddReal(block, "helm_n_max", ps.GetEOS().GetHelmholtzNMax());
+
       // Hand the table validity edges to the transition-aware error policy.
       if constexpr (std::is_same_v<Primitive::ResetFloorTransition, ErrorPolicy>) {
         Real ld_n, hd_n, ld_t, hd_t;
