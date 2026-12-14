@@ -38,7 +38,9 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <iomanip>
 #include <iostream>
+#include <limits>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -613,6 +615,22 @@ int ParameterInput::GetOrAddInteger(std::string block, std::string name, int def
 }
 
 //----------------------------------------------------------------------------------------
+//! \fn std::string RealToString(Real value)
+//  \brief shortest decimal string that reads back as the same Real
+
+namespace {
+std::string RealToString(Real value) {
+  std::ostringstream ss;
+  for (int p = 6; p <= std::numeric_limits<Real>::max_digits10; ++p) {
+    ss.str("");
+    ss << std::setprecision(p) << value;
+    if (static_cast<Real>(atof(ss.str().c_str())) == value) break;
+  }
+  return ss.str();
+}
+} // namespace
+
+//----------------------------------------------------------------------------------------
 //! \fn Real ParameterInput::GetOrAddReal(std::string block, std::string name,
 //    Real def_value)
 //  \brief returns real value stored in block/name if it exists, or creates and sets
@@ -621,7 +639,6 @@ int ParameterInput::GetOrAddInteger(std::string block, std::string name, int def
 Real ParameterInput::GetOrAddReal(std::string block, std::string name, Real def_value) {
   InputBlock* pb;
   InputLine *pl;
-  std::stringstream ss_value;
   Real ret;
 
   Lock();
@@ -632,8 +649,8 @@ Real ParameterInput::GetOrAddReal(std::string block, std::string name, Real def_
     ret = static_cast<Real>(atof(val.c_str()));
   } else {
     pb = FindOrAddBlock(block);
-    ss_value << def_value;
-    AddParameter(pb, name, ss_value.str(), "# Default value added at run time", true);
+    AddParameter(pb, name, RealToString(def_value),
+                 "# Default value added at run time", true);
     ret = def_value;
   }
   Unlock();
@@ -723,12 +740,10 @@ int ParameterInput::SetInteger(std::string block, std::string name, int value) {
 
 Real ParameterInput::SetReal(std::string block, std::string name, Real value) {
   InputBlock* pb;
-  std::stringstream ss_value;
 
   Lock();
   pb = FindOrAddBlock(block);
-  ss_value << value;
-  AddParameter(pb, name, ss_value.str(), "# Updated during run time", true);
+  AddParameter(pb, name, RealToString(value), "# Updated during run time", true);
   Unlock();
   return value;
 }
