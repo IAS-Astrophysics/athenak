@@ -212,7 +212,7 @@ DriftControl::DriftControl(Mesh *pmesh, ParameterInput *pin) :
     std::string ofname = pin->GetString("job", "basename") + ".";
     ofname += dc_fname;
     ofname += ".txt";
-    ofile.open(ofname.c_str());
+    ofile.open(ofname.c_str(), std::ios::out | std::ios::app);
     ofile << "# variety=" << pin->GetString("z4c", "dc_variety")
           << " fixed=(" << dc_fixed[0] << "," << dc_fixed[1] << "," << dc_fixed[2] << ")"
           << " gain=(" << dc_gain[0] << "," << dc_gain[1] << "," << dc_gain[2] << ")";

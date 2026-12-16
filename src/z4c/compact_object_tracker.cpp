@@ -75,17 +75,24 @@ CompactObjectTracker::CompactObjectTracker(Mesh *pmesh, ParameterInput *pin, int
   out_every = pin->GetOrAddInteger("z4c", "co_" + nstr + "_out_every", 1);
 
   if (0 == global_variable::my_rank) {
-    ofile.open(ofname.c_str());
-
-    if (type == BlackHole) {
-      ofile << "# Black Hole";
-    } else {
-      ofile << "# Neutron Star";
+    bool new_file = true;
+    {
+      std::ifstream test(ofname.c_str());
+      new_file = !test.good() || test.peek() == std::ifstream::traits_type::eof();
     }
-    ofile << std::endl;
+    ofile.open(ofname.c_str(), std::ios::out | std::ios::app);
 
-    ofile << "# 1:iter 2:time 3:x 4:y 5:z 6:vx 7:vy 8:vz\n";
-    ofile << std::flush;
+    if (new_file) {
+      if (type == BlackHole) {
+        ofile << "# Black Hole";
+      } else {
+        ofile << "# Neutron Star";
+      }
+      ofile << std::endl;
+
+      ofile << "# 1:iter 2:time 3:x 4:y 5:z 6:vx 7:vy 8:vz\n";
+      ofile << std::flush;
+    }
     ofile << std::setprecision(19);
   }
 }
