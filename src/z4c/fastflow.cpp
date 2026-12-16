@@ -1902,8 +1902,9 @@ FastFlowFinder::FastFlowFinder(MeshBlockPack *pmbp, ParameterInput *pin): pmbp(p
 void FastFlowFinder::Find(Driver *pdrive, int stage) {
   if (stage != pdrive->nexp_stages) return;
   Real time = pmbp->pmesh->time;
+  int cycle = pmbp->pmesh->ncycle;
   for (auto &pahf : pff) {
-    pahf->Find(stage, time);
-    pahf->Write(stage, time);
+    pahf->Find(cycle, time);
+    pahf->Write(cycle, time);
   }
 }
