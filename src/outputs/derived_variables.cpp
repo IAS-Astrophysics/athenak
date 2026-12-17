@@ -6,7 +6,7 @@
 //! \file derived_variables.cpp
 //! \brief Kernels that calculate derived variables for outputs (vorticity, current
 //! density, SGS terms, radiation moments, particle density, ...), storing them into the
-//! "derived_var" device array of the BaseTypeOutput class. Each kernel is referenced
+//! "derived_var" device array of the OutputType class. Each kernel is referenced
 //! from an entry in a module output table (hydro_output.cpp, mhd_output.cpp, ...).
 //! Variables are only calculated over active zones (ghost zones excluded) unless noted.
 
@@ -73,7 +73,7 @@ void ComputeUcBcFromPrimitive(const Real uu1, const Real uu2, const Real uu3,
 // Derived-variable kernels referenced from module output tables (hydro_output.cpp,
 // mhd_output.cpp). Each fills derived_var slot(s) starting at base_slot on all
 // MeshBlocks of this rank; allocation of derived_var is handled by
-// BaseTypeOutput::ComputeDerivedOutputs(). Only active zones are computed unless noted.
+// OutputType::ComputeDerivedOutputs(). Only active zones are computed unless noted.
 //========================================================================================
 
 // z-component of vorticity of the velocity in w0 (useful in 2D)
@@ -1118,12 +1118,12 @@ void ComputePrtclDens(DvceArray5D<Real> &dv, int n, Mesh *pm) {
 }
 
 //----------------------------------------------------------------------------------------
-//! \fn BaseTypeOutput::ComputeDerivedOutputs()
+//! \fn OutputType::ComputeDerivedOutputs()
 //! \brief computes every derived variable of this output by running the kernels
 //! registered from module output tables (each writing its own slots), after making sure
 //! derived_var has the right size.
 
-void BaseTypeOutput::ComputeDerivedOutputs(Mesh *pm) {
+void OutputType::ComputeDerivedOutputs(Mesh *pm) {
   if (derived_kernels.empty()) return;
   int nmb = pm->pmb_pack->nmb_thispack;
   int nmb_alloc = std::max(nmb, pm->pmb_pack->pmesh->nmb_maxperrank);

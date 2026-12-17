@@ -22,7 +22,7 @@
 
 CartesianGridOutput::CartesianGridOutput(ParameterInput *pin, Mesh *pm,
                                          OutputParameters op)
-    : BaseTypeOutput(pin, pm, op) {
+    : OutputType(pin, pm, op) {
   Real center[3], extent[3];
   int numpoints[3];
   bool is_cheb;

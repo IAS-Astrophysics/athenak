@@ -41,10 +41,10 @@
 
 
 //----------------------------------------------------------------------------------------
-// Constructor: also calls BaseTypeOutput base class constructor
+// Constructor: also calls OutputType base class constructor
 // this is not right yet
 PDFOutput::PDFOutput(ParameterInput *pin, Mesh *pm, OutputParameters op) :
-  BaseTypeOutput(pin, pm, op) , pdf_data(op.nbin2 == 0 ? 1 : 2, op.nbin, op.nbin2) {
+  OutputType(pin, pm, op) , pdf_data(op.nbin2 == 0 ? 1 : 2, op.nbin, op.nbin2) {
   // create directories for outputs
   // create a new directory for each pdf
   std::string dir_name;

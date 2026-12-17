@@ -172,11 +172,11 @@ bool FindVarSpec(const std::string& name, MeshBlockPack* p, VarSpec& out,
 }
 
 //----------------------------------------------------------------------------------------
-//! \fn BaseTypeOutput::BuildOutvars
+//! \fn OutputType::BuildOutvars
 //! \brief expand one VarSpec's fixed fields into outvars and register derived kernels.
 //! Derived groups are assigned consecutive slots of derived_var after any already used
 //! by this output (e.g. by the first variable of a 2D PDF).
-void BaseTypeOutput::BuildOutvars(const VarSpec& spec, Mesh *pm) {
+void OutputType::BuildOutvars(const VarSpec& spec, Mesh *pm) {
   MeshBlockPack* p = pm->pmb_pack;
   for (const auto& g : spec.groups) {
     if (g.on_select != nullptr) g.on_select(pm);
@@ -198,11 +198,11 @@ void BaseTypeOutput::BuildOutvars(const VarSpec& spec, Mesh *pm) {
 }
 
 //----------------------------------------------------------------------------------------
-//! \fn BaseTypeOutput::AddTableVariable
+//! \fn OutputType::AddTableVariable
 //! \brief table lookup + physics checks + fixed fields + post-steps for one requested
 //! variable. Exits with a module-specific error if the variable's module (or an extra
 //! requirement such as dynamical GR) is missing.
-bool BaseTypeOutput::AddTableVariable(const std::string& variable, Mesh *pm) {
+bool OutputType::AddTableVariable(const std::string& variable, Mesh *pm) {
   VarSpec spec;
   const ModuleOutputTable* owner = nullptr;
   if (!FindVarSpec(variable, pm->pmb_pack, spec, &owner)) return false;

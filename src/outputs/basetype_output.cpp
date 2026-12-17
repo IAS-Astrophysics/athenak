@@ -3,7 +3,7 @@
 // Licensed under the 3-clause BSD License (the "LICENSE")
 //========================================================================================
 //! \file basetype_output.cpp
-//  \brief implements BaseTypeOutput constructor, and LoadOutputData functions
+//  \brief implements OutputType constructor, and LoadOutputData functions
 //
 
 #include <iostream>
@@ -31,10 +31,10 @@
 #endif
 
 //----------------------------------------------------------------------------------------
-// BaseTypeOutput base class constructor
+// OutputType base class constructor
 // Creates vector of output variable data
 
-BaseTypeOutput::BaseTypeOutput(ParameterInput *pin, Mesh *pm, OutputParameters opar) :
+OutputType::OutputType(ParameterInput *pin, Mesh *pm, OutputParameters opar) :
     out_params(opar),
     derived_var("derived-var",1,1,1,1,1),
     outarray("cc_outvar",1,1,1,1,1),
@@ -79,11 +79,11 @@ BaseTypeOutput::BaseTypeOutput(ParameterInput *pin, Mesh *pm, OutputParameters o
 }
 
 //----------------------------------------------------------------------------------------
-// BaseTypeOutput::LoadOutputData()
+// OutputType::LoadOutputData()
 // create std::vector of HostArray3Ds containing data specified in <output> block for
 // this output type
 
-void BaseTypeOutput::LoadOutputData(Mesh *pm) {
+void OutputType::LoadOutputData(Mesh *pm) {
   // out_data_ vector (indexed over # of output MBs) stores 4D array of variables
   // so start iteration over number of MeshBlocks
   // TODO(@user): get this working for multiple physics, which may be either defined/undef

@@ -32,10 +32,10 @@
 //#include "outputs.hpp"
 
 //----------------------------------------------------------------------------------------
-// constructor: also calls BaseTypeOutput base class constructor
+// constructor: also calls OutputType base class constructor
 
 RestartOutput::RestartOutput(ParameterInput *pin, Mesh *pm, OutputParameters op) :
-  BaseTypeOutput(pin, pm, op) {
+  OutputType(pin, pm, op) {
   // create directories for outputs. Comments in binary.cpp constructor explain why
   mkdir("rst",0775);
   bool single_file_per_rank = op.single_file_per_rank;

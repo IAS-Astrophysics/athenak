@@ -250,18 +250,18 @@ struct TrackedParticleData {
 
 //----------------------------------------------------------------------------------------
 // \brief abstract base class for different output types (modes/formats); node in
-//        std::list of BaseTypeOutput created & stored in the Outputs class
+//        std::list of OutputType created & stored in the Outputs class
 
-class BaseTypeOutput {
+class OutputType {
  public:
-  BaseTypeOutput(ParameterInput *pin, Mesh *pm, OutputParameters oparams);
-  virtual ~BaseTypeOutput() = default;
+  OutputType(ParameterInput *pin, Mesh *pm, OutputParameters oparams);
+  virtual ~OutputType() = default;
   // copy constructor and assignment operator
-  BaseTypeOutput(const BaseTypeOutput& copy_other) = default;
-  BaseTypeOutput& operator=(const BaseTypeOutput& copy_other) = default;
+  OutputType(const OutputType& copy_other) = default;
+  OutputType& operator=(const OutputType& copy_other) = default;
   // move constructor and assignment operator
-  BaseTypeOutput(BaseTypeOutput&&) = default;
-  BaseTypeOutput& operator=(BaseTypeOutput&&) = default;
+  OutputType(OutputType&&) = default;
+  OutputType& operator=(OutputType&&) = default;
 
   // data
   OutputParameters out_params;   // params read from <output> block for this type
@@ -321,9 +321,9 @@ class BaseTypeOutput {
 
 //----------------------------------------------------------------------------------------
 //! \class FormattedTableOutput
-//  \brief derived BaseTypeOutput class for formatted table (tabular) data
+//  \brief derived OutputType class for formatted table (tabular) data
 
-class FormattedTableOutput : public BaseTypeOutput {
+class FormattedTableOutput : public OutputType {
  public:
   FormattedTableOutput(ParameterInput *pin, Mesh *pm, OutputParameters oparams);
   void WriteOutputFile(Mesh *pm, ParameterInput *pin) override;
@@ -331,9 +331,9 @@ class FormattedTableOutput : public BaseTypeOutput {
 
 //----------------------------------------------------------------------------------------
 //! \class HistoryOutput
-//  \brief derived BaseTypeOutput class for history data
+//  \brief derived OutputType class for history data
 
-class HistoryOutput : public BaseTypeOutput {
+class HistoryOutput : public OutputType {
  public:
   HistoryOutput(ParameterInput *pin, Mesh *pm, OutputParameters oparams);
 
@@ -349,9 +349,9 @@ class HistoryOutput : public BaseTypeOutput {
 
 //----------------------------------------------------------------------------------------
 //! \class CoarsenedBinaryOutput
-//  \brief derived BaseTypeOutput class for coarsened binary grid data
+//  \brief derived OutputType class for coarsened binary grid data
 
-class CoarsenedBinaryOutput : public BaseTypeOutput {
+class CoarsenedBinaryOutput : public OutputType {
  public:
   CoarsenedBinaryOutput(ParameterInput *pin, Mesh *pm, OutputParameters oparams);
 
@@ -389,9 +389,9 @@ struct PDFData {
 
 //----------------------------------------------------------------------------------------
 //! \class PDFOutput
-//  \brief derived BaseTypeOutput class for pdf data
+//  \brief derived OutputType class for pdf data
 
-class PDFOutput : public BaseTypeOutput {
+class PDFOutput : public OutputType {
  public:
   PDFOutput(ParameterInput *pin, Mesh *pm, OutputParameters oparams);
 
@@ -403,9 +403,9 @@ class PDFOutput : public BaseTypeOutput {
 
 //----------------------------------------------------------------------------------------
 //! \class MeshVTKOutput
-//  \brief derived BaseTypeOutput class for mesh data in VTK (legacy) format
+//  \brief derived OutputType class for mesh data in VTK (legacy) format
 
-class MeshVTKOutput : public BaseTypeOutput {
+class MeshVTKOutput : public OutputType {
  public:
   MeshVTKOutput(ParameterInput *pin, Mesh *pm, OutputParameters oparams);
   void WriteOutputFile(Mesh *pm, ParameterInput *pin) override;
@@ -413,9 +413,9 @@ class MeshVTKOutput : public BaseTypeOutput {
 
 //----------------------------------------------------------------------------------------
 //! \class ParticleVTKOutput
-//  \brief derived BaseTypeOutput class for particle data in VTK (legacy) format
+//  \brief derived OutputType class for particle data in VTK (legacy) format
 
-class ParticleVTKOutput : public BaseTypeOutput {
+class ParticleVTKOutput : public OutputType {
  public:
   ParticleVTKOutput(ParameterInput *pin, Mesh *pm, OutputParameters oparams);
   void LoadOutputData(Mesh *pm) override;
@@ -429,8 +429,8 @@ class ParticleVTKOutput : public BaseTypeOutput {
 
 //----------------------------------------------------------------------------------------
 //! \class MeshBinaryOutput
-//  \brief derived BaseTypeOutput class for binary mesh data (nbf format in pegasus++)
-class MeshBinaryOutput : public BaseTypeOutput {
+//  \brief derived OutputType class for binary mesh data (nbf format in pegasus++)
+class MeshBinaryOutput : public OutputType {
  public:
   MeshBinaryOutput(ParameterInput *pin, Mesh *pm, OutputParameters oparams);
   void WriteOutputFile(Mesh *pm, ParameterInput *pin) override;
@@ -438,9 +438,9 @@ class MeshBinaryOutput : public BaseTypeOutput {
 
 //----------------------------------------------------------------------------------------
 //! \class RestartOutput
-//  \brief derived BaseTypeOutput class for restarts
+//  \brief derived OutputType class for restarts
 
-class RestartOutput : public BaseTypeOutput {
+class RestartOutput : public OutputType {
  public:
   RestartOutput(ParameterInput *pin, Mesh *pm, OutputParameters oparams);
   void LoadOutputData(Mesh *pm) override;
@@ -452,8 +452,8 @@ class CartesianGrid;
 
 //----------------------------------------------------------------------------------------
 //! \class CartesianGridOutput
-//  \brief derived BaseTypeOutput class for output on a Cartesian grid
-class CartesianGridOutput : public BaseTypeOutput {
+//  \brief derived OutputType class for output on a Cartesian grid
+class CartesianGridOutput : public OutputType {
   struct MetaData {
     int cycle;
     float time;
@@ -480,8 +480,8 @@ class SphericalSurface;
 
 //----------------------------------------------------------------------------------------
 //! \class SphericalGridOutput
-//  \brief derived BaseTypeOutput class for output on a Cartesian grid
-class SphericalSurfaceOutput : public BaseTypeOutput {
+//  \brief derived OutputType class for output on a Cartesian grid
+class SphericalSurfaceOutput : public OutputType {
  public:
   SphericalSurfaceOutput(ParameterInput *pin, Mesh *pm, OutputParameters oparams);
   ~SphericalSurfaceOutput();
@@ -495,9 +495,9 @@ class SphericalSurfaceOutput : public BaseTypeOutput {
 };
 //----------------------------------------------------------------------------------------
 //! \class EventLogOutput
-//  \brief derived BaseTypeOutput class for event counter data
+//  \brief derived OutputType class for event counter data
 
-class EventLogOutput : public BaseTypeOutput {
+class EventLogOutput : public OutputType {
  public:
   EventLogOutput(ParameterInput *pin, Mesh *pm, OutputParameters oparams);
 
@@ -511,9 +511,9 @@ class EventLogOutput : public BaseTypeOutput {
 
 //----------------------------------------------------------------------------------------
 //! \class TrackedParticleOutput
-//  \brief derived BaseTypeOutput class for tracked particle data in binary format
+//  \brief derived OutputType class for tracked particle data in binary format
 
-class TrackedParticleOutput : public BaseTypeOutput {
+class TrackedParticleOutput : public OutputType {
  public:
   TrackedParticleOutput(ParameterInput *pin, Mesh *pm, OutputParameters oparams);
   void LoadOutputData(Mesh *pm) override;
@@ -529,7 +529,7 @@ class TrackedParticleOutput : public BaseTypeOutput {
 
 //----------------------------------------------------------------------------------------
 //! \class Outputs
-//  \brief root class for all Athena++ outputs. Provides a std::vector of BaseTypeOutputs,
+//  \brief root class for all Athena++ outputs. Provides a std::vector of OutputTypes,
 //   with each element representing one mode/format of output to be made.
 
 class Outputs {
@@ -537,8 +537,8 @@ class Outputs {
   Outputs(ParameterInput *pin, Mesh *pm);
   ~Outputs();
 
-  // use vector of pointers to BaseTypeOutputs since it is an abstract base class
-  std::vector<BaseTypeOutput*> pout_list;
+  // use vector of pointers to OutputTypes since it is an abstract base class
+  std::vector<OutputType*> pout_list;
 };
 
 #endif // OUTPUTS_OUTPUTS_HPP_
