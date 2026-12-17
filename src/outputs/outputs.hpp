@@ -179,7 +179,7 @@ struct VarRequirement {
 };
 
 struct VarSpec {
-  const char* name;                // input-file choice, e.g. "mhd_u_bcc"
+  std::string name;                // input-file choice, e.g. "mhd_u_bcc"
   std::vector<GroupSpec> groups;   // empty => fields come only from post-steps
   VarRequirement require = {};     // optional extra requirement
 };
@@ -197,6 +197,7 @@ struct ModuleOutputTable {
 // Per-module builders (each defined in its module's *_output.cpp)
 std::vector<VarSpec> HydroOutputVars(MeshBlockPack* pmbp);
 std::vector<VarSpec> MhdOutputVars(MeshBlockPack* pmbp);
+std::vector<VarSpec> RadOutputVars(MeshBlockPack* pmbp);
 
 // Helper for tables: derived-group fields <prefix>1..<prefix>n in local slots 0..n-1
 std::vector<FieldSpec> NumberedFields(const std::string& prefix, int n);
@@ -224,6 +225,9 @@ void ComputeMhdJcon(DvceArray5D<Real>& dv, int base_slot, Mesh* pm);
 void SelectMhdJcon(Mesh* pm);   // on_select hook for mhd_jcon
 void ComputeMhdSgs(DvceArray5D<Real>& dv, int base_slot, Mesh* pm);
 void ComputeMhdDynamoKs(DvceArray5D<Real>& dv, int base_slot, Mesh* pm);
+void ComputeRadCoord(DvceArray5D<Real>& dv, int base_slot, Mesh* pm);
+void ComputeRadFluid(DvceArray5D<Real>& dv, int base_slot, Mesh* pm);
+void ComputeRadCoordFluid(DvceArray5D<Real>& dv, int base_slot, Mesh* pm);
 
 //----------------------------------------------------------------------------------------
 //! \struct OutputParameters
@@ -389,11 +393,10 @@ class BaseTypeOutput {
   std::vector<std::pair<std::string, int>> legacy_derived;
   // expand one VarSpec's fixed fields into outvars (+ register derived kernels)
   void BuildOutvars(const VarSpec& spec, Mesh *pm);
-  // look up table_name in the active module tables; if found, add its fields plus the
-  // scalar / dynamical-GR post-steps to outvars and return true. 'variable' is the name
-  // as written in the input file (may differ from table_name, e.g. for rad_* outputs).
-  bool AddTableVariable(const std::string& table_name, const std::string& variable,
-                        Mesh *pm);
+  // look up 'variable' in the module output tables; if found, check its physics
+  // requirements, add its fields plus the scalar / dynamical-GR post-steps to outvars
+  // and return true
+  bool AddTableVariable(const std::string& variable, Mesh *pm);
 };
 
 

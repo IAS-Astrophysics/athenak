@@ -44,10 +44,16 @@ bool IsIdeal(const DvceArray5D<Real>* a, MeshBlockPack* p) {
 //! \brief passive scalars (dynamic count) added OUTSIDE the table. Conserved-type
 //! outputs get r_NN from u0; primitive-type outputs get s_NN from w0. Scalars are
 //! inserted directly after the last field already drawn from the same array (so for
-//! mhd_u_bcc they precede bcc1..3), or appended if there is none (e.g. hydro_u_s).
+//! mhd_u_bcc they precede bcc1..3). If there is none (e.g. hydro_u_s, rad_hydro_u_s)
+//! they go before the first derived field (e.g. radiation moments), else at the end.
 //! Only entries at positions >= 'start' (i.e. added for this variable) are considered.
 void AppendScalars(std::vector<OutputVariableInfo>& outvars, std::size_t start,
-                   const std::string& var, MeshBlockPack* p) {
+                   const std::string& variable, MeshBlockPack* p,
+                   const DvceArray5D<Real>* derived) {
+  // rad_hydro_<x> / rad_mhd_<x> carry the same scalars as hydro_<x> / mhd_<x>
+  const bool rad_fluid = variable.compare(0, 9, "rad_hydro") == 0 ||
+                         variable.compare(0, 7, "rad_mhd") == 0;
+  const std::string var = rad_fluid ? variable.substr(4) : variable;
   DvceArray5D<Real>* arr = nullptr;
   const char* prefix = nullptr;
   int nbase = 0, nscal = 0;
@@ -68,8 +74,14 @@ void AppendScalars(std::vector<OutputVariableInfo>& outvars, std::size_t start,
   }
 
   std::size_t pos = outvars.size();
+  bool found = false;
   for (std::size_t i = start; i < outvars.size(); ++i) {
-    if (outvars[i].data_ptr == arr) pos = i + 1;
+    if (outvars[i].data_ptr == arr) { pos = i + 1; found = true; }
+  }
+  if (!found) {
+    for (std::size_t i = start; i < outvars.size(); ++i) {
+      if (outvars[i].data_ptr == derived) { pos = i; break; }
+    }
   }
   std::vector<OutputVariableInfo> scalars;
   for (int n = nbase; n < nbase + nscal; ++n) {
@@ -99,6 +111,7 @@ void ApplyDynGR(std::vector<OutputVariableInfo>& outvars, std::size_t start,
 // --- registry: activeness tests ---
 bool HydroActive(MeshBlockPack* p) { return p->phydro != nullptr; }
 bool MhdActive(MeshBlockPack* p)   { return p->pmhd   != nullptr; }
+bool RadActive(MeshBlockPack* p)   { return p->prad   != nullptr; }
 
 } // namespace
 
@@ -121,6 +134,7 @@ const std::vector<ModuleOutputTable>& AllModuleTables() {
   static const std::vector<ModuleOutputTable> tables = {
     { "Hydro", "<hydro>", HydroActive, HydroOutputVars },
     { "MHD",   "<mhd>",   MhdActive,   MhdOutputVars   },
+    { "Radiation", "<radiation>", RadActive, RadOutputVars },
     // future: { "Z4c", "<z4c>", Z4cActive, Z4cOutputVars }, ...
   };
   return tables;
@@ -176,11 +190,10 @@ void BaseTypeOutput::BuildOutvars(const VarSpec& spec, Mesh *pm) {
 //! \brief table lookup + physics checks + fixed fields + post-steps for one requested
 //! variable. Exits with a module-specific error if the variable's module (or an extra
 //! requirement such as dynamical GR) is missing.
-bool BaseTypeOutput::AddTableVariable(const std::string& table_name,
-                                      const std::string& variable, Mesh *pm) {
+bool BaseTypeOutput::AddTableVariable(const std::string& variable, Mesh *pm) {
   VarSpec spec;
   const ModuleOutputTable* owner = nullptr;
-  if (!FindVarSpec(table_name, pm->pmb_pack, spec, &owner)) return false;
+  if (!FindVarSpec(variable, pm->pmb_pack, spec, &owner)) return false;
 
   // physics checks: owning module must be constructed, plus any extra requirement
   if (!owner->is_active(pm->pmb_pack)) {
@@ -203,7 +216,7 @@ bool BaseTypeOutput::AddTableVariable(const std::string& table_name,
 
   std::size_t start = outvars.size();
   BuildOutvars(spec, pm);                                    // fixed fields
-  AppendScalars(outvars, start, table_name, pm->pmb_pack);   // passive scalars
+  AppendScalars(outvars, start, variable, pm->pmb_pack, &derived_var);  // scalars
   ApplyDynGR(outvars, start, variable, pm->pmb_pack);        // eint->press, temperature
   return true;
 }

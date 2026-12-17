@@ -118,6 +118,7 @@ add_executable(
         outputs/output_vars.cpp
         outputs/hydro_output.cpp
         outputs/mhd_output.cpp
+        outputs/rad_output.cpp
         outputs/cartgrid.cpp
         outputs/derived_variables.cpp
         outputs/binary.cpp

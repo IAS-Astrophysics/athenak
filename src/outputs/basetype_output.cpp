@@ -99,15 +99,8 @@ BaseTypeOutput::BaseTypeOutput(ParameterInput *pin, Mesh *pm, OutputParameters o
 
   for (const auto& variable : variables) {
     // Variables in a migrated module's output table (hydro_output.cpp, mhd_output.cpp,
-    // ...). rad_hydro_* / rad_mhd_* outputs contain the fluid fields of the matching
-    // hydro_* / mhd_* table entry, followed by the radiation moments added below.
-    std::string table_name = variable;
-    if (variable.compare(0, 9, "rad_hydro") == 0 ||
-        variable.compare(0, 7, "rad_mhd") == 0) {
-      table_name = variable.substr(4);
-    }
-    bool in_table = AddTableVariable(table_name, variable, pm);
-    if (in_table && table_name == variable) {continue;}
+    // rad_output.cpp, ...)
+    if (AddTableVariable(variable, pm)) {continue;}
 
     // ---- legacy if-chain for names not yet migrated into a module output table ----
     int n_derived_before = out_params.n_derived;
@@ -124,14 +117,6 @@ BaseTypeOutput::BaseTypeOutput(ParameterInput *pin, Mesh *pm, OutputParameters o
       if (variable == "grav_phi") {
         RequirePhysics(pmbp->pgrav != nullptr, variable, blk, "Gravity",
                        "a <gravity> block");
-      }
-      if (starts("rad_")) {
-        RequirePhysics(pmbp->prad != nullptr, variable, blk, "Radiation",
-                       "a <radiation> block");
-      }
-      if (variable == "rad_fluid" || variable == "rad_coord_fluid") {
-        RequirePhysics(pmbp->phydro != nullptr || pmbp->pmhd != nullptr, variable, blk,
-                       "Hydro or MHD", "a <hydro> or <mhd> block");
       }
       if (variable == "adm" || starts("adm_")) {
         RequirePhysics(pmbp->padm != nullptr, variable, blk, "ADM",
@@ -210,44 +195,6 @@ BaseTypeOutput::BaseTypeOutput(ParameterInput *pin, Mesh *pm, OutputParameters o
       outvars.emplace_back("weyl_ipsi4",1,&(pm->pmb_pack->pz4c->u_weyl));
     }
 
-    // radiation moments in coordinate frame
-    if (variable.compare(0, 9, "rad_coord") == 0 ||
-        variable.compare(0, 9, "rad_hydro") == 0 ||
-        variable.compare(0, 7, "rad_mhd") == 0) {
-      out_params.contains_derived = true;
-      out_params.n_derived += 10;
-      outvars.emplace_back("r00",0,&(derived_var));
-      outvars.emplace_back("r01",1,&(derived_var));
-      outvars.emplace_back("r02",2,&(derived_var));
-      outvars.emplace_back("r03",3,&(derived_var));
-      outvars.emplace_back("r11",4,&(derived_var));
-      outvars.emplace_back("r12",5,&(derived_var));
-      outvars.emplace_back("r13",6,&(derived_var));
-      outvars.emplace_back("r22",7,&(derived_var));
-      outvars.emplace_back("r23",8,&(derived_var));
-      outvars.emplace_back("r33",9,&(derived_var));
-    }
-
-    // radiation moments in fluid frame
-    if (variable.compare("rad_fluid") == 0 ||
-        variable.compare("rad_coord_fluid") == 0 ||
-        variable.compare(0, 9, "rad_hydro") == 0 ||
-        variable.compare(0, 7, "rad_mhd") == 0) {
-      bool needs_fluid_only = (variable.compare("rad_fluid") == 0);
-      int moments_offset = !(needs_fluid_only) ? 10 : 0;
-      out_params.contains_derived = true;
-      out_params.n_derived += 10;
-      outvars.emplace_back("r00_ff",moments_offset+0,&(derived_var));
-      outvars.emplace_back("r01_ff",moments_offset+1,&(derived_var));
-      outvars.emplace_back("r02_ff",moments_offset+2,&(derived_var));
-      outvars.emplace_back("r03_ff",moments_offset+3,&(derived_var));
-      outvars.emplace_back("r11_ff",moments_offset+4,&(derived_var));
-      outvars.emplace_back("r12_ff",moments_offset+5,&(derived_var));
-      outvars.emplace_back("r13_ff",moments_offset+6,&(derived_var));
-      outvars.emplace_back("r22_ff",moments_offset+7,&(derived_var));
-      outvars.emplace_back("r23_ff",moments_offset+8,&(derived_var));
-      outvars.emplace_back("r33_ff",moments_offset+9,&(derived_var));
-    }
     // record legacy derived variables so ComputeDerivedOutputs() computes them
     if (out_params.n_derived > n_derived_before) {
       legacy_derived.emplace_back(variable, n_derived_before);
