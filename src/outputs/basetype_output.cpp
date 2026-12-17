@@ -117,11 +117,6 @@ BaseTypeOutput::BaseTypeOutput(ParameterInput *pin, Mesh *pm, OutputParameters o
       MeshBlockPack *pmbp = pm->pmb_pack;
       const std::string &blk = out_params.block_name;
       auto starts = [&variable](const char *pre) {return variable.rfind(pre, 0) == 0;};
-      if (variable == "mhd_curv" || variable == "mhd_k_jxb" ||
-          variable == "mhd_curv_perp" || variable == "mhd_jcon" ||
-          variable == "mhd_sgs" || variable == "mhd_dynamo_ks") {
-        RequirePhysics(pmbp->pmhd != nullptr, variable, blk, "MHD", "a <mhd> block");
-      }
       if (variable == "hydro_sgs") {
         RequirePhysics(pmbp->phydro != nullptr, variable, blk, "Hydro",
                        "a <hydro> block");
@@ -159,43 +154,6 @@ BaseTypeOutput::BaseTypeOutput(ParameterInput *pin, Mesh *pm, OutputParameters o
                        "a <particles> block");
       }
     }
-    // Added by DBF --- check & update NOUTPUT_CHOICES
-    // mhd magnitude of magnetic curvature
-    if (variable.compare("mhd_curv") == 0) {
-      out_params.contains_derived = true;
-      out_params.n_derived += 1;
-      int i_derived = out_params.n_derived - 1;
-      outvars.emplace_back("curv",i_derived,&(derived_var));
-    }
-
-    // mhd magnitude of magnetic curvature
-    if (variable.compare("mhd_k_jxb") == 0) {
-      out_params.contains_derived = true;
-      out_params.n_derived += 1;
-      int i_derived = out_params.n_derived - 1;
-      outvars.emplace_back("k_jxb",i_derived,&(derived_var));
-    }
-
-    // mhd magnitude of magnetic curvature
-    if (variable.compare("mhd_curv_perp") == 0) {
-      out_params.contains_derived = true;
-      out_params.n_derived += 1;
-      int i_derived = out_params.n_derived - 1;
-      outvars.emplace_back("curv_perp",i_derived,&(derived_var));
-    }
-
-
-    // added by GNW --- contravariant components of magnetic field
-    if (variable.compare("mhd_jcon") == 0) {
-      pm->pmb_pack->pmhd->SetSaveWBcc();
-      out_params.contains_derived = true;
-      out_params.n_derived += 4;
-      outvars.emplace_back("jcon0",0,&(derived_var));
-      outvars.emplace_back("jcon1",1,&(derived_var));
-      outvars.emplace_back("jcon2",2,&(derived_var));
-      outvars.emplace_back("jcon3",3,&(derived_var));
-    }
-
     // Hydro SGS tensor
     if (variable.compare("hydro_sgs") == 0) {
       out_params.contains_derived = true;
@@ -207,34 +165,6 @@ BaseTypeOutput::BaseTypeOutput(ParameterInput *pin, Mesh *pm, OutputParameters o
           out_params.n_derived += 1;
           outvars.emplace_back(variable_name,i,&(derived_var));
       }
-    }
-
-    // Mhd SGS tensor
-    if (variable.compare("mhd_sgs") == 0) {
-      out_params.contains_derived = true;
-      // emplace all 59 components of the SGS tensor
-      for (int i=0; i<59; ++i) {
-          std::string variable_name;
-          variable_name.assign("mhd_sgs_");
-          variable_name.append(std::to_string(i+1));
-          out_params.n_derived += 1;
-          outvars.emplace_back(variable_name.c_str(),i,&(derived_var));
-      }
-    }
-
-    // mhd_dynamo_ks
-    if (variable.compare("mhd_dynamo_ks") == 0) {
-      out_params.contains_derived = true;
-      // emplace all 8 components of the SGS tensor
-      outvars.emplace_back("mhd_dynamo_B^2",0,&(derived_var));
-      outvars.emplace_back("mhd_dynamo_B^4",1,&(derived_var));
-      outvars.emplace_back("mhd_dynamo_dB^2",2,&(derived_var));
-      outvars.emplace_back("mhd_dynamo_BdB^2",3,&(derived_var));
-      outvars.emplace_back("mhd_dynamo_|BxJ|^2",4,&(derived_var));
-      outvars.emplace_back("mhd_dynamo_|B.J|^2",5,&(derived_var));
-      outvars.emplace_back("mhd_dynamo_U^2",6,&(derived_var));
-      outvars.emplace_back("mhd_dynamo_dU",7,&(derived_var));
-      out_params.n_derived += 8;
     }
 
     // turbulent forcing

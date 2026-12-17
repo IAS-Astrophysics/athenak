@@ -114,75 +114,6 @@ void BaseTypeOutput::ComputeDerivedVariable(std::string name, Mesh *pm) {
     i_dv += 1; // increment derived variable index
   }
 
-  // magnitude of curvature = |B^-2 (B.gradB) - B^-4 (BB:gradB)|.
-  // or curvature = |(B.gradB).(I - bhat bhat)/B^2|
-  // Calculated from cell-centered fields.
-  // Not computed in ghost zones since requires derivative
-  if (name.compare("mhd_curv") == 0) {
-    if (derived_var.extent(4) <= 1)
-      Kokkos::realloc(derived_var, nmb_alloc, n_dv, n3, n2, n1);
-    auto dv = derived_var;
-    auto &bcc = pm->pmb_pack->pmhd->bcc0;
-    par_for("curv", DevExeSpace(), 0, (nmb-1), ks, ke, js, je, is, ie,
-    KOKKOS_LAMBDA(int m, int k, int j, int i) {
-      // Calculate |B|
-      Real &Bx = bcc(m,IBX,k,j,i);
-      Real &By = bcc(m,IBY,k,j,i);
-      Real &Bz = bcc(m,IBZ,k,j,i);
-
-      Real B_mag_squared = ( Bx*Bx + By*By + Bz*Bz);
-
-      // Calculate gradB tensor
-      Real dBx_dx = (bcc(m,IBX,k,j,i+1) - bcc(m,IBX,k,j,i-1))/(2.0*size.d_view(m).dx1);
-      Real dBx_dy = (bcc(m,IBX,k,j+1,i) - bcc(m,IBX,k,j-1,i))/(2.0*size.d_view(m).dx2);
-      Real dBx_dz = (bcc(m,IBX,k+1,j,i) - bcc(m,IBX,k-1,j,i))/(2.0*size.d_view(m).dx3);
-
-      Real dBy_dx = (bcc(m,IBY,k,j,i+1) - bcc(m,IBY,k,j,i-1))/(2.0*size.d_view(m).dx1);
-      Real dBy_dy = (bcc(m,IBY,k,j+1,i) - bcc(m,IBY,k,j-1,i))/(2.0*size.d_view(m).dx2);
-      Real dBy_dz = (bcc(m,IBY,k+1,j,i) - bcc(m,IBY,k-1,j,i))/(2.0*size.d_view(m).dx3);
-
-      Real dBz_dx = (bcc(m,IBZ,k,j,i+1) - bcc(m,IBZ,k,j,i-1))/(2.0*size.d_view(m).dx1);
-      Real dBz_dy = (bcc(m,IBZ,k,j+1,i) - bcc(m,IBZ,k,j-1,i))/(2.0*size.d_view(m).dx2);
-      Real dBz_dz = (bcc(m,IBZ,k+1,j,i) - bcc(m,IBZ,k-1,j,i))/(2.0*size.d_view(m).dx3);
-
-      Real BdotGradB_x = (Bx * dBx_dx + By * dBx_dy + Bz * dBx_dz);
-      Real BdotGradB_y = (Bx * dBy_dx + By * dBy_dy + Bz * dBy_dz);
-      Real BdotGradB_z = (Bx * dBz_dx + By * dBz_dy + Bz * dBz_dz);
-
-      Real Identity_minus_bhat_bhat_xx = 1.0 - Bx*Bx/B_mag_squared;
-      Real Identity_minus_bhat_bhat_xy = 0.0 - Bx*By/B_mag_squared;
-      Real Identity_minus_bhat_bhat_xz = 0.0 - Bx*Bz/B_mag_squared;
-
-      Real Identity_minus_bhat_bhat_yx = 0.0 - By*Bx/B_mag_squared;
-      Real Identity_minus_bhat_bhat_yy = 1.0 - By*By/B_mag_squared;
-      Real Identity_minus_bhat_bhat_yz = 0.0 - By*Bz/B_mag_squared;
-
-      Real Identity_minus_bhat_bhat_zx = 0.0 - Bz*Bx/B_mag_squared;
-      Real Identity_minus_bhat_bhat_zy = 0.0 - Bz*By/B_mag_squared;
-      Real Identity_minus_bhat_bhat_zz = 1.0 - Bz*Bz/B_mag_squared;
-
-      // Calculate curvature which is |(B.gradB).(I - bhat bhat)/B^2|
-      Real curv1 = (
-            BdotGradB_x * Identity_minus_bhat_bhat_xx
-          + BdotGradB_y * Identity_minus_bhat_bhat_yx
-          + BdotGradB_z * Identity_minus_bhat_bhat_zx
-        );
-      Real curv2 = (
-            BdotGradB_x * Identity_minus_bhat_bhat_xy
-          + BdotGradB_y * Identity_minus_bhat_bhat_yy
-          + BdotGradB_z * Identity_minus_bhat_bhat_zy
-        );
-      Real curv3 = (
-            BdotGradB_x * Identity_minus_bhat_bhat_xz
-          + BdotGradB_y * Identity_minus_bhat_bhat_yz
-          + BdotGradB_z * Identity_minus_bhat_bhat_zz
-        );
-
-      dv(m,i_dv,k,j,i) = sqrt(curv1*curv1 + curv2*curv2 + curv3*curv3)/B_mag_squared;
-    });
-    i_dv += 1; // increment derived variable index
-  }
-
   // magnitude of curvature = |b_hat dot nabla b_hat|.
   // Calculated from cell-centered fields.
   // Not computed in ghost zones since requires derivative
@@ -268,257 +199,6 @@ void BaseTypeOutput::ComputeDerivedVariable(std::string name, Mesh *pm) {
       dv(m,i_dv,k,j,i) = sqrt(curv1*curv1 + curv2*curv2 + curv3*curv3);
     });
     i_dv += 1; // increment derived variable index
-  }
-
-  // contravariant four-current jcon.  Calculated from cell-centered fields.
-  // Not computed in ghost zones since requires derivative
-  if (name.compare("mhd_jcon") == 0) {
-    Kokkos::realloc(derived_var, nmb_alloc, 4, n3, n2, n1);
-    auto jcon = derived_var;
-
-    // Coordinates
-    auto &coord = pm->pmb_pack->pcoord->coord_data;
-    bool &flat = coord.is_minkowski;
-    auto &spin = coord.bh_spin;
-
-    const Real dt_last = pm->dt_last_completed;
-    const bool have_prior = (pm->pmb_pack->pmhd->wbcc_saved && dt_last > 0.);
-    auto w0_ = pm->pmb_pack->pmhd->w0;
-    auto bcc_ = pm->pmb_pack->pmhd->bcc0;
-    auto wsaved_ = pm->pmb_pack->pmhd->wsaved;
-    auto bccsaved_ = pm->pmb_pack->pmhd->bccsaved;
-
-    if (!pm->pmb_pack->pmhd->wbcc_saved) {
-      std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
-        << std::endl << "Cannot compute jcon without saved MHD state" << std::endl;
-      std::exit(EXIT_FAILURE);
-    }
-
-    par_for("jcon", DevExeSpace(), 0, (nmb-1), ks, ke, js, je, is, ie,
-    KOKKOS_LAMBDA(int m, int k, int j, int i) {
-      if (!have_prior) {
-        for (int mu=0; mu<4; ++mu) {
-          jcon(m,mu,k,j,i) = 0.;
-        }
-        return;
-      }
-
-      Real &x1min = size.d_view(m).x1min;
-      Real &x1max = size.d_view(m).x1max;
-      Real x1v = CellCenterX(i-is, indcs.nx1, x1min, x1max);
-      Real x1v_ip1 = CellCenterX(i+1-is, indcs.nx1, x1min, x1max);
-      Real x1v_im1 = CellCenterX(i-1-is, indcs.nx1, x1min, x1max);
-
-      Real &x2min = size.d_view(m).x2min;
-      Real &x2max = size.d_view(m).x2max;
-      Real x2v = CellCenterX(j-js, indcs.nx2, x2min, x2max);
-      Real x2v_jp1 = CellCenterX(j+1-js, indcs.nx2, x2min, x2max);
-      Real x2v_jm1 = CellCenterX(j-1-js, indcs.nx2, x2min, x2max);
-
-      Real &x3min = size.d_view(m).x3min;
-      Real &x3max = size.d_view(m).x3max;
-      Real x3v = CellCenterX(k-ks, indcs.nx3, x3min, x3max);
-      Real x3v_kp1 = CellCenterX(k+1-ks, indcs.nx3, x3min, x3max);
-      Real x3v_km1 = CellCenterX(k-1-ks, indcs.nx3, x3min, x3max);
-
-      // Metric at center and neighbors
-      Real glower_c[4][4], gupper_c[4][4];
-      Real glower_ip1[4][4], gupper_ip1[4][4];
-      Real glower_im1[4][4], gupper_im1[4][4];
-      Real glower_jp1[4][4], gupper_jp1[4][4];
-      Real glower_jm1[4][4], gupper_jm1[4][4];
-      Real glower_kp1[4][4], gupper_kp1[4][4];
-      Real glower_km1[4][4], gupper_km1[4][4];
-      ComputeMetricAndInverse(x1v, x2v, x3v, flat, spin, glower_c, gupper_c);
-      ComputeMetricAndInverse(x1v_ip1, x2v, x3v, flat, spin, glower_ip1, gupper_ip1);
-      ComputeMetricAndInverse(x1v_im1, x2v, x3v, flat, spin, glower_im1, gupper_im1);
-      if (multi_d) {
-        ComputeMetricAndInverse(x1v, x2v_jp1, x3v, flat, spin, glower_jp1, gupper_jp1);
-        ComputeMetricAndInverse(x1v, x2v_jm1, x3v, flat, spin, glower_jm1, gupper_jm1);
-      }
-      if (three_d) {
-        ComputeMetricAndInverse(x1v, x2v, x3v_kp1, flat, spin, glower_kp1, gupper_kp1);
-        ComputeMetricAndInverse(x1v, x2v, x3v_km1, flat, spin, glower_km1, gupper_km1);
-      }
-
-      // Center (new/old) for temporal term
-      Real ucov_new[4], bcov_new[4];
-      Real ucov_old[4], bcov_old[4];
-      ComputeUcBcFromPrimitive(w0_(m,IVX,k,j,i), w0_(m,IVY,k,j,i), w0_(m,IVZ,k,j,i),
-                               bcc_(m,IBX,k,j,i), bcc_(m,IBY,k,j,i), bcc_(m,IBZ,k,j,i),
-                               glower_c, gupper_c, ucov_new, bcov_new);
-      ComputeUcBcFromPrimitive(wsaved_(m,IVX,k,j,i), wsaved_(m,IVY,k,j,i),
-                               wsaved_(m,IVZ,k,j,i), bccsaved_(m,IBX,k,j,i),
-                               bccsaved_(m,IBY,k,j,i), bccsaved_(m,IBZ,k,j,i),
-                               glower_c, gupper_c, ucov_old, bcov_old);
-
-      // Time-centered neighbors for spatial terms
-      Real ucov_ip1[4], bcov_ip1[4], ucov_im1[4], bcov_im1[4];
-      Real ucov_jp1[4], bcov_jp1[4], ucov_jm1[4], bcov_jm1[4];
-      Real ucov_kp1[4], bcov_kp1[4], ucov_km1[4], bcov_km1[4];
-
-      ComputeUcBcFromPrimitive(
-          0.5*(w0_(m,IVX,k,j,i+1) + wsaved_(m,IVX,k,j,i+1)),
-          0.5*(w0_(m,IVY,k,j,i+1) + wsaved_(m,IVY,k,j,i+1)),
-          0.5*(w0_(m,IVZ,k,j,i+1) + wsaved_(m,IVZ,k,j,i+1)),
-          0.5*(bcc_(m,IBX,k,j,i+1) + bccsaved_(m,IBX,k,j,i+1)),
-          0.5*(bcc_(m,IBY,k,j,i+1) + bccsaved_(m,IBY,k,j,i+1)),
-          0.5*(bcc_(m,IBZ,k,j,i+1) + bccsaved_(m,IBZ,k,j,i+1)),
-          glower_ip1, gupper_ip1, ucov_ip1, bcov_ip1);
-      ComputeUcBcFromPrimitive(
-          0.5*(w0_(m,IVX,k,j,i-1) + wsaved_(m,IVX,k,j,i-1)),
-          0.5*(w0_(m,IVY,k,j,i-1) + wsaved_(m,IVY,k,j,i-1)),
-          0.5*(w0_(m,IVZ,k,j,i-1) + wsaved_(m,IVZ,k,j,i-1)),
-          0.5*(bcc_(m,IBX,k,j,i-1) + bccsaved_(m,IBX,k,j,i-1)),
-          0.5*(bcc_(m,IBY,k,j,i-1) + bccsaved_(m,IBY,k,j,i-1)),
-          0.5*(bcc_(m,IBZ,k,j,i-1) + bccsaved_(m,IBZ,k,j,i-1)),
-          glower_im1, gupper_im1, ucov_im1, bcov_im1);
-
-      if (multi_d) {
-        ComputeUcBcFromPrimitive(
-            0.5*(w0_(m,IVX,k,j+1,i) + wsaved_(m,IVX,k,j+1,i)),
-            0.5*(w0_(m,IVY,k,j+1,i) + wsaved_(m,IVY,k,j+1,i)),
-            0.5*(w0_(m,IVZ,k,j+1,i) + wsaved_(m,IVZ,k,j+1,i)),
-            0.5*(bcc_(m,IBX,k,j+1,i) + bccsaved_(m,IBX,k,j+1,i)),
-            0.5*(bcc_(m,IBY,k,j+1,i) + bccsaved_(m,IBY,k,j+1,i)),
-            0.5*(bcc_(m,IBZ,k,j+1,i) + bccsaved_(m,IBZ,k,j+1,i)),
-            glower_jp1, gupper_jp1, ucov_jp1, bcov_jp1);
-        ComputeUcBcFromPrimitive(
-            0.5*(w0_(m,IVX,k,j-1,i) + wsaved_(m,IVX,k,j-1,i)),
-            0.5*(w0_(m,IVY,k,j-1,i) + wsaved_(m,IVY,k,j-1,i)),
-            0.5*(w0_(m,IVZ,k,j-1,i) + wsaved_(m,IVZ,k,j-1,i)),
-            0.5*(bcc_(m,IBX,k,j-1,i) + bccsaved_(m,IBX,k,j-1,i)),
-            0.5*(bcc_(m,IBY,k,j-1,i) + bccsaved_(m,IBY,k,j-1,i)),
-            0.5*(bcc_(m,IBZ,k,j-1,i) + bccsaved_(m,IBZ,k,j-1,i)),
-            glower_jm1, gupper_jm1, ucov_jm1, bcov_jm1);
-      }
-
-      if (three_d) {
-        ComputeUcBcFromPrimitive(
-            0.5*(w0_(m,IVX,k+1,j,i) + wsaved_(m,IVX,k+1,j,i)),
-            0.5*(w0_(m,IVY,k+1,j,i) + wsaved_(m,IVY,k+1,j,i)),
-            0.5*(w0_(m,IVZ,k+1,j,i) + wsaved_(m,IVZ,k+1,j,i)),
-            0.5*(bcc_(m,IBX,k+1,j,i) + bccsaved_(m,IBX,k+1,j,i)),
-            0.5*(bcc_(m,IBY,k+1,j,i) + bccsaved_(m,IBY,k+1,j,i)),
-            0.5*(bcc_(m,IBZ,k+1,j,i) + bccsaved_(m,IBZ,k+1,j,i)),
-            glower_kp1, gupper_kp1, ucov_kp1, bcov_kp1);
-        ComputeUcBcFromPrimitive(
-            0.5*(w0_(m,IVX,k-1,j,i) + wsaved_(m,IVX,k-1,j,i)),
-            0.5*(w0_(m,IVY,k-1,j,i) + wsaved_(m,IVY,k-1,j,i)),
-            0.5*(w0_(m,IVZ,k-1,j,i) + wsaved_(m,IVZ,k-1,j,i)),
-            0.5*(bcc_(m,IBX,k-1,j,i) + bccsaved_(m,IBX,k-1,j,i)),
-            0.5*(bcc_(m,IBY,k-1,j,i) + bccsaved_(m,IBY,k-1,j,i)),
-            0.5*(bcc_(m,IBZ,k-1,j,i) + bccsaved_(m,IBZ,k-1,j,i)),
-            glower_km1, gupper_km1, ucov_km1, bcov_km1);
-      }
-
-      // Compute current
-      for (int mu=0; mu<4; ++mu) {
-        const Real gF0p = get_detg_Fcon(mu, 0, ucov_new, bcov_new);
-        const Real gF0m = get_detg_Fcon(mu, 0, ucov_old, bcov_old);
-        const Real gF1p = get_detg_Fcon(mu, 1, ucov_ip1, bcov_ip1);
-        const Real gF1m = get_detg_Fcon(mu, 1, ucov_im1, bcov_im1);
-        const Real gF2p = (multi_d) ? get_detg_Fcon(mu, 2, ucov_jp1, bcov_jp1) : 0.;
-        const Real gF2m = (multi_d) ? get_detg_Fcon(mu, 2, ucov_jm1, bcov_jm1) : 0.;
-        const Real gF3p = (three_d) ? get_detg_Fcon(mu, 3, ucov_kp1, bcov_kp1) : 0.;
-        const Real gF3m = (three_d) ? get_detg_Fcon(mu, 3, ucov_km1, bcov_km1) : 0.;
-
-        const Real dgF0 = (gF0p - gF0m) / dt_last;
-        const Real dgF1 = (gF1p - gF1m) / (2 * size.d_view(m).dx1);
-        const Real dgF2 = (multi_d) ? (gF2p - gF2m) / (2 * size.d_view(m).dx2) : 0.;
-        const Real dgF3 = (three_d) ? (gF3p - gF3m) / (2 * size.d_view(m).dx3) : 0.;
-
-        const Real detg = 1.;
-        jcon(m,mu,k,j,i) = 1. / (detg * sqrt(4. * M_PI)) * (dgF0 + dgF1 + dgF2 + dgF3);
-      }
-    });
-  }
-
-  // get all sgs terms for the MHD equations
-  if (name.compare("mhd_sgs") == 0) {
-    int n_sgs = 59;
-    Kokkos::realloc(derived_var, nmb_alloc, n_sgs, n3, n2, n1);
-    auto dv = derived_var;
-    auto u0_ = pm->pmb_pack->pmhd->u0;
-    auto &bcc = pm->pmb_pack->pmhd->bcc0;
-    par_for("mhd_sgs", DevExeSpace(), 0, (nmb-1), ks, ke, js, je, is, ie,
-    KOKKOS_LAMBDA(int m, int k, int j, int i) {
-      Real rho = u0_(m,IDN,k,j,i);
-      Real mx = u0_(m,IVX,k,j,i);
-      Real my = u0_(m,IVY,k,j,i);
-      Real mz = u0_(m,IVZ,k,j,i);
-      Real eint = u0_(m,IEN,k,j,i); // eint = P/(gamma-1)
-      Real Bx = bcc(m,IBX,k,j,i);
-      Real By = bcc(m,IBY,k,j,i);
-      Real Bz = bcc(m,IBZ,k,j,i);
-      // state variables
-      dv(m,0,k,j,i) = rho;
-      dv(m,1,k,j,i) = mx;
-      dv(m,2,k,j,i) = my;
-      dv(m,3,k,j,i) = mz;
-      dv(m,4,k,j,i) = eint;
-      dv(m,5,k,j,i) = Bx;
-      dv(m,6,k,j,i) = By;
-      dv(m,7,k,j,i) = Bz;
-      // rho * v_i * v_j = m_i * m_j / rho
-      dv(m,8,k,j,i) = mx*mx/rho;
-      dv(m,9,k,j,i) = mx*my/rho;
-      dv(m,10,k,j,i) = mx*mz/rho;
-      dv(m,11,k,j,i) = my*my/rho;
-      dv(m,12,k,j,i) = my*mz/rho;
-      dv(m,13,k,j,i) = mz*mz/rho;
-      // B_i * B_j
-      dv(m,14,k,j,i) = Bx*Bx;
-      dv(m,15,k,j,i) = Bx*By;
-      dv(m,16,k,j,i) = Bx*Bz;
-      dv(m,17,k,j,i) = By*By;
-      dv(m,18,k,j,i) = By*Bz;
-      dv(m,19,k,j,i) = Bz*Bz;
-      // v_i * B_j
-      dv(m,20,k,j,i) = mx*Bx/rho;
-      dv(m,21,k,j,i) = mx*By/rho;
-      dv(m,22,k,j,i) = mx*Bz/rho;
-      dv(m,23,k,j,i) = my*Bx/rho;
-      dv(m,24,k,j,i) = my*By/rho;
-      dv(m,25,k,j,i) = my*Bz/rho;
-      dv(m,26,k,j,i) = mz*Bx/rho;
-      dv(m,27,k,j,i) = mz*By/rho;
-      dv(m,28,k,j,i) = mz*Bz/rho;
-      // rho * v_i * T = m_i * P / rho = m_i * P/rho / (gamma-1)
-      dv(m,29,k,j,i) = mx*eint/rho;
-      dv(m,30,k,j,i) = my*eint/rho;
-      dv(m,31,k,j,i) = mz*eint/rho;
-      // rho * v_i * v_j**2 = m_i * m_j**2 / rho**2
-      dv(m,32,k,j,i) = mx*mx*mx/rho/rho;
-      dv(m,33,k,j,i) = mx*my*my/rho/rho;
-      dv(m,34,k,j,i) = mx*mz*mz/rho/rho;
-      dv(m,35,k,j,i) = my*mx*mx/rho/rho;
-      dv(m,36,k,j,i) = my*my*my/rho/rho;
-      dv(m,37,k,j,i) = my*mz*mz/rho/rho;
-      dv(m,38,k,j,i) = mz*mx*mx/rho/rho;
-      dv(m,39,k,j,i) = mz*my*my/rho/rho;
-      dv(m,40,k,j,i) = mz*mz*mz/rho/rho;
-      // v_i * B_j**2 = m_i * B_j**2 / rho
-      dv(m,41,k,j,i) = mx*Bx*Bx/rho;
-      dv(m,42,k,j,i) = mx*By*By/rho;
-      dv(m,43,k,j,i) = mx*Bz*Bz/rho;
-      dv(m,44,k,j,i) = my*Bx*Bx/rho;
-      dv(m,45,k,j,i) = my*By*By/rho;
-      dv(m,46,k,j,i) = my*Bz*Bz/rho;
-      dv(m,47,k,j,i) = mz*Bx*Bx/rho;
-      dv(m,48,k,j,i) = mz*By*By/rho;
-      dv(m,49,k,j,i) = mz*Bz*Bz/rho;
-      // v_i * B_i * B_j = m_i * B_i * B_j / rho
-      dv(m,50,k,j,i) = mx*Bx*Bx/rho;
-      dv(m,51,k,j,i) = mx*Bx*By/rho;
-      dv(m,52,k,j,i) = mx*Bx*Bz/rho;
-      dv(m,53,k,j,i) = my*By*Bx/rho;
-      dv(m,54,k,j,i) = my*By*By/rho;
-      dv(m,55,k,j,i) = my*By*Bz/rho;
-      dv(m,56,k,j,i) = mz*Bz*Bx/rho;
-      dv(m,57,k,j,i) = mz*Bz*By/rho;
-      dv(m,58,k,j,i) = mz*Bz*Bz/rho;
-    });
   }
 
 // get all sgs terms for the MHD equations
@@ -683,256 +363,6 @@ void BaseTypeOutput::ComputeDerivedVariable(std::string name, Mesh *pm) {
     });
   }
 
-
-  // magnitude of K_JxB = | j x B | / B^2
-  // Calculated from cell-centered fields.
-  // Not computed in ghost zones since requires derivative
-  if (name.compare("mhd_k_jxb") == 0) {
-    if (derived_var.extent(4) <= 1)
-      Kokkos::realloc(derived_var, nmb_alloc, n_dv, n3, n2, n1);
-    auto dv = derived_var;
-    auto &bcc = pm->pmb_pack->pmhd->bcc0;
-    par_for("mhd_k_jxb", DevExeSpace(), 0, (nmb-1), ks, ke, js, je, is, ie,
-    KOKKOS_LAMBDA(int m, int k, int j, int i) {
-      // calculate j
-      Real j1 = 0.0;
-      Real j2 = -(bcc(m,IBZ,k,j,i+1) - bcc(m,IBZ,k,j,i-1))/size.d_view(m).dx1;
-      Real j3 =  (bcc(m,IBY,k,j,i+1) - bcc(m,IBY,k,j,i-1))/size.d_view(m).dx1;
-      if (multi_d) {
-        j1 += (bcc(m,IBZ,k,j+1,i) - bcc(m,IBZ,k,j-1,i))/size.d_view(m).dx2;
-        j3 -= (bcc(m,IBX,k,j+1,i) - bcc(m,IBX,k,j-1,i))/size.d_view(m).dx2;
-      }
-      if (three_d) {
-        j1 -= (bcc(m,IBY,k+1,j,i) - bcc(m,IBY,k-1,j,i))/size.d_view(m).dx3;
-        j2 += (bcc(m,IBX,k+1,j,i) - bcc(m,IBX,k-1,j,i))/size.d_view(m).dx3;
-      }
-      // calculate B
-      Real B_mag_sq =    bcc(m,IBX,k,j,i)*bcc(m,IBX,k,j,i)
-                       + bcc(m,IBY,k,j,i)*bcc(m,IBY,k,j,i)
-                       + bcc(m,IBZ,k,j,i)*bcc(m,IBZ,k,j,i);
-
-      // calculate j x B
-      Real jxB1 = j2*bcc(m,IBZ,k,j,i) - j3*bcc(m,IBY,k,j,i);
-      Real jxB2 = j3*bcc(m,IBX,k,j,i) - j1*bcc(m,IBZ,k,j,i);
-      Real jxB3 = j1*bcc(m,IBY,k,j,i) - j2*bcc(m,IBX,k,j,i);
-
-      // calculate | j x B | / B^2
-      dv(m,i_dv,k,j,i) = sqrt(jxB1*jxB1 + jxB2*jxB2 + jxB3*jxB3) / B_mag_sq;
-    });
-    i_dv += 1; // increment derived variable index
-  }
-
-  // magnitude of curv_perp = |(j x B / B^2) - b_hat dot nabla b_hat|
-  // Calculated from cell-centered fields.
-  // Not computed in ghost zones since requires derivative
-  if (name.compare("mhd_curv_perp") == 0) {
-    if (derived_var.extent(4) <= 1)
-      Kokkos::realloc(derived_var, nmb_alloc, n_dv, n3, n2, n1);
-    auto dv = derived_var;
-    auto &bcc = pm->pmb_pack->pmhd->bcc0;
-    par_for("curv_perp", DevExeSpace(), 0, (nmb-1), ks, ke, js, je, is, ie,
-    KOKKOS_LAMBDA(int m, int k, int j, int i) {
-      // calculate j
-      Real j1 = 0.0;
-      Real j2 = -(bcc(m,IBZ,k,j,i+1) - bcc(m,IBZ,k,j,i-1))/size.d_view(m).dx1;
-      Real j3 =  (bcc(m,IBY,k,j,i+1) - bcc(m,IBY,k,j,i-1))/size.d_view(m).dx1;
-      if (multi_d) {
-        j1 += (bcc(m,IBZ,k,j+1,i) - bcc(m,IBZ,k,j-1,i))/size.d_view(m).dx2;
-        j3 -= (bcc(m,IBX,k,j+1,i) - bcc(m,IBX,k,j-1,i))/size.d_view(m).dx2;
-      }
-      if (three_d) {
-        j1 -= (bcc(m,IBY,k+1,j,i) - bcc(m,IBY,k-1,j,i))/size.d_view(m).dx3;
-        j2 += (bcc(m,IBX,k+1,j,i) - bcc(m,IBX,k-1,j,i))/size.d_view(m).dx3;
-      }
-      // calculate B
-      Real B_mag_sq =    bcc(m,IBX,k,j,i)*bcc(m,IBX,k,j,i)
-                       + bcc(m,IBY,k,j,i)*bcc(m,IBY,k,j,i)
-                       + bcc(m,IBZ,k,j,i)*bcc(m,IBZ,k,j,i);
-
-      // calculate j x B
-      Real jxB1_Bsq = (j2*bcc(m,IBZ,k,j,i) - j3*bcc(m,IBY,k,j,i))/(B_mag_sq);
-      Real jxB2_Bsq = (j3*bcc(m,IBX,k,j,i) - j1*bcc(m,IBZ,k,j,i))/(B_mag_sq);
-      Real jxB3_Bsq = (j1*bcc(m,IBY,k,j,i) - j2*bcc(m,IBX,k,j,i))/(B_mag_sq);
-
-
-      // now calculate curve_parallel
-      // Calculate b_hat vector
-      Real b1 = bcc(m,IBX,k,j,i)/sqrt(B_mag_sq);
-      Real b2 = bcc(m,IBY,k,j,i)/sqrt(B_mag_sq);
-      Real b3 = bcc(m,IBZ,k,j,i)/sqrt(B_mag_sq);
-
-      // calculate b_hat vector at i +/- 1
-      Real B_mag_ip1 = sqrt( bcc(m,IBX,k,j,i+1)*bcc(m,IBX,k,j,i+1)
-                           + bcc(m,IBY,k,j,i+1)*bcc(m,IBY,k,j,i+1)
-                           + bcc(m,IBZ,k,j,i+1)*bcc(m,IBZ,k,j,i+1));
-      Real b1_ip1 = bcc(m,IBX,k,j,i+1)/B_mag_ip1;
-      Real b2_ip1 = bcc(m,IBY,k,j,i+1)/B_mag_ip1;
-      Real b3_ip1 = bcc(m,IBZ,k,j,i+1)/B_mag_ip1;
-
-      Real B_mag_im1 = sqrt( bcc(m,IBX,k,j,i-1)*bcc(m,IBX,k,j,i-1)
-                           + bcc(m,IBY,k,j,i-1)*bcc(m,IBY,k,j,i-1)
-                           + bcc(m,IBZ,k,j,i-1)*bcc(m,IBZ,k,j,i-1));
-      Real b1_im1 = bcc(m,IBX,k,j,i-1)/B_mag_im1;
-      Real b2_im1 = bcc(m,IBY,k,j,i-1)/B_mag_im1;
-      Real b3_im1 = bcc(m,IBZ,k,j,i-1)/B_mag_im1;
-
-      // calculate b_hat vector at j +/- 1
-      Real B_mag_jp1 = sqrt( bcc(m,IBX,k,j+1,i)*bcc(m,IBX,k,j+1,i)
-                           + bcc(m,IBY,k,j+1,i)*bcc(m,IBY,k,j+1,i)
-                           + bcc(m,IBZ,k,j+1,i)*bcc(m,IBZ,k,j+1,i));
-      Real b1_jp1 = bcc(m,IBX,k,j+1,i)/B_mag_jp1;
-      Real b2_jp1 = bcc(m,IBY,k,j+1,i)/B_mag_jp1;
-      Real b3_jp1 = bcc(m,IBZ,k,j+1,i)/B_mag_jp1;
-
-      Real B_mag_jm1 = sqrt( bcc(m,IBX,k,j-1,i)*bcc(m,IBX,k,j-1,i)
-                           + bcc(m,IBY,k,j-1,i)*bcc(m,IBY,k,j-1,i)
-                           + bcc(m,IBZ,k,j-1,i)*bcc(m,IBZ,k,j-1,i));
-      Real b1_jm1 = bcc(m,IBX,k,j-1,i)/B_mag_jm1;
-      Real b2_jm1 = bcc(m,IBY,k,j-1,i)/B_mag_jm1;
-      Real b3_jm1 = bcc(m,IBZ,k,j-1,i)/B_mag_jm1;
-
-      // calculate b_hat vector at k +/- 1
-      Real B_mag_kp1 = sqrt( bcc(m,IBX,k+1,j,i)*bcc(m,IBX,k+1,j,i)
-                           + bcc(m,IBY,k+1,j,i)*bcc(m,IBY,k+1,j,i)
-                           + bcc(m,IBZ,k+1,j,i)*bcc(m,IBZ,k+1,j,i));
-      Real b1_kp1 = bcc(m,IBX,k+1,j,i)/B_mag_kp1;
-      Real b2_kp1 = bcc(m,IBY,k+1,j,i)/B_mag_kp1;
-      Real b3_kp1 = bcc(m,IBZ,k+1,j,i)/B_mag_kp1;
-
-      Real B_mag_km1 = sqrt( bcc(m,IBX,k-1,j,i)*bcc(m,IBX,k-1,j,i)
-                           + bcc(m,IBY,k-1,j,i)*bcc(m,IBY,k-1,j,i)
-                           + bcc(m,IBZ,k-1,j,i)*bcc(m,IBZ,k-1,j,i));
-      Real b1_km1 = bcc(m,IBX,k-1,j,i)/B_mag_km1;
-      Real b2_km1 = bcc(m,IBY,k-1,j,i)/B_mag_km1;
-      Real b3_km1 = bcc(m,IBZ,k-1,j,i)/B_mag_km1;
-
-      // Central differencing of b_hat vector
-      Real db1_dx1 = (b1_ip1 - b1_im1)/(2.0*size.d_view(m).dx1);
-      Real db2_dx1 = (b2_ip1 - b2_im1)/(2.0*size.d_view(m).dx1);
-      Real db3_dx1 = (b3_ip1 - b3_im1)/(2.0*size.d_view(m).dx1);
-
-      Real db1_dx2 = (b1_jp1 - b1_jm1)/(2.0*size.d_view(m).dx2);
-      Real db2_dx2 = (b2_jp1 - b2_jm1)/(2.0*size.d_view(m).dx2);
-      Real db3_dx2 = (b3_jp1 - b3_jm1)/(2.0*size.d_view(m).dx2);
-
-      Real db1_dx3 = (b1_kp1 - b1_km1)/(2.0*size.d_view(m).dx3);
-      Real db2_dx3 = (b2_kp1 - b2_km1)/(2.0*size.d_view(m).dx3);
-      Real db3_dx3 = (b3_kp1 - b3_km1)/(2.0*size.d_view(m).dx3);
-
-      // Calculate curvature = |b_hat dot nabla b_hat|
-      Real curv1 = b1*db1_dx1 + b2*db1_dx2 + b3*db1_dx3;
-      Real curv2 = b1*db2_dx1 + b2*db2_dx2 + b3*db2_dx3;
-      Real curv3 = b1*db3_dx1 + b2*db3_dx2 + b3*db3_dx3;
-
-      // calculate |(j x B / B^2) - b_hat dot nabla b_hat|
-      dv(m,i_dv,k,j,i) = sqrt((jxB1_Bsq - curv1)*(jxB1_Bsq - curv1)
-                         + (jxB2_Bsq - curv2)*(jxB2_Bsq - curv2)
-                         + (jxB3_Bsq - curv3)*(jxB3_Bsq - curv3));
-    });
-    i_dv += 1; // increment derived variable index
-  }
-
-  // Calculated from cell-centered fields.
-  // Not computed in ghost zones since requires derivative
-  if (name.compare("mhd_dynamo_ks") == 0) {
-    // 0 = < B^2 >
-    // 1 = < B^4 >
-    // 2 = < (d_j B_i)(d_j B_i) >
-    // 3 = < (B_j d_j B_i)(B_k d_k B_i) >
-    // 4 = < |BxJ|^2 >
-    // 5 = < |B.J|^2 >
-    // 6 = < U^2 >
-    // 7 = < (d_j U_i)(d_j U_i) >
-    Kokkos::realloc(derived_var, nmb_alloc, 8, n3, n2, n1);
-    auto dv = derived_var;
-    auto &bcc = pm->pmb_pack->pmhd->bcc0;
-    auto &b = pm->pmb_pack->pmhd->b0;
-    auto &w0_ = pm->pmb_pack->pmhd->w0;
-    par_for("bmag", DevExeSpace(), 0, (nmb-1), ks, ke, js, je, is, ie,
-    KOKKOS_LAMBDA(int m, int k, int j, int i) {
-      Real dx_squared = size.d_view(m).dx1 * size.d_view(m).dx1;
-      // 0 = < B^4 >
-      Real B_mag_sq = bcc(m,IBX,k,j,i)*bcc(m,IBX,k,j,i)
-                    + bcc(m,IBY,k,j,i)*bcc(m,IBY,k,j,i)
-                    + bcc(m,IBZ,k,j,i)*bcc(m,IBZ,k,j,i);
-      dv(m,0,k,j,i) = B_mag_sq;
-      Real B_fourth = B_mag_sq*B_mag_sq;
-      dv(m,1,k,j,i) = B_fourth;
-      // 1 = < (d_j B_i)(d_j B_i) >
-      dv(m,2,k,j,i) =(  (b.x1f(m,k,j,i+1)-b.x1f(m,k,j,i))
-                       *(b.x1f(m,k,j,i+1)-b.x1f(m,k,j,i))
-                      + (b.x2f(m,k,j+1,i)-b.x2f(m,k,j,i))
-                       *(b.x2f(m,k,j+1,i)-b.x2f(m,k,j,i))
-                      + (b.x3f(m,k+1,j,i)-b.x3f(m,k,j,i))
-                       *(b.x3f(m,k+1,j,i)-b.x3f(m,k,j,i))
-                      + 0.25*(bcc(m,IBX,k,j+1,i)-bcc(m,IBX,k,j-1,i))
-                            *(bcc(m,IBX,k,j+1,i)-bcc(m,IBX,k,j-1,i))
-                      + 0.25*(bcc(m,IBX,k+1,j,i)-bcc(m,IBX,k-1,j,i))
-                            *(bcc(m,IBX,k+1,j,i)-bcc(m,IBX,k-1,j,i))
-                      + 0.25*(bcc(m,IBY,k,j,i+1)-bcc(m,IBY,k,j,i-1))
-                            *(bcc(m,IBY,k,j,i+1)-bcc(m,IBY,k,j,i-1))
-                      + 0.25*(bcc(m,IBY,k+1,j,i)-bcc(m,IBY,k-1,j,i))
-                            *(bcc(m,IBY,k+1,j,i)-bcc(m,IBY,k-1,j,i))
-                      + 0.25*(bcc(m,IBZ,k,j,i+1)-bcc(m,IBZ,k,j,i-1))
-                            *(bcc(m,IBZ,k,j,i+1)-bcc(m,IBZ,k,j,i-1))
-                      + 0.25*(bcc(m,IBZ,k,j+1,i)-bcc(m,IBZ,k,j-1,i))
-                            *(bcc(m,IBZ,k,j+1,i)-bcc(m,IBZ,k,j-1,i)))
-                      / dx_squared;
-      // 2 = < (B_j d_j B_i)(B_k d_k B_i) >
-      Real bdb1 = bcc(m,IBX,k,j,i)*(b.x1f(m,k,j,i+1)-b.x1f(m,k,j,i))
-                  +0.5*bcc(m,IBY,k,j,i)*(bcc(m,IBX,k,j+1,i)-bcc(m,IBX,k,j-1,i))
-                  +0.5*bcc(m,IBZ,k,j,i)*(bcc(m,IBX,k+1,j,i)-bcc(m,IBX,k-1,j,i));
-      Real bdb2 = bcc(m,IBY,k,j,i)*(b.x2f(m,k,j+1,i)-b.x2f(m,k,j,i))
-                  +0.5*bcc(m,IBZ,k,j,i)*(bcc(m,IBY,k+1,j,i)-bcc(m,IBY,k-1,j,i))
-                  +0.5*bcc(m,IBX,k,j,i)*(bcc(m,IBY,k,j,i+1)-bcc(m,IBY,k,j,i-1));
-      Real bdb3 = bcc(m,IBZ,k,j,i)*(b.x3f(m,k+1,j,i)-b.x3f(m,k,j,i))
-                  +0.5*bcc(m,IBX,k,j,i)*(bcc(m,IBZ,k,j,i+1)-bcc(m,IBZ,k,j,i-1))
-                  +0.5*bcc(m,IBY,k,j,i)*(bcc(m,IBZ,k,j+1,i)-bcc(m,IBZ,k,j-1,i));
-      dv(m,3,k,j,i) = (bdb1*bdb1 + bdb2*bdb2 + bdb3*bdb3) / dx_squared;
-      // 3 = < |BxJ|^2 >
-      Real Jx = 0.5*(bcc(m,IBZ,k,j+1,i)-bcc(m,IBZ,k,j-1,i))
-              - 0.5*(bcc(m,IBY,k+1,j,i)-bcc(m,IBY,k-1,j,i));
-      Real Jy = 0.5*(bcc(m,IBX,k+1,j,i)-bcc(m,IBX,k-1,j,i))
-              - 0.5*(bcc(m,IBZ,k,j,i+1)-bcc(m,IBZ,k,j,i-1));
-      Real Jz = 0.5*(bcc(m,IBY,k,j,i+1)-bcc(m,IBY,k,j,i-1))
-              - 0.5*(bcc(m,IBX,k,j+1,i)-bcc(m,IBX,k,j-1,i));
-      dv(m,4,k,j,i) =( (bcc(m,IBY,k,j,i)*Jz - bcc(m,IBZ,k,j,i)*Jy)
-                      *(bcc(m,IBY,k,j,i)*Jz - bcc(m,IBZ,k,j,i)*Jy)
-                     + (bcc(m,IBZ,k,j,i)*Jx - bcc(m,IBX,k,j,i)*Jz)
-                      *(bcc(m,IBZ,k,j,i)*Jx - bcc(m,IBX,k,j,i)*Jz)
-                     + (bcc(m,IBX,k,j,i)*Jy - bcc(m,IBY,k,j,i)*Jx)
-                      *(bcc(m,IBX,k,j,i)*Jy - bcc(m,IBY,k,j,i)*Jx))
-                     / dx_squared;
-      // 4 = < |B.J|^2 >
-      dv(m,5,k,j,i) = ((bcc(m,IBX,k,j,i)*Jx + bcc(m,IBY,k,j,i)*Jy + bcc(m,IBZ,k,j,i)*Jz)
-                      *(bcc(m,IBX,k,j,i)*Jx + bcc(m,IBY,k,j,i)*Jy + bcc(m,IBZ,k,j,i)*Jz))
-                      /dx_squared;
-      // 5 = < U^2 >
-      dv(m,6,k,j,i) += (w0_(m,IVX,k,j,i)*w0_(m,IVX,k,j,i))
-                     + (w0_(m,IVY,k,j,i)*w0_(m,IVY,k,j,i))
-                     + (w0_(m,IVZ,k,j,i)*w0_(m,IVZ,k,j,i));
-      // 6 = < (d_j U_i)(d_j U_i) >
-      dv(m,7,k,j,i) +=((0.25*(w0_(m,IVX,k,j,i+1)-w0_(m,IVX,k,j,i-1))
-                            *(w0_(m,IVX,k,j,i+1)-w0_(m,IVX,k,j,i-1))
-                      + 0.25*(w0_(m,IVY,k,j+1,i)-w0_(m,IVY,k,j-1,i))
-                            *(w0_(m,IVY,k,j+1,i)-w0_(m,IVY,k,j-1,i))
-                      + 0.25*(w0_(m,IVZ,k+1,j,i)-w0_(m,IVZ,k-1,j,i))
-                            *(w0_(m,IVZ,k+1,j,i)-w0_(m,IVZ,k-1,j,i))
-                      + 0.25*(w0_(m,IVX,k,j+1,i)-w0_(m,IVX,k,j-1,i))
-                            *(w0_(m,IVX,k,j+1,i)-w0_(m,IVX,k,j-1,i))
-                      + 0.25*(w0_(m,IVX,k+1,j,i)-w0_(m,IVX,k-1,j,i))
-                            *(w0_(m,IVX,k+1,j,i)-w0_(m,IVX,k-1,j,i))
-                      + 0.25*(w0_(m,IVY,k,j,i+1)-w0_(m,IVY,k,j,i-1))
-                            *(w0_(m,IVY,k,j,i+1)-w0_(m,IVY,k,j,i-1))
-                      + 0.25*(w0_(m,IVY,k+1,j,i)-w0_(m,IVY,k-1,j,i))
-                            *(w0_(m,IVY,k+1,j,i)-w0_(m,IVY,k-1,j,i))
-                      + 0.25*(w0_(m,IVZ,k,j,i+1)-w0_(m,IVZ,k,j,i-1))
-                            *(w0_(m,IVZ,k,j,i+1)-w0_(m,IVZ,k,j,i-1))
-                      + 0.25*(w0_(m,IVZ,k,j+1,i)-w0_(m,IVZ,k,j-1,i))
-                            *(w0_(m,IVZ,k,j+1,i)-w0_(m,IVZ,k,j-1,i))))
-                      / dx_squared;
-    });
-  }
 
   // radiation moments
   if (name.compare(0, 3, "rad") == 0) {
@@ -1305,6 +735,614 @@ void ComputeMhdDivb(DvceArray5D<Real> &dv, int base_slot, Mesh *pm) {
       divb += (b0.x3f(m,k+1,j,i) - b0.x3f(m,k,j,i))/size.d_view(m).dx3;
     }
     dv(m,n,k,j,i) = divb;
+  });
+}
+
+// magnitude of curvature = |B^-2 (B.gradB) - B^-4 (BB:gradB)|.
+// or curvature = |(B.gradB).(I - bhat bhat)/B^2|
+// Calculated from cell-centered fields.
+// Not computed in ghost zones since requires derivative
+void ComputeMhdCurv(DvceArray5D<Real> &dv, int base_slot, Mesh *pm) {
+  int nmb = pm->pmb_pack->nmb_thispack;
+  auto &indcs = pm->mb_indcs;
+  int is = indcs.is, ie = indcs.ie, js = indcs.js, je = indcs.je;
+  int ks = indcs.ks, ke = indcs.ke;
+  auto &size = pm->pmb_pack->pmb->mb_size;
+  bool multi_d = pm->multi_d;
+  bool three_d = pm->three_d;
+  int n = base_slot;
+  auto &bcc = pm->pmb_pack->pmhd->bcc0;
+  par_for("curv", DevExeSpace(), 0, (nmb-1), ks, ke, js, je, is, ie,
+  KOKKOS_LAMBDA(int m, int k, int j, int i) {
+    // Calculate |B|
+    Real &Bx = bcc(m,IBX,k,j,i);
+    Real &By = bcc(m,IBY,k,j,i);
+    Real &Bz = bcc(m,IBZ,k,j,i);
+
+    Real B_mag_squared = ( Bx*Bx + By*By + Bz*Bz);
+
+    // Calculate gradB tensor
+    Real dBx_dx = (bcc(m,IBX,k,j,i+1) - bcc(m,IBX,k,j,i-1))/(2.0*size.d_view(m).dx1);
+    Real dBx_dy = (multi_d) ?
+        (bcc(m,IBX,k,j+1,i) - bcc(m,IBX,k,j-1,i))/(2.0*size.d_view(m).dx2) : 0.0;
+    Real dBx_dz = (three_d) ?
+        (bcc(m,IBX,k+1,j,i) - bcc(m,IBX,k-1,j,i))/(2.0*size.d_view(m).dx3) : 0.0;
+
+    Real dBy_dx = (bcc(m,IBY,k,j,i+1) - bcc(m,IBY,k,j,i-1))/(2.0*size.d_view(m).dx1);
+    Real dBy_dy = (multi_d) ?
+        (bcc(m,IBY,k,j+1,i) - bcc(m,IBY,k,j-1,i))/(2.0*size.d_view(m).dx2) : 0.0;
+    Real dBy_dz = (three_d) ?
+        (bcc(m,IBY,k+1,j,i) - bcc(m,IBY,k-1,j,i))/(2.0*size.d_view(m).dx3) : 0.0;
+
+    Real dBz_dx = (bcc(m,IBZ,k,j,i+1) - bcc(m,IBZ,k,j,i-1))/(2.0*size.d_view(m).dx1);
+    Real dBz_dy = (multi_d) ?
+        (bcc(m,IBZ,k,j+1,i) - bcc(m,IBZ,k,j-1,i))/(2.0*size.d_view(m).dx2) : 0.0;
+    Real dBz_dz = (three_d) ?
+        (bcc(m,IBZ,k+1,j,i) - bcc(m,IBZ,k-1,j,i))/(2.0*size.d_view(m).dx3) : 0.0;
+
+    Real BdotGradB_x = (Bx * dBx_dx + By * dBx_dy + Bz * dBx_dz);
+    Real BdotGradB_y = (Bx * dBy_dx + By * dBy_dy + Bz * dBy_dz);
+    Real BdotGradB_z = (Bx * dBz_dx + By * dBz_dy + Bz * dBz_dz);
+
+    Real Identity_minus_bhat_bhat_xx = 1.0 - Bx*Bx/B_mag_squared;
+    Real Identity_minus_bhat_bhat_xy = 0.0 - Bx*By/B_mag_squared;
+    Real Identity_minus_bhat_bhat_xz = 0.0 - Bx*Bz/B_mag_squared;
+
+    Real Identity_minus_bhat_bhat_yx = 0.0 - By*Bx/B_mag_squared;
+    Real Identity_minus_bhat_bhat_yy = 1.0 - By*By/B_mag_squared;
+    Real Identity_minus_bhat_bhat_yz = 0.0 - By*Bz/B_mag_squared;
+
+    Real Identity_minus_bhat_bhat_zx = 0.0 - Bz*Bx/B_mag_squared;
+    Real Identity_minus_bhat_bhat_zy = 0.0 - Bz*By/B_mag_squared;
+    Real Identity_minus_bhat_bhat_zz = 1.0 - Bz*Bz/B_mag_squared;
+
+    // Calculate curvature which is |(B.gradB).(I - bhat bhat)/B^2|
+    Real curv1 = (
+          BdotGradB_x * Identity_minus_bhat_bhat_xx
+        + BdotGradB_y * Identity_minus_bhat_bhat_yx
+        + BdotGradB_z * Identity_minus_bhat_bhat_zx
+      );
+    Real curv2 = (
+          BdotGradB_x * Identity_minus_bhat_bhat_xy
+        + BdotGradB_y * Identity_minus_bhat_bhat_yy
+        + BdotGradB_z * Identity_minus_bhat_bhat_zy
+      );
+    Real curv3 = (
+          BdotGradB_x * Identity_minus_bhat_bhat_xz
+        + BdotGradB_y * Identity_minus_bhat_bhat_yz
+        + BdotGradB_z * Identity_minus_bhat_bhat_zz
+      );
+
+    dv(m,n,k,j,i) = sqrt(curv1*curv1 + curv2*curv2 + curv3*curv3)/B_mag_squared;
+  });
+}
+
+// magnitude of K_JxB = | j x B | / B^2
+// Calculated from cell-centered fields.
+// Not computed in ghost zones since requires derivative
+void ComputeMhdKJxB(DvceArray5D<Real> &dv, int base_slot, Mesh *pm) {
+  int nmb = pm->pmb_pack->nmb_thispack;
+  auto &indcs = pm->mb_indcs;
+  int is = indcs.is, ie = indcs.ie, js = indcs.js, je = indcs.je;
+  int ks = indcs.ks, ke = indcs.ke;
+  auto &size = pm->pmb_pack->pmb->mb_size;
+  bool multi_d = pm->multi_d;
+  bool three_d = pm->three_d;
+  int n = base_slot;
+  auto &bcc = pm->pmb_pack->pmhd->bcc0;
+  par_for("mhd_k_jxb", DevExeSpace(), 0, (nmb-1), ks, ke, js, je, is, ie,
+  KOKKOS_LAMBDA(int m, int k, int j, int i) {
+    // calculate j
+    Real j1 = 0.0;
+    Real j2 = -(bcc(m,IBZ,k,j,i+1) - bcc(m,IBZ,k,j,i-1))/size.d_view(m).dx1;
+    Real j3 =  (bcc(m,IBY,k,j,i+1) - bcc(m,IBY,k,j,i-1))/size.d_view(m).dx1;
+    if (multi_d) {
+      j1 += (bcc(m,IBZ,k,j+1,i) - bcc(m,IBZ,k,j-1,i))/size.d_view(m).dx2;
+      j3 -= (bcc(m,IBX,k,j+1,i) - bcc(m,IBX,k,j-1,i))/size.d_view(m).dx2;
+    }
+    if (three_d) {
+      j1 -= (bcc(m,IBY,k+1,j,i) - bcc(m,IBY,k-1,j,i))/size.d_view(m).dx3;
+      j2 += (bcc(m,IBX,k+1,j,i) - bcc(m,IBX,k-1,j,i))/size.d_view(m).dx3;
+    }
+    // calculate B
+    Real B_mag_sq =    bcc(m,IBX,k,j,i)*bcc(m,IBX,k,j,i)
+                     + bcc(m,IBY,k,j,i)*bcc(m,IBY,k,j,i)
+                     + bcc(m,IBZ,k,j,i)*bcc(m,IBZ,k,j,i);
+
+    // calculate j x B
+    Real jxB1 = j2*bcc(m,IBZ,k,j,i) - j3*bcc(m,IBY,k,j,i);
+    Real jxB2 = j3*bcc(m,IBX,k,j,i) - j1*bcc(m,IBZ,k,j,i);
+    Real jxB3 = j1*bcc(m,IBY,k,j,i) - j2*bcc(m,IBX,k,j,i);
+
+    // calculate | j x B | / B^2
+    dv(m,n,k,j,i) = sqrt(jxB1*jxB1 + jxB2*jxB2 + jxB3*jxB3) / B_mag_sq;
+  });
+}
+
+// magnitude of curv_perp = |(j x B / B^2) - b_hat dot nabla b_hat|
+// Calculated from cell-centered fields.
+// Not computed in ghost zones since requires derivative
+void ComputeMhdCurvPerp(DvceArray5D<Real> &dv, int base_slot, Mesh *pm) {
+  int nmb = pm->pmb_pack->nmb_thispack;
+  auto &indcs = pm->mb_indcs;
+  int is = indcs.is, ie = indcs.ie, js = indcs.js, je = indcs.je;
+  int ks = indcs.ks, ke = indcs.ke;
+  auto &size = pm->pmb_pack->pmb->mb_size;
+  bool multi_d = pm->multi_d;
+  bool three_d = pm->three_d;
+  int n = base_slot;
+  auto &bcc = pm->pmb_pack->pmhd->bcc0;
+  par_for("curv_perp", DevExeSpace(), 0, (nmb-1), ks, ke, js, je, is, ie,
+  KOKKOS_LAMBDA(int m, int k, int j, int i) {
+    // calculate j
+    Real j1 = 0.0;
+    Real j2 = -(bcc(m,IBZ,k,j,i+1) - bcc(m,IBZ,k,j,i-1))/size.d_view(m).dx1;
+    Real j3 =  (bcc(m,IBY,k,j,i+1) - bcc(m,IBY,k,j,i-1))/size.d_view(m).dx1;
+    if (multi_d) {
+      j1 += (bcc(m,IBZ,k,j+1,i) - bcc(m,IBZ,k,j-1,i))/size.d_view(m).dx2;
+      j3 -= (bcc(m,IBX,k,j+1,i) - bcc(m,IBX,k,j-1,i))/size.d_view(m).dx2;
+    }
+    if (three_d) {
+      j1 -= (bcc(m,IBY,k+1,j,i) - bcc(m,IBY,k-1,j,i))/size.d_view(m).dx3;
+      j2 += (bcc(m,IBX,k+1,j,i) - bcc(m,IBX,k-1,j,i))/size.d_view(m).dx3;
+    }
+    // calculate B
+    Real B_mag_sq =    bcc(m,IBX,k,j,i)*bcc(m,IBX,k,j,i)
+                     + bcc(m,IBY,k,j,i)*bcc(m,IBY,k,j,i)
+                     + bcc(m,IBZ,k,j,i)*bcc(m,IBZ,k,j,i);
+
+    // calculate j x B
+    Real jxB1_Bsq = (j2*bcc(m,IBZ,k,j,i) - j3*bcc(m,IBY,k,j,i))/(B_mag_sq);
+    Real jxB2_Bsq = (j3*bcc(m,IBX,k,j,i) - j1*bcc(m,IBZ,k,j,i))/(B_mag_sq);
+    Real jxB3_Bsq = (j1*bcc(m,IBY,k,j,i) - j2*bcc(m,IBX,k,j,i))/(B_mag_sq);
+
+
+    // now calculate curve_parallel
+    // Calculate b_hat vector
+    Real b1 = bcc(m,IBX,k,j,i)/sqrt(B_mag_sq);
+    Real b2 = bcc(m,IBY,k,j,i)/sqrt(B_mag_sq);
+    Real b3 = bcc(m,IBZ,k,j,i)/sqrt(B_mag_sq);
+
+    // calculate b_hat vector at i +/- 1
+    Real B_mag_ip1 = sqrt( bcc(m,IBX,k,j,i+1)*bcc(m,IBX,k,j,i+1)
+                         + bcc(m,IBY,k,j,i+1)*bcc(m,IBY,k,j,i+1)
+                         + bcc(m,IBZ,k,j,i+1)*bcc(m,IBZ,k,j,i+1));
+    Real b1_ip1 = bcc(m,IBX,k,j,i+1)/B_mag_ip1;
+    Real b2_ip1 = bcc(m,IBY,k,j,i+1)/B_mag_ip1;
+    Real b3_ip1 = bcc(m,IBZ,k,j,i+1)/B_mag_ip1;
+
+    Real B_mag_im1 = sqrt( bcc(m,IBX,k,j,i-1)*bcc(m,IBX,k,j,i-1)
+                         + bcc(m,IBY,k,j,i-1)*bcc(m,IBY,k,j,i-1)
+                         + bcc(m,IBZ,k,j,i-1)*bcc(m,IBZ,k,j,i-1));
+    Real b1_im1 = bcc(m,IBX,k,j,i-1)/B_mag_im1;
+    Real b2_im1 = bcc(m,IBY,k,j,i-1)/B_mag_im1;
+    Real b3_im1 = bcc(m,IBZ,k,j,i-1)/B_mag_im1;
+
+    // neighbor indices (collapse to center in absent dimensions to stay in bounds)
+    int jp1 = (multi_d) ? j+1 : j, jm1 = (multi_d) ? j-1 : j;
+    int kp1 = (three_d) ? k+1 : k, km1 = (three_d) ? k-1 : k;
+
+    // calculate b_hat vector at j +/- 1
+    Real B_mag_jp1 = sqrt( bcc(m,IBX,k,jp1,i)*bcc(m,IBX,k,jp1,i)
+                         + bcc(m,IBY,k,jp1,i)*bcc(m,IBY,k,jp1,i)
+                         + bcc(m,IBZ,k,jp1,i)*bcc(m,IBZ,k,jp1,i));
+    Real b1_jp1 = bcc(m,IBX,k,jp1,i)/B_mag_jp1;
+    Real b2_jp1 = bcc(m,IBY,k,jp1,i)/B_mag_jp1;
+    Real b3_jp1 = bcc(m,IBZ,k,jp1,i)/B_mag_jp1;
+
+    Real B_mag_jm1 = sqrt( bcc(m,IBX,k,jm1,i)*bcc(m,IBX,k,jm1,i)
+                         + bcc(m,IBY,k,jm1,i)*bcc(m,IBY,k,jm1,i)
+                         + bcc(m,IBZ,k,jm1,i)*bcc(m,IBZ,k,jm1,i));
+    Real b1_jm1 = bcc(m,IBX,k,jm1,i)/B_mag_jm1;
+    Real b2_jm1 = bcc(m,IBY,k,jm1,i)/B_mag_jm1;
+    Real b3_jm1 = bcc(m,IBZ,k,jm1,i)/B_mag_jm1;
+
+    // calculate b_hat vector at k +/- 1
+    Real B_mag_kp1 = sqrt( bcc(m,IBX,kp1,j,i)*bcc(m,IBX,kp1,j,i)
+                         + bcc(m,IBY,kp1,j,i)*bcc(m,IBY,kp1,j,i)
+                         + bcc(m,IBZ,kp1,j,i)*bcc(m,IBZ,kp1,j,i));
+    Real b1_kp1 = bcc(m,IBX,kp1,j,i)/B_mag_kp1;
+    Real b2_kp1 = bcc(m,IBY,kp1,j,i)/B_mag_kp1;
+    Real b3_kp1 = bcc(m,IBZ,kp1,j,i)/B_mag_kp1;
+
+    Real B_mag_km1 = sqrt( bcc(m,IBX,km1,j,i)*bcc(m,IBX,km1,j,i)
+                         + bcc(m,IBY,km1,j,i)*bcc(m,IBY,km1,j,i)
+                         + bcc(m,IBZ,km1,j,i)*bcc(m,IBZ,km1,j,i));
+    Real b1_km1 = bcc(m,IBX,km1,j,i)/B_mag_km1;
+    Real b2_km1 = bcc(m,IBY,km1,j,i)/B_mag_km1;
+    Real b3_km1 = bcc(m,IBZ,km1,j,i)/B_mag_km1;
+
+    // Central differencing of b_hat vector
+    Real db1_dx1 = (b1_ip1 - b1_im1)/(2.0*size.d_view(m).dx1);
+    Real db2_dx1 = (b2_ip1 - b2_im1)/(2.0*size.d_view(m).dx1);
+    Real db3_dx1 = (b3_ip1 - b3_im1)/(2.0*size.d_view(m).dx1);
+
+    Real db1_dx2 = (multi_d) ? (b1_jp1 - b1_jm1)/(2.0*size.d_view(m).dx2) : 0.0;
+    Real db2_dx2 = (multi_d) ? (b2_jp1 - b2_jm1)/(2.0*size.d_view(m).dx2) : 0.0;
+    Real db3_dx2 = (multi_d) ? (b3_jp1 - b3_jm1)/(2.0*size.d_view(m).dx2) : 0.0;
+
+    Real db1_dx3 = (three_d) ? (b1_kp1 - b1_km1)/(2.0*size.d_view(m).dx3) : 0.0;
+    Real db2_dx3 = (three_d) ? (b2_kp1 - b2_km1)/(2.0*size.d_view(m).dx3) : 0.0;
+    Real db3_dx3 = (three_d) ? (b3_kp1 - b3_km1)/(2.0*size.d_view(m).dx3) : 0.0;
+
+    // Calculate curvature = |b_hat dot nabla b_hat|
+    Real curv1 = b1*db1_dx1 + b2*db1_dx2 + b3*db1_dx3;
+    Real curv2 = b1*db2_dx1 + b2*db2_dx2 + b3*db2_dx3;
+    Real curv3 = b1*db3_dx1 + b2*db3_dx2 + b3*db3_dx3;
+
+    // calculate |(j x B / B^2) - b_hat dot nabla b_hat|
+    dv(m,n,k,j,i) = sqrt((jxB1_Bsq - curv1)*(jxB1_Bsq - curv1)
+                       + (jxB2_Bsq - curv2)*(jxB2_Bsq - curv2)
+                       + (jxB3_Bsq - curv3)*(jxB3_Bsq - curv3));
+  });
+}
+
+// contravariant four-current jcon.  Calculated from cell-centered fields.
+// Not computed in ghost zones since requires derivative
+void ComputeMhdJcon(DvceArray5D<Real> &dv, int base_slot, Mesh *pm) {
+  int nmb = pm->pmb_pack->nmb_thispack;
+  auto &indcs = pm->mb_indcs;
+  int is = indcs.is, ie = indcs.ie, js = indcs.js, je = indcs.je;
+  int ks = indcs.ks, ke = indcs.ke;
+  auto &size = pm->pmb_pack->pmb->mb_size;
+  bool multi_d = pm->multi_d;
+  bool three_d = pm->three_d;
+  int n = base_slot;
+  // Coordinates
+  auto &coord = pm->pmb_pack->pcoord->coord_data;
+  bool &flat = coord.is_minkowski;
+  auto &spin = coord.bh_spin;
+
+  const Real dt_last = pm->dt_last_completed;
+  const bool have_prior = (pm->pmb_pack->pmhd->wbcc_saved && dt_last > 0.);
+  auto w0_ = pm->pmb_pack->pmhd->w0;
+  auto bcc_ = pm->pmb_pack->pmhd->bcc0;
+  auto wsaved_ = pm->pmb_pack->pmhd->wsaved;
+  auto bccsaved_ = pm->pmb_pack->pmhd->bccsaved;
+
+  if (!pm->pmb_pack->pmhd->wbcc_saved) {
+    std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
+      << std::endl << "Cannot compute jcon without saved MHD state" << std::endl;
+    std::exit(EXIT_FAILURE);
+  }
+
+  par_for("jcon", DevExeSpace(), 0, (nmb-1), ks, ke, js, je, is, ie,
+  KOKKOS_LAMBDA(int m, int k, int j, int i) {
+    if (!have_prior) {
+      for (int mu=0; mu<4; ++mu) {
+        dv(m,n+mu,k,j,i) = 0.;
+      }
+      return;
+    }
+
+    Real &x1min = size.d_view(m).x1min;
+    Real &x1max = size.d_view(m).x1max;
+    Real x1v = CellCenterX(i-is, indcs.nx1, x1min, x1max);
+    Real x1v_ip1 = CellCenterX(i+1-is, indcs.nx1, x1min, x1max);
+    Real x1v_im1 = CellCenterX(i-1-is, indcs.nx1, x1min, x1max);
+
+    Real &x2min = size.d_view(m).x2min;
+    Real &x2max = size.d_view(m).x2max;
+    Real x2v = CellCenterX(j-js, indcs.nx2, x2min, x2max);
+    Real x2v_jp1 = CellCenterX(j+1-js, indcs.nx2, x2min, x2max);
+    Real x2v_jm1 = CellCenterX(j-1-js, indcs.nx2, x2min, x2max);
+
+    Real &x3min = size.d_view(m).x3min;
+    Real &x3max = size.d_view(m).x3max;
+    Real x3v = CellCenterX(k-ks, indcs.nx3, x3min, x3max);
+    Real x3v_kp1 = CellCenterX(k+1-ks, indcs.nx3, x3min, x3max);
+    Real x3v_km1 = CellCenterX(k-1-ks, indcs.nx3, x3min, x3max);
+
+    // Metric at center and neighbors
+    Real glower_c[4][4], gupper_c[4][4];
+    Real glower_ip1[4][4], gupper_ip1[4][4];
+    Real glower_im1[4][4], gupper_im1[4][4];
+    Real glower_jp1[4][4], gupper_jp1[4][4];
+    Real glower_jm1[4][4], gupper_jm1[4][4];
+    Real glower_kp1[4][4], gupper_kp1[4][4];
+    Real glower_km1[4][4], gupper_km1[4][4];
+    ComputeMetricAndInverse(x1v, x2v, x3v, flat, spin, glower_c, gupper_c);
+    ComputeMetricAndInverse(x1v_ip1, x2v, x3v, flat, spin, glower_ip1, gupper_ip1);
+    ComputeMetricAndInverse(x1v_im1, x2v, x3v, flat, spin, glower_im1, gupper_im1);
+    if (multi_d) {
+      ComputeMetricAndInverse(x1v, x2v_jp1, x3v, flat, spin, glower_jp1, gupper_jp1);
+      ComputeMetricAndInverse(x1v, x2v_jm1, x3v, flat, spin, glower_jm1, gupper_jm1);
+    }
+    if (three_d) {
+      ComputeMetricAndInverse(x1v, x2v, x3v_kp1, flat, spin, glower_kp1, gupper_kp1);
+      ComputeMetricAndInverse(x1v, x2v, x3v_km1, flat, spin, glower_km1, gupper_km1);
+    }
+
+    // Center (new/old) for temporal term
+    Real ucov_new[4], bcov_new[4];
+    Real ucov_old[4], bcov_old[4];
+    ComputeUcBcFromPrimitive(w0_(m,IVX,k,j,i), w0_(m,IVY,k,j,i), w0_(m,IVZ,k,j,i),
+                             bcc_(m,IBX,k,j,i), bcc_(m,IBY,k,j,i), bcc_(m,IBZ,k,j,i),
+                             glower_c, gupper_c, ucov_new, bcov_new);
+    ComputeUcBcFromPrimitive(wsaved_(m,IVX,k,j,i), wsaved_(m,IVY,k,j,i),
+                             wsaved_(m,IVZ,k,j,i), bccsaved_(m,IBX,k,j,i),
+                             bccsaved_(m,IBY,k,j,i), bccsaved_(m,IBZ,k,j,i),
+                             glower_c, gupper_c, ucov_old, bcov_old);
+
+    // Time-centered neighbors for spatial terms
+    Real ucov_ip1[4], bcov_ip1[4], ucov_im1[4], bcov_im1[4];
+    Real ucov_jp1[4], bcov_jp1[4], ucov_jm1[4], bcov_jm1[4];
+    Real ucov_kp1[4], bcov_kp1[4], ucov_km1[4], bcov_km1[4];
+
+    ComputeUcBcFromPrimitive(
+        0.5*(w0_(m,IVX,k,j,i+1) + wsaved_(m,IVX,k,j,i+1)),
+        0.5*(w0_(m,IVY,k,j,i+1) + wsaved_(m,IVY,k,j,i+1)),
+        0.5*(w0_(m,IVZ,k,j,i+1) + wsaved_(m,IVZ,k,j,i+1)),
+        0.5*(bcc_(m,IBX,k,j,i+1) + bccsaved_(m,IBX,k,j,i+1)),
+        0.5*(bcc_(m,IBY,k,j,i+1) + bccsaved_(m,IBY,k,j,i+1)),
+        0.5*(bcc_(m,IBZ,k,j,i+1) + bccsaved_(m,IBZ,k,j,i+1)),
+        glower_ip1, gupper_ip1, ucov_ip1, bcov_ip1);
+    ComputeUcBcFromPrimitive(
+        0.5*(w0_(m,IVX,k,j,i-1) + wsaved_(m,IVX,k,j,i-1)),
+        0.5*(w0_(m,IVY,k,j,i-1) + wsaved_(m,IVY,k,j,i-1)),
+        0.5*(w0_(m,IVZ,k,j,i-1) + wsaved_(m,IVZ,k,j,i-1)),
+        0.5*(bcc_(m,IBX,k,j,i-1) + bccsaved_(m,IBX,k,j,i-1)),
+        0.5*(bcc_(m,IBY,k,j,i-1) + bccsaved_(m,IBY,k,j,i-1)),
+        0.5*(bcc_(m,IBZ,k,j,i-1) + bccsaved_(m,IBZ,k,j,i-1)),
+        glower_im1, gupper_im1, ucov_im1, bcov_im1);
+
+    if (multi_d) {
+      ComputeUcBcFromPrimitive(
+          0.5*(w0_(m,IVX,k,j+1,i) + wsaved_(m,IVX,k,j+1,i)),
+          0.5*(w0_(m,IVY,k,j+1,i) + wsaved_(m,IVY,k,j+1,i)),
+          0.5*(w0_(m,IVZ,k,j+1,i) + wsaved_(m,IVZ,k,j+1,i)),
+          0.5*(bcc_(m,IBX,k,j+1,i) + bccsaved_(m,IBX,k,j+1,i)),
+          0.5*(bcc_(m,IBY,k,j+1,i) + bccsaved_(m,IBY,k,j+1,i)),
+          0.5*(bcc_(m,IBZ,k,j+1,i) + bccsaved_(m,IBZ,k,j+1,i)),
+          glower_jp1, gupper_jp1, ucov_jp1, bcov_jp1);
+      ComputeUcBcFromPrimitive(
+          0.5*(w0_(m,IVX,k,j-1,i) + wsaved_(m,IVX,k,j-1,i)),
+          0.5*(w0_(m,IVY,k,j-1,i) + wsaved_(m,IVY,k,j-1,i)),
+          0.5*(w0_(m,IVZ,k,j-1,i) + wsaved_(m,IVZ,k,j-1,i)),
+          0.5*(bcc_(m,IBX,k,j-1,i) + bccsaved_(m,IBX,k,j-1,i)),
+          0.5*(bcc_(m,IBY,k,j-1,i) + bccsaved_(m,IBY,k,j-1,i)),
+          0.5*(bcc_(m,IBZ,k,j-1,i) + bccsaved_(m,IBZ,k,j-1,i)),
+          glower_jm1, gupper_jm1, ucov_jm1, bcov_jm1);
+    }
+
+    if (three_d) {
+      ComputeUcBcFromPrimitive(
+          0.5*(w0_(m,IVX,k+1,j,i) + wsaved_(m,IVX,k+1,j,i)),
+          0.5*(w0_(m,IVY,k+1,j,i) + wsaved_(m,IVY,k+1,j,i)),
+          0.5*(w0_(m,IVZ,k+1,j,i) + wsaved_(m,IVZ,k+1,j,i)),
+          0.5*(bcc_(m,IBX,k+1,j,i) + bccsaved_(m,IBX,k+1,j,i)),
+          0.5*(bcc_(m,IBY,k+1,j,i) + bccsaved_(m,IBY,k+1,j,i)),
+          0.5*(bcc_(m,IBZ,k+1,j,i) + bccsaved_(m,IBZ,k+1,j,i)),
+          glower_kp1, gupper_kp1, ucov_kp1, bcov_kp1);
+      ComputeUcBcFromPrimitive(
+          0.5*(w0_(m,IVX,k-1,j,i) + wsaved_(m,IVX,k-1,j,i)),
+          0.5*(w0_(m,IVY,k-1,j,i) + wsaved_(m,IVY,k-1,j,i)),
+          0.5*(w0_(m,IVZ,k-1,j,i) + wsaved_(m,IVZ,k-1,j,i)),
+          0.5*(bcc_(m,IBX,k-1,j,i) + bccsaved_(m,IBX,k-1,j,i)),
+          0.5*(bcc_(m,IBY,k-1,j,i) + bccsaved_(m,IBY,k-1,j,i)),
+          0.5*(bcc_(m,IBZ,k-1,j,i) + bccsaved_(m,IBZ,k-1,j,i)),
+          glower_km1, gupper_km1, ucov_km1, bcov_km1);
+    }
+
+    // Compute current
+    for (int mu=0; mu<4; ++mu) {
+      const Real gF0p = get_detg_Fcon(mu, 0, ucov_new, bcov_new);
+      const Real gF0m = get_detg_Fcon(mu, 0, ucov_old, bcov_old);
+      const Real gF1p = get_detg_Fcon(mu, 1, ucov_ip1, bcov_ip1);
+      const Real gF1m = get_detg_Fcon(mu, 1, ucov_im1, bcov_im1);
+      const Real gF2p = (multi_d) ? get_detg_Fcon(mu, 2, ucov_jp1, bcov_jp1) : 0.;
+      const Real gF2m = (multi_d) ? get_detg_Fcon(mu, 2, ucov_jm1, bcov_jm1) : 0.;
+      const Real gF3p = (three_d) ? get_detg_Fcon(mu, 3, ucov_kp1, bcov_kp1) : 0.;
+      const Real gF3m = (three_d) ? get_detg_Fcon(mu, 3, ucov_km1, bcov_km1) : 0.;
+
+      const Real dgF0 = (gF0p - gF0m) / dt_last;
+      const Real dgF1 = (gF1p - gF1m) / (2 * size.d_view(m).dx1);
+      const Real dgF2 = (multi_d) ? (gF2p - gF2m) / (2 * size.d_view(m).dx2) : 0.;
+      const Real dgF3 = (three_d) ? (gF3p - gF3m) / (2 * size.d_view(m).dx3) : 0.;
+
+      const Real detg = 1.;
+      dv(m,n+mu,k,j,i) = 1. / (detg * sqrt(4. * M_PI)) * (dgF0 + dgF1 + dgF2 + dgF3);
+    }
+  });
+}
+
+// set flag so MHD saves w0/bcc0 each step (needed for the time derivative in jcon)
+void SelectMhdJcon(Mesh *pm) {
+  pm->pmb_pack->pmhd->SetSaveWBcc();
+}
+
+// get all sgs terms for the MHD equations
+void ComputeMhdSgs(DvceArray5D<Real> &dv, int base_slot, Mesh *pm) {
+  int nmb = pm->pmb_pack->nmb_thispack;
+  auto &indcs = pm->mb_indcs;
+  int is = indcs.is, ie = indcs.ie, js = indcs.js, je = indcs.je;
+  int ks = indcs.ks, ke = indcs.ke;
+  int n = base_slot;
+  auto u0_ = pm->pmb_pack->pmhd->u0;
+  auto &bcc = pm->pmb_pack->pmhd->bcc0;
+  par_for("mhd_sgs", DevExeSpace(), 0, (nmb-1), ks, ke, js, je, is, ie,
+  KOKKOS_LAMBDA(int m, int k, int j, int i) {
+    Real rho = u0_(m,IDN,k,j,i);
+    Real mx = u0_(m,IVX,k,j,i);
+    Real my = u0_(m,IVY,k,j,i);
+    Real mz = u0_(m,IVZ,k,j,i);
+    Real eint = u0_(m,IEN,k,j,i); // eint = P/(gamma-1)
+    Real Bx = bcc(m,IBX,k,j,i);
+    Real By = bcc(m,IBY,k,j,i);
+    Real Bz = bcc(m,IBZ,k,j,i);
+    // state variables
+    dv(m,n+0,k,j,i) = rho;
+    dv(m,n+1,k,j,i) = mx;
+    dv(m,n+2,k,j,i) = my;
+    dv(m,n+3,k,j,i) = mz;
+    dv(m,n+4,k,j,i) = eint;
+    dv(m,n+5,k,j,i) = Bx;
+    dv(m,n+6,k,j,i) = By;
+    dv(m,n+7,k,j,i) = Bz;
+    // rho * v_i * v_j = m_i * m_j / rho
+    dv(m,n+8,k,j,i) = mx*mx/rho;
+    dv(m,n+9,k,j,i) = mx*my/rho;
+    dv(m,n+10,k,j,i) = mx*mz/rho;
+    dv(m,n+11,k,j,i) = my*my/rho;
+    dv(m,n+12,k,j,i) = my*mz/rho;
+    dv(m,n+13,k,j,i) = mz*mz/rho;
+    // B_i * B_j
+    dv(m,n+14,k,j,i) = Bx*Bx;
+    dv(m,n+15,k,j,i) = Bx*By;
+    dv(m,n+16,k,j,i) = Bx*Bz;
+    dv(m,n+17,k,j,i) = By*By;
+    dv(m,n+18,k,j,i) = By*Bz;
+    dv(m,n+19,k,j,i) = Bz*Bz;
+    // v_i * B_j
+    dv(m,n+20,k,j,i) = mx*Bx/rho;
+    dv(m,n+21,k,j,i) = mx*By/rho;
+    dv(m,n+22,k,j,i) = mx*Bz/rho;
+    dv(m,n+23,k,j,i) = my*Bx/rho;
+    dv(m,n+24,k,j,i) = my*By/rho;
+    dv(m,n+25,k,j,i) = my*Bz/rho;
+    dv(m,n+26,k,j,i) = mz*Bx/rho;
+    dv(m,n+27,k,j,i) = mz*By/rho;
+    dv(m,n+28,k,j,i) = mz*Bz/rho;
+    // rho * v_i * T = m_i * P / rho = m_i * P/rho / (gamma-1)
+    dv(m,n+29,k,j,i) = mx*eint/rho;
+    dv(m,n+30,k,j,i) = my*eint/rho;
+    dv(m,n+31,k,j,i) = mz*eint/rho;
+    // rho * v_i * v_j**2 = m_i * m_j**2 / rho**2
+    dv(m,n+32,k,j,i) = mx*mx*mx/rho/rho;
+    dv(m,n+33,k,j,i) = mx*my*my/rho/rho;
+    dv(m,n+34,k,j,i) = mx*mz*mz/rho/rho;
+    dv(m,n+35,k,j,i) = my*mx*mx/rho/rho;
+    dv(m,n+36,k,j,i) = my*my*my/rho/rho;
+    dv(m,n+37,k,j,i) = my*mz*mz/rho/rho;
+    dv(m,n+38,k,j,i) = mz*mx*mx/rho/rho;
+    dv(m,n+39,k,j,i) = mz*my*my/rho/rho;
+    dv(m,n+40,k,j,i) = mz*mz*mz/rho/rho;
+    // v_i * B_j**2 = m_i * B_j**2 / rho
+    dv(m,n+41,k,j,i) = mx*Bx*Bx/rho;
+    dv(m,n+42,k,j,i) = mx*By*By/rho;
+    dv(m,n+43,k,j,i) = mx*Bz*Bz/rho;
+    dv(m,n+44,k,j,i) = my*Bx*Bx/rho;
+    dv(m,n+45,k,j,i) = my*By*By/rho;
+    dv(m,n+46,k,j,i) = my*Bz*Bz/rho;
+    dv(m,n+47,k,j,i) = mz*Bx*Bx/rho;
+    dv(m,n+48,k,j,i) = mz*By*By/rho;
+    dv(m,n+49,k,j,i) = mz*Bz*Bz/rho;
+    // v_i * B_i * B_j = m_i * B_i * B_j / rho
+    dv(m,n+50,k,j,i) = mx*Bx*Bx/rho;
+    dv(m,n+51,k,j,i) = mx*Bx*By/rho;
+    dv(m,n+52,k,j,i) = mx*Bx*Bz/rho;
+    dv(m,n+53,k,j,i) = my*By*Bx/rho;
+    dv(m,n+54,k,j,i) = my*By*By/rho;
+    dv(m,n+55,k,j,i) = my*By*Bz/rho;
+    dv(m,n+56,k,j,i) = mz*Bz*Bx/rho;
+    dv(m,n+57,k,j,i) = mz*Bz*By/rho;
+    dv(m,n+58,k,j,i) = mz*Bz*Bz/rho;
+  });
+}
+
+// Calculated from cell-centered fields.
+// Not computed in ghost zones since requires derivative
+  // 0 = < B^2 >
+  // 1 = < B^4 >
+  // 2 = < (d_j B_i)(d_j B_i) >
+  // 3 = < (B_j d_j B_i)(B_k d_k B_i) >
+  // 4 = < |BxJ|^2 >
+  // 5 = < |B.J|^2 >
+  // 6 = < U^2 >
+  // 7 = < (d_j U_i)(d_j U_i) >
+void ComputeMhdDynamoKs(DvceArray5D<Real> &dv, int base_slot, Mesh *pm) {
+  int nmb = pm->pmb_pack->nmb_thispack;
+  auto &indcs = pm->mb_indcs;
+  int is = indcs.is, ie = indcs.ie, js = indcs.js, je = indcs.je;
+  int ks = indcs.ks, ke = indcs.ke;
+  auto &size = pm->pmb_pack->pmb->mb_size;
+  int n = base_slot;
+  auto &bcc = pm->pmb_pack->pmhd->bcc0;
+  auto &b = pm->pmb_pack->pmhd->b0;
+  auto &w0_ = pm->pmb_pack->pmhd->w0;
+  par_for("dynamo_ks", DevExeSpace(), 0, (nmb-1), ks, ke, js, je, is, ie,
+  KOKKOS_LAMBDA(int m, int k, int j, int i) {
+    Real dx_squared = size.d_view(m).dx1 * size.d_view(m).dx1;
+    // 0 = < B^4 >
+    Real B_mag_sq = bcc(m,IBX,k,j,i)*bcc(m,IBX,k,j,i)
+                  + bcc(m,IBY,k,j,i)*bcc(m,IBY,k,j,i)
+                  + bcc(m,IBZ,k,j,i)*bcc(m,IBZ,k,j,i);
+    dv(m,n+0,k,j,i) = B_mag_sq;
+    Real B_fourth = B_mag_sq*B_mag_sq;
+    dv(m,n+1,k,j,i) = B_fourth;
+    // 1 = < (d_j B_i)(d_j B_i) >
+    dv(m,n+2,k,j,i) =(  (b.x1f(m,k,j,i+1)-b.x1f(m,k,j,i))
+                     *(b.x1f(m,k,j,i+1)-b.x1f(m,k,j,i))
+                    + (b.x2f(m,k,j+1,i)-b.x2f(m,k,j,i))
+                     *(b.x2f(m,k,j+1,i)-b.x2f(m,k,j,i))
+                    + (b.x3f(m,k+1,j,i)-b.x3f(m,k,j,i))
+                     *(b.x3f(m,k+1,j,i)-b.x3f(m,k,j,i))
+                    + 0.25*(bcc(m,IBX,k,j+1,i)-bcc(m,IBX,k,j-1,i))
+                          *(bcc(m,IBX,k,j+1,i)-bcc(m,IBX,k,j-1,i))
+                    + 0.25*(bcc(m,IBX,k+1,j,i)-bcc(m,IBX,k-1,j,i))
+                          *(bcc(m,IBX,k+1,j,i)-bcc(m,IBX,k-1,j,i))
+                    + 0.25*(bcc(m,IBY,k,j,i+1)-bcc(m,IBY,k,j,i-1))
+                          *(bcc(m,IBY,k,j,i+1)-bcc(m,IBY,k,j,i-1))
+                    + 0.25*(bcc(m,IBY,k+1,j,i)-bcc(m,IBY,k-1,j,i))
+                          *(bcc(m,IBY,k+1,j,i)-bcc(m,IBY,k-1,j,i))
+                    + 0.25*(bcc(m,IBZ,k,j,i+1)-bcc(m,IBZ,k,j,i-1))
+                          *(bcc(m,IBZ,k,j,i+1)-bcc(m,IBZ,k,j,i-1))
+                    + 0.25*(bcc(m,IBZ,k,j+1,i)-bcc(m,IBZ,k,j-1,i))
+                          *(bcc(m,IBZ,k,j+1,i)-bcc(m,IBZ,k,j-1,i)))
+                    / dx_squared;
+    // 2 = < (B_j d_j B_i)(B_k d_k B_i) >
+    Real bdb1 = bcc(m,IBX,k,j,i)*(b.x1f(m,k,j,i+1)-b.x1f(m,k,j,i))
+                +0.5*bcc(m,IBY,k,j,i)*(bcc(m,IBX,k,j+1,i)-bcc(m,IBX,k,j-1,i))
+                +0.5*bcc(m,IBZ,k,j,i)*(bcc(m,IBX,k+1,j,i)-bcc(m,IBX,k-1,j,i));
+    Real bdb2 = bcc(m,IBY,k,j,i)*(b.x2f(m,k,j+1,i)-b.x2f(m,k,j,i))
+                +0.5*bcc(m,IBZ,k,j,i)*(bcc(m,IBY,k+1,j,i)-bcc(m,IBY,k-1,j,i))
+                +0.5*bcc(m,IBX,k,j,i)*(bcc(m,IBY,k,j,i+1)-bcc(m,IBY,k,j,i-1));
+    Real bdb3 = bcc(m,IBZ,k,j,i)*(b.x3f(m,k+1,j,i)-b.x3f(m,k,j,i))
+                +0.5*bcc(m,IBX,k,j,i)*(bcc(m,IBZ,k,j,i+1)-bcc(m,IBZ,k,j,i-1))
+                +0.5*bcc(m,IBY,k,j,i)*(bcc(m,IBZ,k,j+1,i)-bcc(m,IBZ,k,j-1,i));
+    dv(m,n+3,k,j,i) = (bdb1*bdb1 + bdb2*bdb2 + bdb3*bdb3) / dx_squared;
+    // 3 = < |BxJ|^2 >
+    Real Jx = 0.5*(bcc(m,IBZ,k,j+1,i)-bcc(m,IBZ,k,j-1,i))
+            - 0.5*(bcc(m,IBY,k+1,j,i)-bcc(m,IBY,k-1,j,i));
+    Real Jy = 0.5*(bcc(m,IBX,k+1,j,i)-bcc(m,IBX,k-1,j,i))
+            - 0.5*(bcc(m,IBZ,k,j,i+1)-bcc(m,IBZ,k,j,i-1));
+    Real Jz = 0.5*(bcc(m,IBY,k,j,i+1)-bcc(m,IBY,k,j,i-1))
+            - 0.5*(bcc(m,IBX,k,j+1,i)-bcc(m,IBX,k,j-1,i));
+    dv(m,n+4,k,j,i) =( (bcc(m,IBY,k,j,i)*Jz - bcc(m,IBZ,k,j,i)*Jy)
+                    *(bcc(m,IBY,k,j,i)*Jz - bcc(m,IBZ,k,j,i)*Jy)
+                   + (bcc(m,IBZ,k,j,i)*Jx - bcc(m,IBX,k,j,i)*Jz)
+                    *(bcc(m,IBZ,k,j,i)*Jx - bcc(m,IBX,k,j,i)*Jz)
+                   + (bcc(m,IBX,k,j,i)*Jy - bcc(m,IBY,k,j,i)*Jx)
+                    *(bcc(m,IBX,k,j,i)*Jy - bcc(m,IBY,k,j,i)*Jx))
+                   / dx_squared;
+    // 4 = < |B.J|^2 >
+    dv(m,n+5,k,j,i) = ((bcc(m,IBX,k,j,i)*Jx + bcc(m,IBY,k,j,i)*Jy + bcc(m,IBZ,k,j,i)*Jz)
+                    *(bcc(m,IBX,k,j,i)*Jx + bcc(m,IBY,k,j,i)*Jy + bcc(m,IBZ,k,j,i)*Jz))
+                    /dx_squared;
+    // 5 = < U^2 >
+    dv(m,n+6,k,j,i) =  (w0_(m,IVX,k,j,i)*w0_(m,IVX,k,j,i))
+                   + (w0_(m,IVY,k,j,i)*w0_(m,IVY,k,j,i))
+                   + (w0_(m,IVZ,k,j,i)*w0_(m,IVZ,k,j,i));
+    // 6 = < (d_j U_i)(d_j U_i) >
+    dv(m,n+7,k,j,i) = ((0.25*(w0_(m,IVX,k,j,i+1)-w0_(m,IVX,k,j,i-1))
+                          *(w0_(m,IVX,k,j,i+1)-w0_(m,IVX,k,j,i-1))
+                    + 0.25*(w0_(m,IVY,k,j+1,i)-w0_(m,IVY,k,j-1,i))
+                          *(w0_(m,IVY,k,j+1,i)-w0_(m,IVY,k,j-1,i))
+                    + 0.25*(w0_(m,IVZ,k+1,j,i)-w0_(m,IVZ,k-1,j,i))
+                          *(w0_(m,IVZ,k+1,j,i)-w0_(m,IVZ,k-1,j,i))
+                    + 0.25*(w0_(m,IVX,k,j+1,i)-w0_(m,IVX,k,j-1,i))
+                          *(w0_(m,IVX,k,j+1,i)-w0_(m,IVX,k,j-1,i))
+                    + 0.25*(w0_(m,IVX,k+1,j,i)-w0_(m,IVX,k-1,j,i))
+                          *(w0_(m,IVX,k+1,j,i)-w0_(m,IVX,k-1,j,i))
+                    + 0.25*(w0_(m,IVY,k,j,i+1)-w0_(m,IVY,k,j,i-1))
+                          *(w0_(m,IVY,k,j,i+1)-w0_(m,IVY,k,j,i-1))
+                    + 0.25*(w0_(m,IVY,k+1,j,i)-w0_(m,IVY,k-1,j,i))
+                          *(w0_(m,IVY,k+1,j,i)-w0_(m,IVY,k-1,j,i))
+                    + 0.25*(w0_(m,IVZ,k,j,i+1)-w0_(m,IVZ,k,j,i-1))
+                          *(w0_(m,IVZ,k,j,i+1)-w0_(m,IVZ,k,j,i-1))
+                    + 0.25*(w0_(m,IVZ,k,j+1,i)-w0_(m,IVZ,k,j-1,i))
+                          *(w0_(m,IVZ,k,j+1,i)-w0_(m,IVZ,k,j-1,i))))
+                    / dx_squared;
   });
 }
 

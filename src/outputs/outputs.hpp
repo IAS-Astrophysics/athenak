@@ -151,7 +151,7 @@ using DerivedFn = void (*)(DvceArray5D<Real>& derived_var, int base_slot, Mesh* 
 //! \struct FieldSpec
 //! \brief one output component: its file-header label and its index in the array.
 struct FieldSpec {
-  const char* label;                  // name written to the file header, e.g. "dens"
+  std::string label;                  // name written to the file header, e.g. "dens"
   int index;                          // component index (VariableIndex/BFieldIndex enum);
                                       //   for a derived group, a LOCAL slot 0..n-1
   FieldRule rule = FieldRule::Always; // include condition (default: always)
@@ -213,6 +213,13 @@ void ComputeMhdJz(DvceArray5D<Real>& dv, int base_slot, Mesh* pm);
 void ComputeMhdJ2(DvceArray5D<Real>& dv, int base_slot, Mesh* pm);
 void ComputeMhdBmag(DvceArray5D<Real>& dv, int base_slot, Mesh* pm);
 void ComputeMhdDivb(DvceArray5D<Real>& dv, int base_slot, Mesh* pm);
+void ComputeMhdCurv(DvceArray5D<Real>& dv, int base_slot, Mesh* pm);
+void ComputeMhdKJxB(DvceArray5D<Real>& dv, int base_slot, Mesh* pm);
+void ComputeMhdCurvPerp(DvceArray5D<Real>& dv, int base_slot, Mesh* pm);
+void ComputeMhdJcon(DvceArray5D<Real>& dv, int base_slot, Mesh* pm);
+void SelectMhdJcon(Mesh* pm);   // on_select hook for mhd_jcon
+void ComputeMhdSgs(DvceArray5D<Real>& dv, int base_slot, Mesh* pm);
+void ComputeMhdDynamoKs(DvceArray5D<Real>& dv, int base_slot, Mesh* pm);
 
 //----------------------------------------------------------------------------------------
 //! \struct OutputParameters

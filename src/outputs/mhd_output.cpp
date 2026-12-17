@@ -12,6 +12,7 @@
 //! When MHD is not active the array pointers are nullptr; the table is then used
 //! only to recognize MHD names and report that the module is missing.
 
+#include <string>
 #include <vector>
 
 #include "athena.hpp"
@@ -22,6 +23,13 @@
 
 namespace {
 bool HasDynGR(MeshBlockPack* p) { return p->pdyngr != nullptr; }
+
+// derived-group fields labeled <prefix>1 .. <prefix>n in local slots 0 .. n-1
+std::vector<FieldSpec> NumberedFields(const std::string& prefix, int n) {
+  std::vector<FieldSpec> f;
+  for (int i = 0; i < n; ++i) { f.push_back({prefix + std::to_string(i+1), i}); }
+  return f;
+}
 } // namespace
 
 std::vector<VarSpec> MhdOutputVars(MeshBlockPack* p) {
@@ -89,5 +97,21 @@ std::vector<VarSpec> MhdOutputVars(MeshBlockPack* p) {
     { "mhd_j2",   { { nullptr, { {"j2",0} },   ComputeMhdJ2 } } },
     { "mhd_bmag", { { nullptr, { {"bmag",0} }, ComputeMhdBmag } } },
     { "mhd_divb", { { nullptr, { {"divb",0} }, ComputeMhdDivb } } },
+    { "mhd_curv",      { { nullptr, { {"curv",0} },      ComputeMhdCurv } } },
+    { "mhd_k_jxb",     { { nullptr, { {"k_jxb",0} },     ComputeMhdKJxB } } },
+    { "mhd_curv_perp", { { nullptr, { {"curv_perp",0} }, ComputeMhdCurvPerp } } },
+    // contravariant four-current; SelectMhdJcon makes MHD save w0/bcc0 every step
+    { "mhd_jcon", { { nullptr, {
+        {"jcon0",0}, {"jcon1",1}, {"jcon2",2}, {"jcon3",3},
+    }, ComputeMhdJcon, SelectMhdJcon } } },
+    // all 59 SGS terms of the MHD equations (labels mhd_sgs_1 .. mhd_sgs_59)
+    { "mhd_sgs", { { nullptr, NumberedFields("mhd_sgs_", 59), ComputeMhdSgs } } },
+    // quantities used to compute dynamo wavenumber scales
+    { "mhd_dynamo_ks", { { nullptr, {
+        {"mhd_dynamo_B^2",0},     {"mhd_dynamo_B^4",1},
+        {"mhd_dynamo_dB^2",2},    {"mhd_dynamo_BdB^2",3},
+        {"mhd_dynamo_|BxJ|^2",4}, {"mhd_dynamo_|B.J|^2",5},
+        {"mhd_dynamo_U^2",6},     {"mhd_dynamo_dU",7},
+    }, ComputeMhdDynamoKs } } },
   };
 }
