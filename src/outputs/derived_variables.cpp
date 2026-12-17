@@ -1112,7 +1112,8 @@ void ComputePrtclDens(DvceArray5D<Real> &dv, int n, Mesh *pm) {
     if (three_d) {
       kp = (pr(IPZ,p) - size.d_view(m).x3min)/size.d_view(m).dx3 + ks;
     }
-    dv(m,n,kp,jp,ip) += 1.0;
+    // atomic: several particles (threads) may increment the same cell concurrently
+    Kokkos::atomic_add(&dv(m,n,kp,jp,ip), 1.0);
   });
 }
 
