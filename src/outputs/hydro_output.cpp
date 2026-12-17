@@ -56,5 +56,7 @@ std::vector<VarSpec> HydroOutputVars(MeshBlockPack* p) {
     // --- derived quantities (computed into derived_var) ---
     { "hydro_wz",   { { nullptr, { {"vorz",0} }, ComputeHydroVorz } } },
     { "hydro_w2",   { { nullptr, { {"vor2",0} }, ComputeHydroVor2 } } },
+    // all 23 SGS terms of the Hydro equations (labels hydro_sgs_1 .. hydro_sgs_23)
+    { "hydro_sgs",  { { nullptr, NumberedFields("hydro_sgs_", 23), ComputeHydroSgs } } },
   };
 }

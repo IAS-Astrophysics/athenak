@@ -201,49 +201,6 @@ void BaseTypeOutput::ComputeDerivedVariable(std::string name, Mesh *pm) {
     i_dv += 1; // increment derived variable index
   }
 
-// get all sgs terms for the MHD equations
-  if (name.compare("hydro_sgs") == 0) {
-    int n_sgs = 23;
-    Kokkos::realloc(derived_var, nmb_alloc, n_sgs, n3, n2, n1);
-    auto dv = derived_var;
-    auto u0_ = pm->pmb_pack->phydro->u0;
-    par_for("hydro_sgs", DevExeSpace(), 0, (nmb-1), ks, ke, js, je, is, ie,
-    KOKKOS_LAMBDA(int m, int k, int j, int i) {
-      Real rho = u0_(m,IDN,k,j,i);
-      Real mx = u0_(m,IVX,k,j,i);
-      Real my = u0_(m,IVY,k,j,i);
-      Real mz = u0_(m,IVZ,k,j,i);
-      Real eint = u0_(m,IEN,k,j,i); // eint = P/(gamma-1)
-      // state variables
-      dv(m,0,k,j,i) = rho;
-      dv(m,1,k,j,i) = mx;
-      dv(m,2,k,j,i) = my;
-      dv(m,3,k,j,i) = mz;
-      dv(m,4,k,j,i) = eint;
-      // rho * v_i * v_j = m_i * m_j / rho
-      dv(m,5,k,j,i) = mx*mx/rho;
-      dv(m,6,k,j,i) = mx*my/rho;
-      dv(m,7,k,j,i) = mx*mz/rho;
-      dv(m,8,k,j,i) = my*my/rho;
-      dv(m,9,k,j,i) = my*mz/rho;
-      dv(m,10,k,j,i) = mz*mz/rho;
-      // rho * v_i * T = m_i * P / rho = m_i * P/rho / (gamma-1)
-      dv(m,11,k,j,i) = mx*eint/rho;
-      dv(m,12,k,j,i) = my*eint/rho;
-      dv(m,13,k,j,i) = mz*eint/rho;
-      // rho * v_i * v_j**2 = m_i * m_j**2 / rho**2
-      dv(m,14,k,j,i) = mx*mx*mx/rho/rho;
-      dv(m,15,k,j,i) = mx*my*my/rho/rho;
-      dv(m,16,k,j,i) = mx*mz*mz/rho/rho;
-      dv(m,17,k,j,i) = my*mx*mx/rho/rho;
-      dv(m,18,k,j,i) = my*my*my/rho/rho;
-      dv(m,19,k,j,i) = my*mz*mz/rho/rho;
-      dv(m,20,k,j,i) = mz*mx*mx/rho/rho;
-      dv(m,21,k,j,i) = mz*my*my/rho/rho;
-      dv(m,22,k,j,i) = mz*mz*mz/rho/rho;
-    });
-  }
-
 // get all moments terms for |v| and |B|
   if (name.compare("mhd_v_B_moments") == 0) {
     int n_moments = 8;
@@ -1149,6 +1106,51 @@ void ComputeMhdJcon(DvceArray5D<Real> &dv, int base_slot, Mesh *pm) {
 // set flag so MHD saves w0/bcc0 each step (needed for the time derivative in jcon)
 void SelectMhdJcon(Mesh *pm) {
   pm->pmb_pack->pmhd->SetSaveWBcc();
+}
+
+// all 23 SGS terms of the Hydro equations
+void ComputeHydroSgs(DvceArray5D<Real> &dv, int base_slot, Mesh *pm) {
+  int nmb = pm->pmb_pack->nmb_thispack;
+  auto &indcs = pm->mb_indcs;
+  int is = indcs.is, ie = indcs.ie, js = indcs.js, je = indcs.je;
+  int ks = indcs.ks, ke = indcs.ke;
+  int n = base_slot;
+  auto u0_ = pm->pmb_pack->phydro->u0;
+  par_for("hydro_sgs", DevExeSpace(), 0, (nmb-1), ks, ke, js, je, is, ie,
+  KOKKOS_LAMBDA(int m, int k, int j, int i) {
+    Real rho = u0_(m,IDN,k,j,i);
+    Real mx = u0_(m,IVX,k,j,i);
+    Real my = u0_(m,IVY,k,j,i);
+    Real mz = u0_(m,IVZ,k,j,i);
+    Real eint = u0_(m,IEN,k,j,i); // eint = P/(gamma-1)
+    // state variables
+    dv(m,n+0,k,j,i) = rho;
+    dv(m,n+1,k,j,i) = mx;
+    dv(m,n+2,k,j,i) = my;
+    dv(m,n+3,k,j,i) = mz;
+    dv(m,n+4,k,j,i) = eint;
+    // rho * v_i * v_j = m_i * m_j / rho
+    dv(m,n+5,k,j,i) = mx*mx/rho;
+    dv(m,n+6,k,j,i) = mx*my/rho;
+    dv(m,n+7,k,j,i) = mx*mz/rho;
+    dv(m,n+8,k,j,i) = my*my/rho;
+    dv(m,n+9,k,j,i) = my*mz/rho;
+    dv(m,n+10,k,j,i) = mz*mz/rho;
+    // rho * v_i * T = m_i * P / rho = m_i * P/rho / (gamma-1)
+    dv(m,n+11,k,j,i) = mx*eint/rho;
+    dv(m,n+12,k,j,i) = my*eint/rho;
+    dv(m,n+13,k,j,i) = mz*eint/rho;
+    // rho * v_i * v_j**2 = m_i * m_j**2 / rho**2
+    dv(m,n+14,k,j,i) = mx*mx*mx/rho/rho;
+    dv(m,n+15,k,j,i) = mx*my*my/rho/rho;
+    dv(m,n+16,k,j,i) = mx*mz*mz/rho/rho;
+    dv(m,n+17,k,j,i) = my*mx*mx/rho/rho;
+    dv(m,n+18,k,j,i) = my*my*my/rho/rho;
+    dv(m,n+19,k,j,i) = my*mz*mz/rho/rho;
+    dv(m,n+20,k,j,i) = mz*mx*mx/rho/rho;
+    dv(m,n+21,k,j,i) = mz*my*my/rho/rho;
+    dv(m,n+22,k,j,i) = mz*mz*mz/rho/rho;
+  });
 }
 
 // get all sgs terms for the MHD equations

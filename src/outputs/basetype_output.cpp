@@ -117,10 +117,6 @@ BaseTypeOutput::BaseTypeOutput(ParameterInput *pin, Mesh *pm, OutputParameters o
       MeshBlockPack *pmbp = pm->pmb_pack;
       const std::string &blk = out_params.block_name;
       auto starts = [&variable](const char *pre) {return variable.rfind(pre, 0) == 0;};
-      if (variable == "hydro_sgs") {
-        RequirePhysics(pmbp->phydro != nullptr, variable, blk, "Hydro",
-                       "a <hydro> block");
-      }
       if (variable == "turb_force") {
         RequirePhysics(pmbp->pturb != nullptr, variable, blk, "turbulence driver",
                        "a <turb_driving> block");
@@ -154,19 +150,6 @@ BaseTypeOutput::BaseTypeOutput(ParameterInput *pin, Mesh *pm, OutputParameters o
                        "a <particles> block");
       }
     }
-    // Hydro SGS tensor
-    if (variable.compare("hydro_sgs") == 0) {
-      out_params.contains_derived = true;
-      // emplace all 23 components of the SGS tensor
-      for (int i=0; i<23; ++i) {
-          std::string variable_name;
-          variable_name.assign("hydro_sgs_");
-          variable_name.append(std::to_string(i+1));
-          out_params.n_derived += 1;
-          outvars.emplace_back(variable_name,i,&(derived_var));
-      }
-    }
-
     // turbulent forcing
     if (variable.compare("turb_force") == 0) {
       outvars.emplace_back("force1",0,&(pm->pmb_pack->pturb->force));

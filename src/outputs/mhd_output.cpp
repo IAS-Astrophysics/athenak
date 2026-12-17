@@ -12,7 +12,6 @@
 //! When MHD is not active the array pointers are nullptr; the table is then used
 //! only to recognize MHD names and report that the module is missing.
 
-#include <string>
 #include <vector>
 
 #include "athena.hpp"
@@ -23,13 +22,6 @@
 
 namespace {
 bool HasDynGR(MeshBlockPack* p) { return p->pdyngr != nullptr; }
-
-// derived-group fields labeled <prefix>1 .. <prefix>n in local slots 0 .. n-1
-std::vector<FieldSpec> NumberedFields(const std::string& prefix, int n) {
-  std::vector<FieldSpec> f;
-  for (int i = 0; i < n; ++i) { f.push_back({prefix + std::to_string(i+1), i}); }
-  return f;
-}
 } // namespace
 
 std::vector<VarSpec> MhdOutputVars(MeshBlockPack* p) {

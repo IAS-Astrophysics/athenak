@@ -198,6 +198,9 @@ struct ModuleOutputTable {
 std::vector<VarSpec> HydroOutputVars(MeshBlockPack* pmbp);
 std::vector<VarSpec> MhdOutputVars(MeshBlockPack* pmbp);
 
+// Helper for tables: derived-group fields <prefix>1..<prefix>n in local slots 0..n-1
+std::vector<FieldSpec> NumberedFields(const std::string& prefix, int n);
+
 // Registry and lookup (defined in output_vars.cpp)
 const std::vector<ModuleOutputTable>& AllModuleTables();
 // find 'name' in any module's table; also returns the owning module's registry row
@@ -208,6 +211,7 @@ bool FindVarSpec(const std::string& name, MeshBlockPack* pmbp, VarSpec& out,
 void ComputeHydroVorz(DvceArray5D<Real>& dv, int base_slot, Mesh* pm);
 void ComputeMhdVorz(DvceArray5D<Real>& dv, int base_slot, Mesh* pm);
 void ComputeHydroVor2(DvceArray5D<Real>& dv, int base_slot, Mesh* pm);
+void ComputeHydroSgs(DvceArray5D<Real>& dv, int base_slot, Mesh* pm);
 void ComputeMhdVor2(DvceArray5D<Real>& dv, int base_slot, Mesh* pm);
 void ComputeMhdJz(DvceArray5D<Real>& dv, int base_slot, Mesh* pm);
 void ComputeMhdJ2(DvceArray5D<Real>& dv, int base_slot, Mesh* pm);

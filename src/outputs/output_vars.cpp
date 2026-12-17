@@ -103,6 +103,16 @@ bool MhdActive(MeshBlockPack* p)   { return p->pmhd   != nullptr; }
 } // namespace
 
 //----------------------------------------------------------------------------------------
+//! \fn NumberedFields
+//! \brief fields for a derived group labeled <prefix>1 .. <prefix>n in local slots
+//! 0 .. n-1 (e.g. hydro_sgs_1 .. hydro_sgs_23).
+std::vector<FieldSpec> NumberedFields(const std::string& prefix, int n) {
+  std::vector<FieldSpec> f;
+  for (int i = 0; i < n; ++i) { f.push_back({prefix + std::to_string(i+1), i}); }
+  return f;
+}
+
+//----------------------------------------------------------------------------------------
 //! \fn AllModuleTables
 //! \brief registry of every migrated module's output catalog.
 //! TO ADD A MODULE: write <module>_output.cpp with a builder, declare it in outputs.hpp,
