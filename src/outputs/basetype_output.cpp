@@ -23,9 +23,7 @@
 #include "hydro/hydro.hpp"
 #include "mhd/mhd.hpp"
 #include "dyn_grmhd/dyn_grmhd.hpp"
-#include "coordinates/adm.hpp"
 #include "z4c/tmunu.hpp"
-#include "z4c/z4c.hpp"
 #include "srcterms/srcterms.hpp"
 #include "srcterms/turb_driver.hpp"
 #include "gravity/gravity.hpp"
@@ -118,14 +116,6 @@ BaseTypeOutput::BaseTypeOutput(ParameterInput *pin, Mesh *pm, OutputParameters o
         RequirePhysics(pmbp->pgrav != nullptr, variable, blk, "Gravity",
                        "a <gravity> block");
       }
-      if (variable == "adm" || starts("adm_")) {
-        RequirePhysics(pmbp->padm != nullptr, variable, blk, "ADM",
-                       "an <adm> or <z4c> block");
-      }
-      if (variable == "z4c" || starts("z4c_") || variable == "weyl" ||
-          starts("weyl_") || variable == "con" || starts("con_")) {
-        RequirePhysics(pmbp->pz4c != nullptr, variable, blk, "Z4c", "a <z4c> block");
-      }
       if (variable == "tmunu" || starts("tmunu_")) {
         RequirePhysics(pmbp->ptmunu != nullptr, variable, blk, "Tmunu",
                        "an <adm> or <z4c> block together with a <hydro> or <mhd> block");
@@ -147,52 +137,12 @@ BaseTypeOutput::BaseTypeOutput(ParameterInput *pin, Mesh *pm, OutputParameters o
       outvars.emplace_back("grav_phi",0,&(pm->pmb_pack->pgrav->phi));
     }
 
-    // ADM variables, excluding gauge
-    for (int v = 0; v < adm::ADM::nadm - 4; ++v) {
-      if (variable.compare("adm") == 0 ||
-          variable.compare(adm::ADM::ADM_names[v]) == 0) {
-        outvars.emplace_back(adm::ADM::ADM_names[v], v, &(pm->pmb_pack->padm->u_adm));
-      }
-    }
-
-    // ADM gauge variables
-    if (nullptr == pm->pmb_pack->pz4c) {
-      for (int v = adm::ADM::nadm - 4; v < adm::ADM::nadm; ++v) {
-        if (variable.compare("adm") == 0 ||
-            variable.compare(adm::ADM::ADM_names[v]) == 0) {
-          outvars.emplace_back(adm::ADM::ADM_names[v], v, &(pm->pmb_pack->padm->u_adm));
-        }
-      }
-    }
-
     // mat z4c variables
     for (int v = 0; v < Tmunu::N_Tmunu; ++v) {
       if (variable.compare("tmunu") == 0 ||
           variable.compare(Tmunu::Tmunu_names[v]) == 0) {
         outvars.emplace_back(Tmunu::Tmunu_names[v], v, &(pm->pmb_pack->ptmunu->u_tmunu));
       }
-    }
-    // con z4c variables
-    for (int v = 0; v < z4c::Z4c::ncon; ++v) {
-      if (variable.compare("con") == 0 ||
-          variable.compare(z4c::Z4c::Constraint_names[v]) == 0) {
-        outvars.emplace_back(z4c::Z4c::Constraint_names[v], v,
-        &(pm->pmb_pack->pz4c->u_con));
-      }
-    }
-
-    // z4c variables
-    for (int v = 0; v < z4c::Z4c::nz4c; ++v) {
-      if (variable.compare("z4c") == 0 ||
-          variable.compare(z4c::Z4c::Z4c_names[v]) == 0) {
-        outvars.emplace_back(z4c::Z4c::Z4c_names[v], v, &(pm->pmb_pack->pz4c->u0));
-      }
-    }
-
-    // weyl scalars
-    if (variable.compare("weyl") == 0) {
-      outvars.emplace_back("weyl_rpsi4",0,&(pm->pmb_pack->pz4c->u_weyl));
-      outvars.emplace_back("weyl_ipsi4",1,&(pm->pmb_pack->pz4c->u_weyl));
     }
 
     // record legacy derived variables so ComputeDerivedOutputs() computes them

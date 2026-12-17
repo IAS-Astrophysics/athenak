@@ -112,6 +112,8 @@ void ApplyDynGR(std::vector<OutputVariableInfo>& outvars, std::size_t start,
 bool HydroActive(MeshBlockPack* p) { return p->phydro != nullptr; }
 bool MhdActive(MeshBlockPack* p)   { return p->pmhd   != nullptr; }
 bool RadActive(MeshBlockPack* p)   { return p->prad   != nullptr; }
+bool AdmActive(MeshBlockPack* p)   { return p->padm   != nullptr; }
+bool Z4cActive(MeshBlockPack* p)   { return p->pz4c   != nullptr; }
 
 } // namespace
 
@@ -135,7 +137,8 @@ const std::vector<ModuleOutputTable>& AllModuleTables() {
     { "Hydro", "<hydro>", HydroActive, HydroOutputVars },
     { "MHD",   "<mhd>",   MhdActive,   MhdOutputVars   },
     { "Radiation", "<radiation>", RadActive, RadOutputVars },
-    // future: { "Z4c", "<z4c>", Z4cActive, Z4cOutputVars }, ...
+    { "ADM", "<adm> or <z4c>", AdmActive, AdmOutputVars },
+    { "Z4c", "<z4c>", Z4cActive, Z4cOutputVars },
   };
   return tables;
 }
