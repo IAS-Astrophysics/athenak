@@ -2,7 +2,7 @@
 // Copyright(C) 2020 James M. Stone <jmstone@ias.edu> and the Athena code team
 // Licensed under the 3-clause BSD License (the "LICENSE")
 //========================================================================================
-//! \file basetype_output.cpp
+//! \file output_type.cpp
 //  \brief implements OutputType constructor, and LoadOutputData functions
 //
 
