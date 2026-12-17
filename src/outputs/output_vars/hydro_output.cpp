@@ -20,7 +20,7 @@
 #include "athena.hpp"
 #include "mesh/mesh.hpp"
 #include "hydro/hydro.hpp"
-#include "outputs.hpp"
+#include "outputs/outputs.hpp"
 
 std::vector<VarSpec> HydroOutputVars(MeshBlockPack* p) {
   auto* u0 = (p->phydro != nullptr) ? &(p->phydro->u0) : nullptr;   // conserved

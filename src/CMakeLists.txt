@@ -116,15 +116,15 @@ add_executable(
         outputs/outputs.cpp
         outputs/basetype_output.cpp
         outputs/output_vars.cpp
-        outputs/hydro_output.cpp
-        outputs/mhd_output.cpp
-        outputs/rad_output.cpp
-        outputs/adm_output.cpp
-        outputs/z4c_output.cpp
-        outputs/dyngr_output.cpp
-        outputs/grav_output.cpp
-        outputs/turb_output.cpp
-        outputs/particle_output.cpp
+        outputs/output_vars/hydro_output.cpp
+        outputs/output_vars/mhd_output.cpp
+        outputs/output_vars/rad_output.cpp
+        outputs/output_vars/adm_output.cpp
+        outputs/output_vars/z4c_output.cpp
+        outputs/output_vars/dyngr_output.cpp
+        outputs/output_vars/grav_output.cpp
+        outputs/output_vars/turb_output.cpp
+        outputs/output_vars/particle_output.cpp
         outputs/cartgrid.cpp
         outputs/derived_variables.cpp
         outputs/binary.cpp

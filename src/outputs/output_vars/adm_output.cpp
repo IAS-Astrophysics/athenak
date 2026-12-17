@@ -22,7 +22,7 @@
 #include "athena.hpp"
 #include "mesh/mesh.hpp"
 #include "coordinates/adm.hpp"
-#include "outputs.hpp"
+#include "outputs/outputs.hpp"
 
 std::vector<VarSpec> AdmOutputVars(MeshBlockPack* p) {
   using A = adm::ADM;

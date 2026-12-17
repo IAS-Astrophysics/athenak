@@ -17,7 +17,7 @@
 #include "athena.hpp"
 #include "mesh/mesh.hpp"
 #include "gravity/gravity.hpp"
-#include "outputs.hpp"
+#include "outputs/outputs.hpp"
 
 std::vector<VarSpec> GravOutputVars(MeshBlockPack* p) {
   auto* phi = (p->pgrav != nullptr) ? &(p->pgrav->phi) : nullptr;   // potential

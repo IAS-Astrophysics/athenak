@@ -19,7 +19,7 @@
 #include "athena.hpp"
 #include "mesh/mesh.hpp"
 #include "z4c/tmunu.hpp"
-#include "outputs.hpp"
+#include "outputs/outputs.hpp"
 
 std::vector<VarSpec> DynGROutputVars(MeshBlockPack* p) {
   using T = Tmunu;

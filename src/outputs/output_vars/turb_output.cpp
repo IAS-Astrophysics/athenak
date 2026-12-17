@@ -17,7 +17,7 @@
 #include "athena.hpp"
 #include "mesh/mesh.hpp"
 #include "srcterms/turb_driver.hpp"
-#include "outputs.hpp"
+#include "outputs/outputs.hpp"
 
 std::vector<VarSpec> TurbOutputVars(MeshBlockPack* p) {
   auto* force = (p->pturb != nullptr) ? &(p->pturb->force) : nullptr;   // forcing

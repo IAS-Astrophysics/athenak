@@ -18,7 +18,7 @@
 #include "mesh/mesh.hpp"
 #include "mhd/mhd.hpp"
 #include "dyn_grmhd/dyn_grmhd.hpp"
-#include "outputs.hpp"
+#include "outputs/outputs.hpp"
 
 namespace {
 bool HasDynGR(MeshBlockPack* p) { return p->pdyngr != nullptr; }

@@ -19,7 +19,7 @@
 
 #include "athena.hpp"
 #include "mesh/mesh.hpp"
-#include "outputs.hpp"
+#include "outputs/outputs.hpp"
 
 std::vector<VarSpec> ParticleOutputVars(MeshBlockPack* p) {
   return {

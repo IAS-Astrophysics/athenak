@@ -19,7 +19,7 @@
 #include "athena.hpp"
 #include "mesh/mesh.hpp"
 #include "z4c/z4c.hpp"
-#include "outputs.hpp"
+#include "outputs/outputs.hpp"
 
 std::vector<VarSpec> Z4cOutputVars(MeshBlockPack* p) {
   using Z = z4c::Z4c;

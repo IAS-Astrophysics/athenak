@@ -25,8 +25,8 @@
 // choices for output variables used in <ouput> blocks in input file
 // TO ADD MORE CHOICES:
 //   - add more strings to array below, change NOUTPUT_CHOICES above appropriately
-//   - add an entry to the module's output table (e.g. hydro_output.cpp); a valid name
-//     with no table entry is a fatal error
+//   - add an entry to the module's output table (e.g. output_vars/hydro_output.cpp);
+//     a valid name with no table entry is a fatal error
 // This list is used only to reject unknown names; physics-module requirements are
 // checked where each variable's output entries are created.
 static const char *var_choice[NOUTPUT_CHOICES] = {
@@ -113,9 +113,10 @@ class ParameterInput;
 //========================================================================================
 // Table-driven output variables
 //
-// Each physics module that has been migrated provides a builder function (in its own
-// src/outputs/<module>_output.cpp) returning a list of VarSpec entries. Each VarSpec
-// maps one input-file "variable=" choice to the device-array components it emits.
+// Each physics module provides a builder function (in its own file
+// src/outputs/output_vars/<module>_output.cpp) returning a list of VarSpec entries.
+// Each VarSpec maps one input-file "variable=" choice to the device-array components
+// it emits.
 // The tables hold only fixed, statically-known fields; dynamic or conditional extras
 // (passive scalars, dynamical-GR eint->press and temperature) are added by post-steps
 // in output_vars.cpp.
@@ -191,7 +192,7 @@ struct ModuleOutputTable {
                                                      //   the module is not active)
 };
 
-// Per-module builders (each defined in its module's *_output.cpp)
+// Per-module builders (each defined in output_vars/<module>_output.cpp)
 std::vector<VarSpec> HydroOutputVars(MeshBlockPack* pmbp);
 std::vector<VarSpec> MhdOutputVars(MeshBlockPack* pmbp);
 std::vector<VarSpec> RadOutputVars(MeshBlockPack* pmbp);

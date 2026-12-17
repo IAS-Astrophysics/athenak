@@ -7,7 +7,7 @@
 //! \brief Shared infrastructure for table-driven output variables: the module registry,
 //! lookup, expansion of a VarSpec into outvars, and the post-steps that add dynamic or
 //! conditional fields (passive scalars, dynamical-GR adjustments). Module catalogs live
-//! in <module>_output.cpp; see outputs.hpp for the table format.
+//! in output_vars/<module>_output.cpp; see outputs.hpp for the table format.
 
 #include <cstdio>   // snprintf
 #include <cstdlib>  // exit
@@ -134,8 +134,8 @@ std::vector<FieldSpec> NumberedFields(const std::string& prefix, int n) {
 //----------------------------------------------------------------------------------------
 //! \fn AllModuleTables
 //! \brief registry of every migrated module's output catalog.
-//! TO ADD A MODULE: write <module>_output.cpp with a builder, declare it in outputs.hpp,
-//! and add a row here.
+//! TO ADD A MODULE: write output_vars/<module>_output.cpp with a builder, declare it in
+//! outputs.hpp, add the file to src/CMakeLists.txt, and add a row here.
 const std::vector<ModuleOutputTable>& AllModuleTables() {
   static const std::vector<ModuleOutputTable> tables = {
     { "Hydro", "<hydro>", HydroActive, HydroOutputVars },

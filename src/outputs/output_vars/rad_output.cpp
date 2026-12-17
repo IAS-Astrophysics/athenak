@@ -27,7 +27,7 @@
 #include "mesh/mesh.hpp"
 #include "hydro/hydro.hpp"
 #include "mhd/mhd.hpp"
-#include "outputs.hpp"
+#include "outputs/outputs.hpp"
 
 namespace {
 bool HasFluid(MeshBlockPack* p) { return p->phydro != nullptr || p->pmhd != nullptr; }
