@@ -4,13 +4,11 @@
 // Licensed under the 3-clause BSD License (the "LICENSE")
 //========================================================================================
 //! \file derived_variables.cpp
-//! \brief Calculates various derived variables for outputs, storing them into the
-//! "derived_vars" device array located in BaseTypeOutput class.  Variables are only
-//! calculated over active zones (ghost zones excluded). Currently implemented are:
-//!   - z-component of vorticity Curl(v)_z  [non-relativistic]
-//!   - magnitude of vorticity Curl(v)^2  [non-relativistic]
-//!   - z-component of current density Jz  [non-relativistic]
-//!   - magnitude of current density J^2  [non-relativistic]
+//! \brief Kernels that calculate derived variables for outputs (vorticity, current
+//! density, SGS terms, radiation moments, particle density, ...), storing them into the
+//! "derived_var" device array of the BaseTypeOutput class. Each kernel is referenced
+//! from an entry in a module output table (hydro_output.cpp, mhd_output.cpp, ...).
+//! Variables are only calculated over active zones (ghost zones excluded) unless noted.
 
 #include <algorithm>
 #include <iostream>
@@ -69,259 +67,6 @@ void ComputeUcBcFromPrimitive(const Real uu1, const Real uu2, const Real uu3,
       bcov[mu] += glower[mu][nu]*bcon[nu];
     }
   }
-}
-
-//----------------------------------------------------------------------------------------
-// BaseTypeOutput::ComputeDerivedVariable()
-
-void BaseTypeOutput::ComputeDerivedVariable(std::string name, Mesh *pm) {
-  int nmb = pm->pmb_pack->nmb_thispack;
-  int nmb_alloc = std::max(nmb, pm->pmb_pack->pmesh->nmb_maxperrank);
-  auto &indcs = pm->mb_indcs;
-  int &ng = indcs.ng;
-  int n1 = indcs.nx1 + 2*ng;
-  int n2 = (indcs.nx2 > 1)? (indcs.nx2 + 2*ng) : 1;
-  int n3 = (indcs.nx3 > 1)? (indcs.nx3 + 2*ng) : 1;
-
-  int &is = indcs.is;  int &ie  = indcs.ie;
-  int &js = indcs.js;  int &je  = indcs.je;
-  int &ks = indcs.ks;  int &ke  = indcs.ke;
-  auto &size = pm->pmb_pack->pmb->mb_size;
-  auto &multi_d = pm->multi_d;
-  auto &three_d = pm->three_d;
-
-  // derived variable index
-  int &i_dv = out_params.i_derived;
-  int &n_dv = out_params.n_derived;
-
-  // specific internal energy proxy = eint / density
-  if (name.compare("temperature") == 0) {
-    if (derived_var.extent(4) <= 1)
-      Kokkos::realloc(derived_var, nmb_alloc, n_dv, n3, n2, n1);
-    auto dv = derived_var;
-    if (pm->pmb_pack->phydro == nullptr && pm->pmb_pack->pmhd == nullptr) {
-      std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
-                << std::endl << "Temperature output requested but no hydro or MHD "
-                << "module constructed." << std::endl;
-      exit(EXIT_FAILURE);
-    }
-    auto &w0_ = (pm->pmb_pack->phydro != nullptr) ?
-      pm->pmb_pack->phydro->w0 : pm->pmb_pack->pmhd->w0;
-    par_for("temperature", DevExeSpace(), 0, (nmb-1), ks, ke, js, je, is, ie,
-    KOKKOS_LAMBDA(int m, int k, int j, int i) {
-      dv(m,i_dv,k,j,i) = w0_(m,IEN,k,j,i) / w0_(m,IDN,k,j,i);
-    });
-    i_dv += 1; // increment derived variable index
-  }
-
-  // magnitude of curvature = |b_hat dot nabla b_hat|.
-  // Calculated from cell-centered fields.
-  // Not computed in ghost zones since requires derivative
-  if (name.compare("mhd_curv_alt") == 0) {
-    if (derived_var.extent(4) <= 1)
-      Kokkos::realloc(derived_var, nmb_alloc, n_dv, n3, n2, n1);
-    auto dv = derived_var;
-    auto &bcc = pm->pmb_pack->pmhd->bcc0;
-    par_for("curv_alt", DevExeSpace(), 0, (nmb-1), ks, ke, js, je, is, ie,
-    KOKKOS_LAMBDA(int m, int k, int j, int i) {
-      // Calculate |B|
-      Real B_mag = sqrt( bcc(m,IBX,k,j,i)*bcc(m,IBX,k,j,i)
-                       + bcc(m,IBY,k,j,i)*bcc(m,IBY,k,j,i)
-                       + bcc(m,IBZ,k,j,i)*bcc(m,IBZ,k,j,i));
-      // Calculate b_hat vector
-      Real b1 = bcc(m,IBX,k,j,i)/B_mag;
-      Real b2 = bcc(m,IBY,k,j,i)/B_mag;
-      Real b3 = bcc(m,IBZ,k,j,i)/B_mag;
-
-      // calculate b_hat vector at i +/- 1
-      Real B_mag_ip1 = sqrt( bcc(m,IBX,k,j,i+1)*bcc(m,IBX,k,j,i+1)
-                           + bcc(m,IBY,k,j,i+1)*bcc(m,IBY,k,j,i+1)
-                           + bcc(m,IBZ,k,j,i+1)*bcc(m,IBZ,k,j,i+1));
-      Real b1_ip1 = bcc(m,IBX,k,j,i+1)/B_mag_ip1;
-      Real b2_ip1 = bcc(m,IBY,k,j,i+1)/B_mag_ip1;
-      Real b3_ip1 = bcc(m,IBZ,k,j,i+1)/B_mag_ip1;
-
-      Real B_mag_im1 = sqrt( bcc(m,IBX,k,j,i-1)*bcc(m,IBX,k,j,i-1)
-                           + bcc(m,IBY,k,j,i-1)*bcc(m,IBY,k,j,i-1)
-                           + bcc(m,IBZ,k,j,i-1)*bcc(m,IBZ,k,j,i-1));
-      Real b1_im1 = bcc(m,IBX,k,j,i-1)/B_mag_im1;
-      Real b2_im1 = bcc(m,IBY,k,j,i-1)/B_mag_im1;
-      Real b3_im1 = bcc(m,IBZ,k,j,i-1)/B_mag_im1;
-
-      // calculate b_hat vector at j +/- 1
-      Real B_mag_jp1 = sqrt( bcc(m,IBX,k,j+1,i)*bcc(m,IBX,k,j+1,i)
-                           + bcc(m,IBY,k,j+1,i)*bcc(m,IBY,k,j+1,i)
-                           + bcc(m,IBZ,k,j+1,i)*bcc(m,IBZ,k,j+1,i));
-      Real b1_jp1 = bcc(m,IBX,k,j+1,i)/B_mag_jp1;
-      Real b2_jp1 = bcc(m,IBY,k,j+1,i)/B_mag_jp1;
-      Real b3_jp1 = bcc(m,IBZ,k,j+1,i)/B_mag_jp1;
-
-      Real B_mag_jm1 = sqrt( bcc(m,IBX,k,j-1,i)*bcc(m,IBX,k,j-1,i)
-                           + bcc(m,IBY,k,j-1,i)*bcc(m,IBY,k,j-1,i)
-                           + bcc(m,IBZ,k,j-1,i)*bcc(m,IBZ,k,j-1,i));
-      Real b1_jm1 = bcc(m,IBX,k,j-1,i)/B_mag_jm1;
-      Real b2_jm1 = bcc(m,IBY,k,j-1,i)/B_mag_jm1;
-      Real b3_jm1 = bcc(m,IBZ,k,j-1,i)/B_mag_jm1;
-
-      // calculate b_hat vector at k +/- 1
-      Real B_mag_kp1 = sqrt( bcc(m,IBX,k+1,j,i)*bcc(m,IBX,k+1,j,i)
-                           + bcc(m,IBY,k+1,j,i)*bcc(m,IBY,k+1,j,i)
-                           + bcc(m,IBZ,k+1,j,i)*bcc(m,IBZ,k+1,j,i));
-      Real b1_kp1 = bcc(m,IBX,k+1,j,i)/B_mag_kp1;
-      Real b2_kp1 = bcc(m,IBY,k+1,j,i)/B_mag_kp1;
-      Real b3_kp1 = bcc(m,IBZ,k+1,j,i)/B_mag_kp1;
-
-      Real B_mag_km1 = sqrt( bcc(m,IBX,k-1,j,i)*bcc(m,IBX,k-1,j,i)
-                           + bcc(m,IBY,k-1,j,i)*bcc(m,IBY,k-1,j,i)
-                           + bcc(m,IBZ,k-1,j,i)*bcc(m,IBZ,k-1,j,i));
-      Real b1_km1 = bcc(m,IBX,k-1,j,i)/B_mag_km1;
-      Real b2_km1 = bcc(m,IBY,k-1,j,i)/B_mag_km1;
-      Real b3_km1 = bcc(m,IBZ,k-1,j,i)/B_mag_km1;
-
-      // Central differencing of b_hat vector
-      Real db1_dx1 = (b1_ip1 - b1_im1)/(2.0*size.d_view(m).dx1);
-      Real db2_dx1 = (b2_ip1 - b2_im1)/(2.0*size.d_view(m).dx1);
-      Real db3_dx1 = (b3_ip1 - b3_im1)/(2.0*size.d_view(m).dx1);
-
-      Real db1_dx2 = (b1_jp1 - b1_jm1)/(2.0*size.d_view(m).dx2);
-      Real db2_dx2 = (b2_jp1 - b2_jm1)/(2.0*size.d_view(m).dx2);
-      Real db3_dx2 = (b3_jp1 - b3_jm1)/(2.0*size.d_view(m).dx2);
-
-      Real db1_dx3 = (b1_kp1 - b1_km1)/(2.0*size.d_view(m).dx3);
-      Real db2_dx3 = (b2_kp1 - b2_km1)/(2.0*size.d_view(m).dx3);
-      Real db3_dx3 = (b3_kp1 - b3_km1)/(2.0*size.d_view(m).dx3);
-
-      // Calculate curvature = |b_hat dot nabla b_hat|
-      Real curv1 = b1*db1_dx1 + b2*db1_dx2 + b3*db1_dx3;
-      Real curv2 = b1*db2_dx1 + b2*db2_dx2 + b3*db2_dx3;
-      Real curv3 = b1*db3_dx1 + b2*db3_dx2 + b3*db3_dx3;
-
-      dv(m,i_dv,k,j,i) = sqrt(curv1*curv1 + curv2*curv2 + curv3*curv3);
-    });
-    i_dv += 1; // increment derived variable index
-  }
-
-// get all moments terms for |v| and |B|
-  if (name.compare("mhd_v_B_moments") == 0) {
-    int n_moments = 8;
-    Kokkos::realloc(derived_var, nmb_alloc, n_moments, n3, n2, n1);
-    auto dv = derived_var;
-    auto &w0_ = pm->pmb_pack->pmhd->w0;
-    auto &bcc = pm->pmb_pack->pmhd->bcc0;
-    par_for("mhd_v_B_moments", DevExeSpace(), 0, (nmb-1), ks, ke, js, je, is, ie,
-    KOKKOS_LAMBDA(int m, int k, int j, int i) {
-      Real v = sqrt(w0_(m,IVX,k,j,i)*w0_(m,IVX,k,j,i)
-                  + w0_(m,IVY,k,j,i)*w0_(m,IVY,k,j,i)
-                  + w0_(m,IVZ,k,j,i)*w0_(m,IVZ,k,j,i));
-      Real B = sqrt(bcc(m,IBX,k,j,i)*bcc(m,IBX,k,j,i)
-                  + bcc(m,IBY,k,j,i)*bcc(m,IBY,k,j,i)
-                  + bcc(m,IBZ,k,j,i)*bcc(m,IBZ,k,j,i));
-      // v, v^2, v^3, v^4
-      dv(m,0,k,j,i) = v;
-      dv(m,1,k,j,i) = v*v;
-      dv(m,2,k,j,i) = v*v*v;
-      dv(m,3,k,j,i) = v*v*v*v;
-      // B, B^2, B^3, B^4
-      dv(m,4,k,j,i) = B;
-      dv(m,5,k,j,i) = B*B;
-      dv(m,6,k,j,i) = B*B*B;
-      dv(m,7,k,j,i) = B*B*B*B;
-    });
-  }
-
-// get all moments terms for v_i and B_i
-  if (name.compare("mhd_vi_Bi_moments") == 0) {
-    int n_moments = 24;
-    Kokkos::realloc(derived_var, nmb_alloc, n_moments, n3, n2, n1);
-    auto dv = derived_var;
-    auto &w0_ = pm->pmb_pack->pmhd->w0;
-    auto &bcc = pm->pmb_pack->pmhd->bcc0;
-    par_for("mhd_vi_Bi_moments", DevExeSpace(), 0, (nmb-1), ks, ke, js, je, is, ie,
-    KOKKOS_LAMBDA(int m, int k, int j, int i) {
-      Real vx = w0_(m,IVX,k,j,i);
-      Real vy = w0_(m,IVY,k,j,i);
-      Real vz = w0_(m,IVZ,k,j,i);
-      Real Bx = bcc(m,IBX,k,j,i);
-      Real By = bcc(m,IBY,k,j,i);
-      Real Bz = bcc(m,IBZ,k,j,i);
-      // v_i, v_i^2, v_i^3, v_i^4
-      dv(m,0,k,j,i) = vx;
-      dv(m,1,k,j,i) = vx*vx;
-      dv(m,2,k,j,i) = vx*vx*vx;
-      dv(m,3,k,j,i) = vx*vx*vx*vx;
-      dv(m,4,k,j,i) = vy;
-      dv(m,5,k,j,i) = vy*vy;
-      dv(m,6,k,j,i) = vy*vy*vy;
-      dv(m,7,k,j,i) = vy*vy*vy*vy;
-      dv(m,8,k,j,i) = vz;
-      dv(m,9,k,j,i) = vz*vz;
-      dv(m,10,k,j,i) = vz*vz*vz;
-      dv(m,11,k,j,i) = vz*vz*vz*vz;
-      // B_i, B_i^2, B_i^3, B_i^4
-      dv(m,12,k,j,i) = Bx;
-      dv(m,13,k,j,i) = Bx*Bx;
-      dv(m,14,k,j,i) = Bx*Bx*Bx;
-      dv(m,15,k,j,i) = Bx*Bx*Bx*Bx;
-      dv(m,16,k,j,i) = By;
-      dv(m,17,k,j,i) = By*By;
-      dv(m,18,k,j,i) = By*By*By;
-      dv(m,19,k,j,i) = By*By*By*By;
-      dv(m,20,k,j,i) = Bz;
-      dv(m,21,k,j,i) = Bz*Bz;
-      dv(m,22,k,j,i) = Bz*Bz*Bz;
-      dv(m,23,k,j,i) = Bz*Bz*Bz*Bz;
-    });
-  }
-
-// get all moments terms for |v|
-  if (name.compare("hydro_v_moments") == 0) {
-    int n_moments = 4;
-    Kokkos::realloc(derived_var, nmb_alloc, n_moments, n3, n2, n1);
-    auto dv = derived_var;
-    auto &w0_ = pm->pmb_pack->phydro->w0;
-    par_for("hydro_v_moments", DevExeSpace(), 0, (nmb-1), ks, ke, js, je, is, ie,
-    KOKKOS_LAMBDA(int m, int k, int j, int i) {
-      Real v = sqrt(w0_(m,IVX,k,j,i)*w0_(m,IVX,k,j,i)
-                  + w0_(m,IVY,k,j,i)*w0_(m,IVY,k,j,i)
-                  + w0_(m,IVZ,k,j,i)*w0_(m,IVZ,k,j,i));
-      // v, v^2, v^3, v^4
-      dv(m,0,k,j,i) = v;
-      dv(m,1,k,j,i) = v*v;
-      dv(m,2,k,j,i) = v*v*v;
-      dv(m,3,k,j,i) = v*v*v*v;
-    });
-  }
-
-// get all moments terms for v_i and B_i
-  if (name.compare("hydro_vi_moments") == 0) {
-    int n_moments = 12;
-    Kokkos::realloc(derived_var, nmb_alloc, n_moments, n3, n2, n1);
-    auto dv = derived_var;
-    auto &w0_ = pm->pmb_pack->phydro->w0;
-    par_for("hydro_moments", DevExeSpace(), 0, (nmb-1), ks, ke, js, je, is, ie,
-    KOKKOS_LAMBDA(int m, int k, int j, int i) {
-      Real vx = w0_(m,IVX,k,j,i);
-      Real vy = w0_(m,IVY,k,j,i);
-      Real vz = w0_(m,IVZ,k,j,i);
-
-      // v_i, v_i^2, v_i^3, v_i^4
-      dv(m,0,k,j,i) = vx;
-      dv(m,1,k,j,i) = vx*vx;
-      dv(m,2,k,j,i) = vx*vx*vx;
-      dv(m,3,k,j,i) = vx*vx*vx*vx;
-      dv(m,4,k,j,i) = vy;
-      dv(m,5,k,j,i) = vy*vy;
-      dv(m,6,k,j,i) = vy*vy*vy;
-      dv(m,7,k,j,i) = vy*vy*vy*vy;
-      dv(m,8,k,j,i) = vz;
-      dv(m,9,k,j,i) = vz*vz;
-      dv(m,10,k,j,i) = vz*vz*vz;
-      dv(m,11,k,j,i) = vz*vz*vz*vz;
-    });
-  }
-
-
-  i_dv = i_dv % n_dv; // reset derived variable index
 }
 
 //========================================================================================
@@ -1373,31 +1118,26 @@ void ComputePrtclDens(DvceArray5D<Real> &dv, int n, Mesh *pm) {
 
 //----------------------------------------------------------------------------------------
 //! \fn BaseTypeOutput::ComputeDerivedOutputs()
-//! \brief computes every derived variable of this output: first the kernels registered
-//! from module output tables (each writing its own slots), then any variables still
-//! handled by the legacy name-dispatch in ComputeDerivedVariable().
+//! \brief computes every derived variable of this output by running the kernels
+//! registered from module output tables (each writing its own slots), after making sure
+//! derived_var has the right size.
 
 void BaseTypeOutput::ComputeDerivedOutputs(Mesh *pm) {
-  if (!derived_kernels.empty()) {
-    int nmb = pm->pmb_pack->nmb_thispack;
-    int nmb_alloc = std::max(nmb, pm->pmb_pack->pmesh->nmb_maxperrank);
-    auto &indcs = pm->mb_indcs;
-    int n1 = indcs.nx1 + 2*indcs.ng;
-    int n2 = (indcs.nx2 > 1)? (indcs.nx2 + 2*indcs.ng) : 1;
-    int n3 = (indcs.nx3 > 1)? (indcs.nx3 + 2*indcs.ng) : 1;
-    if (derived_var.extent_int(0) < nmb ||
-        derived_var.extent_int(1) != out_params.n_derived ||
-        derived_var.extent_int(2) != n3 ||
-        derived_var.extent_int(3) != n2 ||
-        derived_var.extent_int(4) != n1) {
-      Kokkos::realloc(derived_var, nmb_alloc, out_params.n_derived, n3, n2, n1);
-    }
-    for (const auto &k : derived_kernels) {
-      k.compute(derived_var, k.base_slot, pm);
-    }
+  if (derived_kernels.empty()) return;
+  int nmb = pm->pmb_pack->nmb_thispack;
+  int nmb_alloc = std::max(nmb, pm->pmb_pack->pmesh->nmb_maxperrank);
+  auto &indcs = pm->mb_indcs;
+  int n1 = indcs.nx1 + 2*indcs.ng;
+  int n2 = (indcs.nx2 > 1)? (indcs.nx2 + 2*indcs.ng) : 1;
+  int n3 = (indcs.nx3 > 1)? (indcs.nx3 + 2*indcs.ng) : 1;
+  if (derived_var.extent_int(0) < nmb ||
+      derived_var.extent_int(1) != out_params.n_derived ||
+      derived_var.extent_int(2) != n3 ||
+      derived_var.extent_int(3) != n2 ||
+      derived_var.extent_int(4) != n1) {
+    Kokkos::realloc(derived_var, nmb_alloc, out_params.n_derived, n3, n2, n1);
   }
-  for (const auto &lv : legacy_derived) {
-    out_params.i_derived = lv.second;
-    ComputeDerivedVariable(lv.first, pm);
+  for (const auto &k : derived_kernels) {
+    k.compute(derived_var, k.base_slot, pm);
   }
 }

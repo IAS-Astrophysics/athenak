@@ -9,7 +9,6 @@
 //  \brief provides classes to handle ALL types of data output
 
 #include <string>
-#include <utility>
 #include <vector>
 
 #include "Kokkos_ScatterView.hpp"
@@ -26,9 +25,8 @@
 // choices for output variables used in <ouput> blocks in input file
 // TO ADD MORE CHOICES:
 //   - add more strings to array below, change NOUTPUT_CHOICES above appropriately
-//   - add an entry to the module's output table (e.g. hydro_output.cpp), or for modules
-//     not yet migrated, code in the legacy if-chain of the BaseTypeOutput constructor
-//     together with a RequirePhysics() check there
+//   - add an entry to the module's output table (e.g. hydro_output.cpp); a valid name
+//     with no table entry is a fatal error
 // This list is used only to reject unknown names; physics-module requirements are
 // checked where each variable's output entries are created.
 static const char *var_choice[NOUTPUT_CHOICES] = {
@@ -135,8 +133,7 @@ class ParameterInput;
 // Physics checks: every module's table is built, active or not (an inactive module's
 // builder gets nullptr array pointers). A name found in the table of a module that is
 // not constructed, or whose extra requirement is not met, is a fatal error reported
-// with a module-specific message. Names in no table fall back to the legacy if-chain in
-// the BaseTypeOutput constructor, which checks its own physics requirements.
+// with a module-specific message.
 //========================================================================================
 
 //! \enum FieldRule
@@ -265,8 +262,8 @@ struct OutputParameters {
   bool compute_moments; // if true then will compute
   // <q>, <q^2>, <q^3>, <q^4> for each variable q
   // DBF parameters for PDF:
-  // number of derived variables, index of current derived variable
-  int n_derived=0, i_derived=0;
+  // number of derived variables (slots in derived_var)
+  int n_derived=0;
   std::string variable_2; // DBF: for 2d PDFs
   Real bin_min, bin_max;
   Real bin2_min, bin2_max;
@@ -349,11 +346,8 @@ class BaseTypeOutput {
   OutputParameters out_params;   // params read from <output> block for this type
   DvceArray5D<Real> derived_var; // array to store output variables computed from u0/b0
 
-  // function which computes derived output variables like vorticity and current density
-  // (legacy name-dispatch; used for derived variables not yet in a module table)
-  void ComputeDerivedVariable(std::string name, Mesh *pm);
-  // computes ALL derived variables for this output: kernels registered from module tables
-  // plus any legacy derived variables. Call this from LoadOutputData().
+  // computes all derived variables (vorticity, current density, ...) for this output by
+  // running the kernels registered from module tables. Call this from LoadOutputData().
   void ComputeDerivedOutputs(Mesh *pm);
 
   // virtual functions may be over-ridden in derived classes
@@ -395,9 +389,6 @@ class BaseTypeOutput {
   // derived kernel registered from a module table, writing slots [base_slot, ...)
   struct DerivedKernel { DerivedFn compute; int base_slot; };
   std::vector<DerivedKernel> derived_kernels;
-  // derived variables still handled by legacy ComputeDerivedVariable(), with the first
-  // derived_var slot assigned to each in the constructor
-  std::vector<std::pair<std::string, int>> legacy_derived;
   // expand one VarSpec's fixed fields into outvars (+ register derived kernels)
   void BuildOutvars(const VarSpec& spec, Mesh *pm);
   // look up 'variable' in the module output tables; if found, check its physics
