@@ -114,97 +114,6 @@ void BaseTypeOutput::ComputeDerivedVariable(std::string name, Mesh *pm) {
     i_dv += 1; // increment derived variable index
   }
 
-  // z-component of vorticity.
-  // Not computed in ghost zones since requires derivative
-  if (name.compare("hydro_wz") == 0 ||
-      name.compare("mhd_wz") == 0) {
-    if (derived_var.extent(4) <= 1)
-      Kokkos::realloc(derived_var, nmb_alloc, n_dv, n3, n2, n1);
-    auto dv = derived_var;
-    auto &w0_ = (name.compare("hydro_wz") == 0)?
-      pm->pmb_pack->phydro->w0 : pm->pmb_pack->pmhd->w0;
-    par_for("vorz", DevExeSpace(), 0, (nmb-1), ks, ke, js, je, is, ie,
-    KOKKOS_LAMBDA(int m, int k, int j, int i) {
-      dv(m,i_dv,k,j,i) = (w0_(m,IVY,k,j,i+1) - w0_(m,IVY,k,j,i-1))/size.d_view(m).dx1;
-      if (multi_d) {
-        dv(m,i_dv,k,j,i) -=(w0_(m,IVX,k,j+1,i) - w0_(m,IVX,k,j-1,i))/size.d_view(m).dx2;
-      }
-      dv(m,i_dv,k,j,i) *= 0.5; // accounts for divide by 2*dx
-    });
-    i_dv += 1; // increment derived variable index
-  }
-
-  // magnitude of vorticity.
-  // Not computed in ghost zones since requires derivative
-  if (name.compare("hydro_w2") == 0 ||
-      name.compare("mhd_w2") == 0) {
-    if (derived_var.extent(4) <= 1)
-      Kokkos::realloc(derived_var, nmb_alloc, n_dv, n3, n2, n1);
-    auto dv = derived_var;
-    auto &w0_ = (name.compare("hydro_w2") == 0)?
-      pm->pmb_pack->phydro->w0 : pm->pmb_pack->pmhd->w0;
-    par_for("vor2", DevExeSpace(), 0, (nmb-1), ks, ke, js, je, is, ie,
-    KOKKOS_LAMBDA(int m, int k, int j, int i) {
-      Real w1 = 0.0;
-      Real w2 = -(w0_(m,IVZ,k,j,i+1) - w0_(m,IVZ,k,j,i-1))/size.d_view(m).dx1;
-      Real w3 =  (w0_(m,IVY,k,j,i+1) - w0_(m,IVY,k,j,i-1))/size.d_view(m).dx1;
-      if (multi_d) {
-        w1 += (w0_(m,IVZ,k,j+1,i) - w0_(m,IVZ,k,j-1,i))/size.d_view(m).dx2;
-        w3 -= (w0_(m,IVX,k,j+1,i) - w0_(m,IVX,k,j-1,i))/size.d_view(m).dx2;
-      }
-      if (three_d) {
-        w1 -= (w0_(m,IVY,k+1,j,i) - w0_(m,IVY,k-1,j,i))/size.d_view(m).dx3;
-        w2 += (w0_(m,IVX,k+1,j,i) - w0_(m,IVX,k-1,j,i))/size.d_view(m).dx3;
-      }
-      dv(m,i_dv,k,j,i) = 0.25*(w1*w1 + w2*w2 + w3*w3); // accounts for divide by 2*dx
-    });
-    i_dv += 1; // increment derived variable index
-  }
-
-  // z-component of current density.  Calculated from cell-centered fields.
-  // This makes for a large stencil, but approximates volume-averaged value within cell.
-  // Not computed in ghost zones since requires derivative
-  if (name.compare("mhd_jz") == 0) {
-    if (derived_var.extent(4) <= 1)
-      Kokkos::realloc(derived_var, nmb_alloc, n_dv, n3, n2, n1);
-    auto dv = derived_var;
-    auto &bcc = pm->pmb_pack->pmhd->bcc0;
-    par_for("jz", DevExeSpace(), 0, (nmb-1), ks, ke, js, je, is, ie,
-    KOKKOS_LAMBDA(int m, int k, int j, int i) {
-      dv(m,i_dv,k,j,i) = (bcc(m,IBY,k,j,i+1) - bcc(m,IBY,k,j,i-1))/size.d_view(m).dx1;
-      if (multi_d) {
-        dv(m,i_dv,k,j,i) -=(bcc(m,IBX,k,j+1,i) - bcc(m,IBX,k,j-1,i))/size.d_view(m).dx2;
-      }
-      dv(m,i_dv,k,j,i) *= 0.5; // accounts for divide by 2*dx
-    });
-    i_dv += 1; // increment derived variable index
-  }
-
-  // magnitude of current density.  Calculated from cell-centered fields.
-  // Not computed in ghost zones since requires derivative
-  if (name.compare("mhd_j2") == 0) {
-    if (derived_var.extent(4) <= 1)
-      Kokkos::realloc(derived_var, nmb_alloc, n_dv, n3, n2, n1);
-    auto dv = derived_var;
-    auto &bcc = pm->pmb_pack->pmhd->bcc0;
-    par_for("j2", DevExeSpace(), 0, (nmb-1), ks, ke, js, je, is, ie,
-    KOKKOS_LAMBDA(int m, int k, int j, int i) {
-      Real j1 = 0.0;
-      Real j2 = -(bcc(m,IBZ,k,j,i+1) - bcc(m,IBZ,k,j,i-1))/size.d_view(m).dx1;
-      Real j3 =  (bcc(m,IBY,k,j,i+1) - bcc(m,IBY,k,j,i-1))/size.d_view(m).dx1;
-      if (multi_d) {
-        j1 += (bcc(m,IBZ,k,j+1,i) - bcc(m,IBZ,k,j-1,i))/size.d_view(m).dx2;
-        j3 -= (bcc(m,IBX,k,j+1,i) - bcc(m,IBX,k,j-1,i))/size.d_view(m).dx2;
-      }
-      if (three_d) {
-        j1 -= (bcc(m,IBY,k+1,j,i) - bcc(m,IBY,k-1,j,i))/size.d_view(m).dx3;
-        j2 += (bcc(m,IBX,k+1,j,i) - bcc(m,IBX,k-1,j,i))/size.d_view(m).dx3;
-      }
-      dv(m,i_dv,k,j,i) = 0.25*(j1*j1 + j2*j2 + j3*j3); // accounts for divide by 2*dx
-    });
-    i_dv += 1; // increment derived variable index
-  }
-
   // magnitude of curvature = |B^-2 (B.gradB) - B^-4 (BB:gradB)|.
   // or curvature = |(B.gradB).(I - bhat bhat)/B^2|
   // Calculated from cell-centered fields.
@@ -923,23 +832,6 @@ void BaseTypeOutput::ComputeDerivedVariable(std::string name, Mesh *pm) {
     i_dv += 1; // increment derived variable index
   }
 
-  // magnitude of bmag = |bcc|
-  // Calculated from cell-centered fields.
-  // Not computed in ghost zones since requires derivative
-  if (name.compare("mhd_bmag") == 0) {
-    if (derived_var.extent(4) <= 1)
-      Kokkos::realloc(derived_var, nmb_alloc, n_dv, n3, n2, n1);
-    auto dv = derived_var;
-    auto &bcc = pm->pmb_pack->pmhd->bcc0;
-    par_for("bmag", DevExeSpace(), 0, (nmb-1), ks, ke, js, je, is, ie,
-    KOKKOS_LAMBDA(int m, int k, int j, int i) {
-      dv(m,i_dv,k,j,i) = sqrt( bcc(m,IBX,k,j,i)*bcc(m,IBX,k,j,i)
-                          + bcc(m,IBY,k,j,i)*bcc(m,IBY,k,j,i)
-                          + bcc(m,IBZ,k,j,i)*bcc(m,IBZ,k,j,i));
-    });
-    i_dv += 1; // increment derived variable index
-  }
-
   // Calculated from cell-centered fields.
   // Not computed in ghost zones since requires derivative
   if (name.compare("mhd_dynamo_ks") == 0) {
@@ -1040,36 +932,6 @@ void BaseTypeOutput::ComputeDerivedVariable(std::string name, Mesh *pm) {
                             *(w0_(m,IVZ,k,j+1,i)-w0_(m,IVZ,k,j-1,i))))
                       / dx_squared;
     });
-  }
-
-  // divergence of B, including ghost zones
-  if (name.compare("mhd_divb") == 0) {
-    if (derived_var.extent(4) <= 1)
-      Kokkos::realloc(derived_var, nmb_alloc, n_dv, n3, n2, n1);
-
-    // set the loop limits for 1D/2D/3D problems
-    int jl = js, ju = je, kl = ks, ku = ke;
-    if (multi_d) {
-      jl = js-ng, ju = je+ng;
-    }
-    if (three_d) {
-      kl = ks-ng, ku = ke+ng;
-    }
-
-    auto dv = derived_var;
-    auto b0 = pm->pmb_pack->pmhd->b0;
-    par_for("divb", DevExeSpace(), 0, (nmb-1), kl, ku, jl, ju, (is-ng), (ie+ng),
-    KOKKOS_LAMBDA(int m, int k, int j, int i) {
-      Real divb = (b0.x1f(m,k,j,i+1) - b0.x1f(m,k,j,i))/size.d_view(m).dx1;
-      if (multi_d) {
-        divb += (b0.x2f(m,k,j+1,i) - b0.x2f(m,k,j,i))/size.d_view(m).dx2;
-      }
-      if (three_d) {
-        divb += (b0.x3f(m,k+1,j,i) - b0.x3f(m,k,j,i))/size.d_view(m).dx3;
-      }
-      dv(m,i_dv,k,j,i) = divb;
-    });
-    i_dv += 1; // increment derived variable index
   }
 
   // radiation moments
@@ -1280,4 +1142,199 @@ void BaseTypeOutput::ComputeDerivedVariable(std::string name, Mesh *pm) {
     });
   }
   i_dv = i_dv % n_dv; // reset derived variable index
+}
+
+//========================================================================================
+// Derived-variable kernels referenced from module output tables (hydro_output.cpp,
+// mhd_output.cpp). Each fills derived_var slot(s) starting at base_slot on all
+// MeshBlocks of this rank; allocation of derived_var is handled by
+// BaseTypeOutput::ComputeDerivedOutputs(). Only active zones are computed unless noted.
+//========================================================================================
+
+// z-component of vorticity of the velocity in w0 (useful in 2D)
+void ComputeVorzFromW(const DvceArray5D<Real> &w0_, DvceArray5D<Real> &dv, int n,
+                      Mesh *pm) {
+  int nmb = pm->pmb_pack->nmb_thispack;
+  auto &indcs = pm->mb_indcs;
+  int is = indcs.is, ie = indcs.ie, js = indcs.js, je = indcs.je;
+  int ks = indcs.ks, ke = indcs.ke;
+  auto &size = pm->pmb_pack->pmb->mb_size;
+  bool multi_d = pm->multi_d;
+  par_for("vorz", DevExeSpace(), 0, (nmb-1), ks, ke, js, je, is, ie,
+  KOKKOS_LAMBDA(int m, int k, int j, int i) {
+    dv(m,n,k,j,i) = (w0_(m,IVY,k,j,i+1) - w0_(m,IVY,k,j,i-1))/size.d_view(m).dx1;
+    if (multi_d) {
+      dv(m,n,k,j,i) -=(w0_(m,IVX,k,j+1,i) - w0_(m,IVX,k,j-1,i))/size.d_view(m).dx2;
+    }
+    dv(m,n,k,j,i) *= 0.5; // accounts for divide by 2*dx
+  });
+}
+
+// magnitude of vorticity of the velocity in w0 (useful in 3D)
+void ComputeVor2FromW(const DvceArray5D<Real> &w0_, DvceArray5D<Real> &dv, int n,
+                      Mesh *pm) {
+  int nmb = pm->pmb_pack->nmb_thispack;
+  auto &indcs = pm->mb_indcs;
+  int is = indcs.is, ie = indcs.ie, js = indcs.js, je = indcs.je;
+  int ks = indcs.ks, ke = indcs.ke;
+  auto &size = pm->pmb_pack->pmb->mb_size;
+  bool multi_d = pm->multi_d;
+  bool three_d = pm->three_d;
+  par_for("vor2", DevExeSpace(), 0, (nmb-1), ks, ke, js, je, is, ie,
+  KOKKOS_LAMBDA(int m, int k, int j, int i) {
+    Real w1 = 0.0;
+    Real w2 = -(w0_(m,IVZ,k,j,i+1) - w0_(m,IVZ,k,j,i-1))/size.d_view(m).dx1;
+    Real w3 =  (w0_(m,IVY,k,j,i+1) - w0_(m,IVY,k,j,i-1))/size.d_view(m).dx1;
+    if (multi_d) {
+      w1 += (w0_(m,IVZ,k,j+1,i) - w0_(m,IVZ,k,j-1,i))/size.d_view(m).dx2;
+      w3 -= (w0_(m,IVX,k,j+1,i) - w0_(m,IVX,k,j-1,i))/size.d_view(m).dx2;
+    }
+    if (three_d) {
+      w1 -= (w0_(m,IVY,k+1,j,i) - w0_(m,IVY,k-1,j,i))/size.d_view(m).dx3;
+      w2 += (w0_(m,IVX,k+1,j,i) - w0_(m,IVX,k-1,j,i))/size.d_view(m).dx3;
+    }
+    dv(m,n,k,j,i) = 0.25*(w1*w1 + w2*w2 + w3*w3); // accounts for divide by 2*dx
+  });
+}
+
+void ComputeHydroVorz(DvceArray5D<Real> &dv, int base_slot, Mesh *pm) {
+  ComputeVorzFromW(pm->pmb_pack->phydro->w0, dv, base_slot, pm);
+}
+void ComputeMhdVorz(DvceArray5D<Real> &dv, int base_slot, Mesh *pm) {
+  ComputeVorzFromW(pm->pmb_pack->pmhd->w0, dv, base_slot, pm);
+}
+void ComputeHydroVor2(DvceArray5D<Real> &dv, int base_slot, Mesh *pm) {
+  ComputeVor2FromW(pm->pmb_pack->phydro->w0, dv, base_slot, pm);
+}
+void ComputeMhdVor2(DvceArray5D<Real> &dv, int base_slot, Mesh *pm) {
+  ComputeVor2FromW(pm->pmb_pack->pmhd->w0, dv, base_slot, pm);
+}
+
+// z-component of current density.  Calculated from cell-centered fields.
+// This makes for a large stencil, but approximates volume-averaged value within cell.
+void ComputeMhdJz(DvceArray5D<Real> &dv, int base_slot, Mesh *pm) {
+  int nmb = pm->pmb_pack->nmb_thispack;
+  auto &indcs = pm->mb_indcs;
+  int is = indcs.is, ie = indcs.ie, js = indcs.js, je = indcs.je;
+  int ks = indcs.ks, ke = indcs.ke;
+  auto &size = pm->pmb_pack->pmb->mb_size;
+  bool multi_d = pm->multi_d;
+  auto &bcc = pm->pmb_pack->pmhd->bcc0;
+  int n = base_slot;
+  par_for("jz", DevExeSpace(), 0, (nmb-1), ks, ke, js, je, is, ie,
+  KOKKOS_LAMBDA(int m, int k, int j, int i) {
+    dv(m,n,k,j,i) = (bcc(m,IBY,k,j,i+1) - bcc(m,IBY,k,j,i-1))/size.d_view(m).dx1;
+    if (multi_d) {
+      dv(m,n,k,j,i) -=(bcc(m,IBX,k,j+1,i) - bcc(m,IBX,k,j-1,i))/size.d_view(m).dx2;
+    }
+    dv(m,n,k,j,i) *= 0.5; // accounts for divide by 2*dx
+  });
+}
+
+// magnitude of current density.  Calculated from cell-centered fields.
+void ComputeMhdJ2(DvceArray5D<Real> &dv, int base_slot, Mesh *pm) {
+  int nmb = pm->pmb_pack->nmb_thispack;
+  auto &indcs = pm->mb_indcs;
+  int is = indcs.is, ie = indcs.ie, js = indcs.js, je = indcs.je;
+  int ks = indcs.ks, ke = indcs.ke;
+  auto &size = pm->pmb_pack->pmb->mb_size;
+  bool multi_d = pm->multi_d;
+  bool three_d = pm->three_d;
+  auto &bcc = pm->pmb_pack->pmhd->bcc0;
+  int n = base_slot;
+  par_for("j2", DevExeSpace(), 0, (nmb-1), ks, ke, js, je, is, ie,
+  KOKKOS_LAMBDA(int m, int k, int j, int i) {
+    Real j1 = 0.0;
+    Real j2 = -(bcc(m,IBZ,k,j,i+1) - bcc(m,IBZ,k,j,i-1))/size.d_view(m).dx1;
+    Real j3 =  (bcc(m,IBY,k,j,i+1) - bcc(m,IBY,k,j,i-1))/size.d_view(m).dx1;
+    if (multi_d) {
+      j1 += (bcc(m,IBZ,k,j+1,i) - bcc(m,IBZ,k,j-1,i))/size.d_view(m).dx2;
+      j3 -= (bcc(m,IBX,k,j+1,i) - bcc(m,IBX,k,j-1,i))/size.d_view(m).dx2;
+    }
+    if (three_d) {
+      j1 -= (bcc(m,IBY,k+1,j,i) - bcc(m,IBY,k-1,j,i))/size.d_view(m).dx3;
+      j2 += (bcc(m,IBX,k+1,j,i) - bcc(m,IBX,k-1,j,i))/size.d_view(m).dx3;
+    }
+    dv(m,n,k,j,i) = 0.25*(j1*j1 + j2*j2 + j3*j3); // accounts for divide by 2*dx
+  });
+}
+
+// magnitude of cell-centered magnetic field |bcc|
+void ComputeMhdBmag(DvceArray5D<Real> &dv, int base_slot, Mesh *pm) {
+  int nmb = pm->pmb_pack->nmb_thispack;
+  auto &indcs = pm->mb_indcs;
+  int is = indcs.is, ie = indcs.ie, js = indcs.js, je = indcs.je;
+  int ks = indcs.ks, ke = indcs.ke;
+  auto &bcc = pm->pmb_pack->pmhd->bcc0;
+  int n = base_slot;
+  par_for("bmag", DevExeSpace(), 0, (nmb-1), ks, ke, js, je, is, ie,
+  KOKKOS_LAMBDA(int m, int k, int j, int i) {
+    dv(m,n,k,j,i) = sqrt( bcc(m,IBX,k,j,i)*bcc(m,IBX,k,j,i)
+                        + bcc(m,IBY,k,j,i)*bcc(m,IBY,k,j,i)
+                        + bcc(m,IBZ,k,j,i)*bcc(m,IBZ,k,j,i));
+  });
+}
+
+// divergence of face-centered B, including ghost zones
+void ComputeMhdDivb(DvceArray5D<Real> &dv, int base_slot, Mesh *pm) {
+  int nmb = pm->pmb_pack->nmb_thispack;
+  auto &indcs = pm->mb_indcs;
+  int ng = indcs.ng;
+  int is = indcs.is, ie = indcs.ie, js = indcs.js, je = indcs.je;
+  int ks = indcs.ks, ke = indcs.ke;
+  auto &size = pm->pmb_pack->pmb->mb_size;
+  bool multi_d = pm->multi_d;
+  bool three_d = pm->three_d;
+  // set the loop limits for 1D/2D/3D problems
+  int jl = js, ju = je, kl = ks, ku = ke;
+  if (multi_d) {
+    jl = js-ng, ju = je+ng;
+  }
+  if (three_d) {
+    kl = ks-ng, ku = ke+ng;
+  }
+  auto b0 = pm->pmb_pack->pmhd->b0;
+  int n = base_slot;
+  par_for("divb", DevExeSpace(), 0, (nmb-1), kl, ku, jl, ju, (is-ng), (ie+ng),
+  KOKKOS_LAMBDA(int m, int k, int j, int i) {
+    Real divb = (b0.x1f(m,k,j,i+1) - b0.x1f(m,k,j,i))/size.d_view(m).dx1;
+    if (multi_d) {
+      divb += (b0.x2f(m,k,j+1,i) - b0.x2f(m,k,j,i))/size.d_view(m).dx2;
+    }
+    if (three_d) {
+      divb += (b0.x3f(m,k+1,j,i) - b0.x3f(m,k,j,i))/size.d_view(m).dx3;
+    }
+    dv(m,n,k,j,i) = divb;
+  });
+}
+
+//----------------------------------------------------------------------------------------
+//! \fn BaseTypeOutput::ComputeDerivedOutputs()
+//! \brief computes every derived variable of this output: first the kernels registered
+//! from module output tables (each writing its own slots), then any variables still
+//! handled by the legacy name-dispatch in ComputeDerivedVariable().
+
+void BaseTypeOutput::ComputeDerivedOutputs(Mesh *pm) {
+  if (!derived_kernels.empty()) {
+    int nmb = pm->pmb_pack->nmb_thispack;
+    int nmb_alloc = std::max(nmb, pm->pmb_pack->pmesh->nmb_maxperrank);
+    auto &indcs = pm->mb_indcs;
+    int n1 = indcs.nx1 + 2*indcs.ng;
+    int n2 = (indcs.nx2 > 1)? (indcs.nx2 + 2*indcs.ng) : 1;
+    int n3 = (indcs.nx3 > 1)? (indcs.nx3 + 2*indcs.ng) : 1;
+    if (derived_var.extent_int(0) < nmb ||
+        derived_var.extent_int(1) != out_params.n_derived ||
+        derived_var.extent_int(2) != n3 ||
+        derived_var.extent_int(3) != n2 ||
+        derived_var.extent_int(4) != n1) {
+      Kokkos::realloc(derived_var, nmb_alloc, out_params.n_derived, n3, n2, n1);
+    }
+    for (const auto &k : derived_kernels) {
+      k.compute(derived_var, k.base_slot, pm);
+    }
+  }
+  for (const auto &lv : legacy_derived) {
+    out_params.i_derived = lv.second;
+    ComputeDerivedVariable(lv.first, pm);
+  }
 }

@@ -212,7 +212,7 @@ void SphericalSurfaceOutput::LoadOutputData(Mesh *pm) {
 
   // Calculate derived variables, if required
   if (out_params.contains_derived) {
-    ComputeDerivedVariable(out_params.variable, pm);
+    ComputeDerivedOutputs(pm);
   }
 
   for (int n = 0; n < nout_vars; ++n) {

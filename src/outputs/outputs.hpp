@@ -9,6 +9,7 @@
 //  \brief provides classes to handle ALL types of data output
 
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "Kokkos_ScatterView.hpp"
@@ -106,7 +107,92 @@ static const char *var_choice[NOUTPUT_CHOICES] = {
 
 // forward declarations
 class Mesh;
+class MeshBlockPack;
 class ParameterInput;
+
+//========================================================================================
+// Table-driven output variables
+//
+// Each physics module that has been migrated provides a builder function (in its own
+// src/outputs/<module>_output.cpp) returning a list of VarSpec entries. Each VarSpec
+// maps one input-file "variable=" choice to the device-array components it emits.
+// The tables hold only fixed, statically-known fields; dynamic or conditional extras
+// (passive scalars, dynamical-GR eint->press and temperature) are added by post-steps
+// in output_vars.cpp.
+//
+// Table format reference:
+//   { "name", { group, group, ... } }                       -- one VarSpec
+//   normal group:  { &pmbp->MODULE->ARRAY, { {"label", INDEX, rule?}, ... } }
+//     INDEX is a VariableIndex/BFieldIndex enum (IDN, IM1, IEN, IBX, ...).
+//     rule defaults to FieldRule::Always; use FieldRule::IfIdealEos on energy.
+//   derived group: { nullptr, { {"label", localSlot}, ... }, ComputeFn, on_select? }
+//     localSlot runs 0..n-1 within the group; ComputeFn fills those slots of derived_var.
+//   name-only entry (fields come only from post-steps): { "name", {} }
+//
+// Names not found in any active module's table fall back to the legacy if-chain in
+// the BaseTypeOutput constructor.
+//========================================================================================
+
+//! \enum FieldRule
+//! \brief when to include a component. Only the energy component needs a rule; all other
+//! components are Always. (Dynamical-GR and scalars are handled outside the table.)
+enum class FieldRule { Always, IfIdealEos };
+
+//! \brief kernel that fills derived_var components [base_slot, base_slot+nfields) on all
+//! MeshBlocks of this rank. derived_var is already allocated when it is called.
+using DerivedFn = void (*)(DvceArray5D<Real>& derived_var, int base_slot, Mesh* pm);
+
+//! \struct FieldSpec
+//! \brief one output component: its file-header label and its index in the array.
+struct FieldSpec {
+  const char* label;                  // name written to the file header, e.g. "dens"
+  int index;                          // component index (VariableIndex/BFieldIndex enum);
+                                      //   for a derived group, a LOCAL slot 0..n-1
+  FieldRule rule = FieldRule::Always; // include condition (default: always)
+};
+
+//! \struct GroupSpec
+//! \brief components drawn from a single device array (or computed, for a derived group).
+struct GroupSpec {
+  DvceArray5D<Real>* array;            // live device array (e.g. &pmbp->pmhd->u0);
+                                       //   nullptr for a derived group (uses derived_var)
+  std::vector<FieldSpec> fields;       // components to emit
+  DerivedFn compute = nullptr;         // set ONLY for derived groups
+  void (*on_select)(Mesh*) = nullptr;  // optional one-time setup when variable is chosen
+};
+
+//! \struct VarSpec
+//! \brief one <output> "variable=" choice and everything it expands to.
+struct VarSpec {
+  const char* name;                // input-file choice, e.g. "mhd_u_bcc"
+  std::vector<GroupSpec> groups;   // empty => fields come only from post-steps
+};
+
+//! \struct ModuleOutputTable
+//! \brief registry row: a physics module, an activeness test, and its list builder.
+struct ModuleOutputTable {
+  PhysicsModule module;                              // for diagnostics
+  bool (*is_active)(MeshBlockPack*);                 // is this module constructed?
+  std::vector<VarSpec> (*get_vars)(MeshBlockPack*);  // build list with real pointers
+};
+
+// Per-module builders (each defined in its module's *_output.cpp)
+std::vector<VarSpec> HydroOutputVars(MeshBlockPack* pmbp);
+std::vector<VarSpec> MhdOutputVars(MeshBlockPack* pmbp);
+
+// Registry and lookup (defined in output_vars.cpp)
+const std::vector<ModuleOutputTable>& AllModuleTables();
+bool FindVarSpec(const std::string& name, MeshBlockPack* pmbp, VarSpec& out);
+
+// Derived-variable kernels referenced from module tables (in derived_variables.cpp)
+void ComputeHydroVorz(DvceArray5D<Real>& dv, int base_slot, Mesh* pm);
+void ComputeMhdVorz(DvceArray5D<Real>& dv, int base_slot, Mesh* pm);
+void ComputeHydroVor2(DvceArray5D<Real>& dv, int base_slot, Mesh* pm);
+void ComputeMhdVor2(DvceArray5D<Real>& dv, int base_slot, Mesh* pm);
+void ComputeMhdJz(DvceArray5D<Real>& dv, int base_slot, Mesh* pm);
+void ComputeMhdJ2(DvceArray5D<Real>& dv, int base_slot, Mesh* pm);
+void ComputeMhdBmag(DvceArray5D<Real>& dv, int base_slot, Mesh* pm);
+void ComputeMhdDivb(DvceArray5D<Real>& dv, int base_slot, Mesh* pm);
 
 //----------------------------------------------------------------------------------------
 //! \struct OutputParameters
@@ -222,7 +308,11 @@ class BaseTypeOutput {
   DvceArray5D<Real> derived_var; // array to store output variables computed from u0/b0
 
   // function which computes derived output variables like vorticity and current density
+  // (legacy name-dispatch; used for derived variables not yet in a module table)
   void ComputeDerivedVariable(std::string name, Mesh *pm);
+  // computes ALL derived variables for this output: kernels registered from module tables
+  // plus any legacy derived variables. Call this from LoadOutputData().
+  void ComputeDerivedOutputs(Mesh *pm);
 
   // virtual functions may be over-ridden in derived classes
   virtual void LoadOutputData(Mesh *pm);
@@ -258,6 +348,21 @@ class BaseTypeOutput {
 
   // Following vector will be of length (# output variables)
   std::vector<OutputVariableInfo> outvars;
+
+ private:
+  // derived kernel registered from a module table, writing slots [base_slot, ...)
+  struct DerivedKernel { DerivedFn compute; int base_slot; };
+  std::vector<DerivedKernel> derived_kernels;
+  // derived variables still handled by legacy ComputeDerivedVariable(), with the first
+  // derived_var slot assigned to each in the constructor
+  std::vector<std::pair<std::string, int>> legacy_derived;
+  // expand one VarSpec's fixed fields into outvars (+ register derived kernels)
+  void BuildOutvars(const VarSpec& spec, Mesh *pm);
+  // look up table_name in the active module tables; if found, add its fields plus the
+  // scalar / dynamical-GR post-steps to outvars and return true. 'variable' is the name
+  // as written in the input file (may differ from table_name, e.g. for rad_* outputs).
+  bool AddTableVariable(const std::string& table_name, const std::string& variable,
+                        Mesh *pm);
 };
 
 

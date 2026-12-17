@@ -192,331 +192,19 @@ BaseTypeOutput::BaseTypeOutput(ParameterInput *pin, Mesh *pm, OutputParameters o
 
 
   for (const auto& variable : variables) {
-    // hydro (lab-frame) density
-    if (variable.compare("hydro_u_d") == 0 ||
-        variable.compare("hydro_u") == 0 ||
-        variable.compare("rad_hydro_u_d") == 0 ||
-        variable.compare("rad_hydro_u") == 0) {
-      outvars.emplace_back("dens",0,&(pm->pmb_pack->phydro->u0));
+    // Variables in a migrated module's output table (hydro_output.cpp, mhd_output.cpp,
+    // ...). rad_hydro_* / rad_mhd_* outputs contain the fluid fields of the matching
+    // hydro_* / mhd_* table entry, followed by the radiation moments added below.
+    std::string table_name = variable;
+    if (variable.compare(0, 9, "rad_hydro") == 0 ||
+        variable.compare(0, 7, "rad_mhd") == 0) {
+      table_name = variable.substr(4);
     }
+    bool in_table = AddTableVariable(table_name, variable, pm);
+    if (in_table && table_name == variable) {continue;}
 
-    // hydro (rest-frame) density
-    if (variable.compare("hydro_w_d") == 0 ||
-        variable.compare("hydro_w") == 0 ||
-        variable.compare("rad_hydro_w_d") == 0 ||
-        variable.compare("rad_hydro_w") == 0) {
-      outvars.emplace_back("dens",0,&(pm->pmb_pack->phydro->w0));
-    }
-
-    // hydro components of momentum
-    if (variable.compare("hydro_u_m1") == 0 ||
-        variable.compare("hydro_u") == 0 ||
-        variable.compare("rad_hydro_u_m1") == 0 ||
-        variable.compare("rad_hydro_u") == 0) {
-      outvars.emplace_back("mom1",1,&(pm->pmb_pack->phydro->u0));
-    }
-    if (variable.compare("hydro_u_m2") == 0 ||
-        variable.compare("hydro_u") == 0 ||
-        variable.compare("rad_hydro_u_m2") == 0 ||
-        variable.compare("rad_hydro_u") == 0) {
-      outvars.emplace_back("mom2",2,&(pm->pmb_pack->phydro->u0));
-    }
-    if (variable.compare("hydro_u_m3") == 0 ||
-        variable.compare("hydro_u") == 0 ||
-        variable.compare("rad_hydro_u_m3") == 0 ||
-        variable.compare("rad_hydro_u") == 0) {
-      outvars.emplace_back("mom3",3,&(pm->pmb_pack->phydro->u0));
-    }
-
-    // hydro components of velocity
-    if (variable.compare("hydro_w_vx") == 0 ||
-        variable.compare("hydro_w") == 0 ||
-        variable.compare("rad_hydro_w_vx") == 0 ||
-        variable.compare("rad_hydro_w") == 0) {
-      outvars.emplace_back("velx",1,&(pm->pmb_pack->phydro->w0));
-    }
-    if (variable.compare("hydro_w_vy") == 0 ||
-        variable.compare("hydro_w") == 0 ||
-        variable.compare("rad_hydro_w_vy") == 0 ||
-        variable.compare("rad_hydro_w") == 0) {
-      outvars.emplace_back("vely",2,&(pm->pmb_pack->phydro->w0));
-    }
-    if (variable.compare("hydro_w_vz") == 0 ||
-        variable.compare("hydro_w") == 0 ||
-        variable.compare("rad_hydro_w_vz") == 0 ||
-        variable.compare("rad_hydro_w") == 0) {
-      outvars.emplace_back("velz",3,&(pm->pmb_pack->phydro->w0));
-    }
-
-    // hydro total energy
-    if (variable.compare("hydro_u_e") == 0 ||
-        variable.compare("hydro_u") == 0 ||
-        variable.compare("rad_hydro_u_e") == 0 ||
-        variable.compare("rad_hydro_u") == 0) {
-      if (pm->pmb_pack->phydro->peos->eos_data.is_ideal) {
-        outvars.emplace_back("ener",4,&(pm->pmb_pack->phydro->u0));
-      }
-    }
-
-    // hydro internal energy or temperature
-    if (variable.compare("hydro_w_e") == 0 ||
-        variable.compare("hydro_w") == 0 ||
-        variable.compare("rad_hydro_w_e") == 0 ||
-        variable.compare("rad_hydro_w") == 0) {
-      if (pm->pmb_pack->phydro->peos->eos_data.is_ideal) {
-        if (pm->pmb_pack->pdyngr != nullptr) {
-          outvars.emplace_back("press",4,&(pm->pmb_pack->phydro->w0));
-        } else {
-          outvars.emplace_back("eint",4,&(pm->pmb_pack->phydro->w0));
-        }
-      }
-    }
-
-    // hydro passive scalars mass densities (s*d)
-    if (variable.compare("hydro_u_s") == 0 ||
-        variable.compare("hydro_u") == 0 ||
-        variable.compare("rad_hydro_u_s") == 0 ||
-        variable.compare("rad_hydro_u") == 0) {
-      int nhyd = pm->pmb_pack->phydro->nhydro;
-      int nvars = nhyd + pm->pmb_pack->phydro->nscalars;
-      for (int n=nhyd; n<nvars; ++n) {
-        char number[3];
-        std::snprintf(number,sizeof(number),"%02d",(n - nhyd)%100);
-        std::string vname;
-        vname.assign("r_");
-        vname.append(number);
-        outvars.emplace_back(vname,n,&(pm->pmb_pack->phydro->u0));
-      }
-    }
-
-    // hydro passive scalars (s)
-    if (variable.compare("hydro_w_s") == 0 ||
-        variable.compare("hydro_w") == 0 ||
-        variable.compare("rad_hydro_w_s") == 0 ||
-        variable.compare("rad_hydro_w") == 0) {
-      int nhyd = pm->pmb_pack->phydro->nhydro;
-      int nvars = nhyd + pm->pmb_pack->phydro->nscalars;
-      for (int n=nhyd; n<nvars; ++n) {
-        char number[3];
-        std::snprintf(number,sizeof(number),"%02d",(n - nhyd)%100);
-        std::string vname;
-        vname.assign("s_");
-        vname.append(number);
-        outvars.emplace_back(vname,n,&(pm->pmb_pack->phydro->w0));
-      }
-    }
-
-    // mhd (lab-frame) density
-    if (variable.compare("mhd_u_d") == 0 ||
-        variable.compare("mhd_u") == 0 ||
-        variable.compare("mhd_u_bcc") == 0 ||
-        variable.compare("rad_mhd_u_d") == 0 ||
-        variable.compare("rad_mhd_u") == 0 ||
-        variable.compare("rad_mhd_u_bcc") == 0) {
-      outvars.emplace_back("dens",0,&(pm->pmb_pack->pmhd->u0));
-    }
-
-    // mhd (rest-frame) density
-    if (variable.compare("mhd_w_d") == 0 ||
-        variable.compare("mhd_w") == 0 ||
-        variable.compare("mhd_w_bcc") == 0 ||
-        variable.compare("rad_mhd_w_d") == 0 ||
-        variable.compare("rad_mhd_w") == 0 ||
-        variable.compare("rad_mhd_w_bcc") == 0) {
-      outvars.emplace_back("dens",0,&(pm->pmb_pack->pmhd->w0));
-    }
-
-    // mhd components of momentum
-    if (variable.compare("mhd_u_m1") == 0 ||
-        variable.compare("mhd_u") == 0 ||
-        variable.compare("mhd_u_bcc") == 0 ||
-        variable.compare("rad_mhd_u_m1") == 0 ||
-        variable.compare("rad_mhd_u") == 0 ||
-        variable.compare("rad_mhd_u_bcc") == 0) {
-      outvars.emplace_back("mom1",1,&(pm->pmb_pack->pmhd->u0));
-    }
-    if (variable.compare("mhd_u_m2") == 0 ||
-        variable.compare("mhd_u") == 0 ||
-        variable.compare("mhd_u_bcc") == 0 ||
-        variable.compare("rad_mhd_u_m2") == 0 ||
-        variable.compare("rad_mhd_u") == 0 ||
-        variable.compare("rad_mhd_u_bcc") == 0) {
-      outvars.emplace_back("mom2",2,&(pm->pmb_pack->pmhd->u0));
-    }
-    if (variable.compare("mhd_u_m3") == 0 ||
-        variable.compare("mhd_u") == 0 ||
-        variable.compare("mhd_u_bcc") == 0 ||
-        variable.compare("rad_mhd_u_m3") == 0 ||
-        variable.compare("rad_mhd_u") == 0 ||
-        variable.compare("rad_mhd_u_bcc") == 0) {
-      outvars.emplace_back("mom3",3,&(pm->pmb_pack->pmhd->u0));
-    }
-
-    // mhd components of velocity
-    if (variable.compare("mhd_w_vx") == 0 ||
-        variable.compare("mhd_w") == 0 ||
-        variable.compare("mhd_w_bcc") == 0 ||
-        variable.compare("rad_mhd_w_vx") == 0 ||
-        variable.compare("rad_mhd_w") == 0 ||
-        variable.compare("rad_mhd_w_bcc") == 0) {
-      outvars.emplace_back("velx",1,&(pm->pmb_pack->pmhd->w0));
-    }
-    if (variable.compare("mhd_w_vy") == 0 ||
-        variable.compare("mhd_w") == 0 ||
-        variable.compare("mhd_w_bcc") == 0 ||
-        variable.compare("rad_mhd_w_vy") == 0 ||
-        variable.compare("rad_mhd_w") == 0 ||
-        variable.compare("rad_mhd_w_bcc") == 0) {
-      outvars.emplace_back("vely",2,&(pm->pmb_pack->pmhd->w0));
-    }
-    if (variable.compare("mhd_w_vz") == 0 ||
-        variable.compare("mhd_w") == 0 ||
-        variable.compare("mhd_w_bcc") == 0 ||
-        variable.compare("rad_mhd_w_vz") == 0 ||
-        variable.compare("rad_mhd_w") == 0 ||
-        variable.compare("rad_mhd_w_bcc") == 0) {
-      outvars.emplace_back("velz",3,&(pm->pmb_pack->pmhd->w0));
-    }
-
-    // mhd total energy
-    if (variable.compare("mhd_u_e") == 0 ||
-        variable.compare("mhd_u") == 0 ||
-        variable.compare("mhd_u_bcc") == 0 ||
-        variable.compare("rad_mhd_u_e") == 0 ||
-        variable.compare("rad_mhd_u") == 0 ||
-        variable.compare("rad_mhd_u_bcc") == 0) {
-      if (pm->pmb_pack->pmhd->peos->eos_data.is_ideal) {
-        outvars.emplace_back("ener",4,&(pm->pmb_pack->pmhd->u0));
-      }
-    }
-
-    // mhd internal energy or temperature
-    if (variable.compare("mhd_w_e") == 0 ||
-        variable.compare("mhd_w") == 0 ||
-        variable.compare("mhd_w_bcc") == 0 ||
-        variable.compare("rad_mhd_w_e") == 0 ||
-        variable.compare("rad_mhd_w") == 0 ||
-        variable.compare("rad_mhd_w_bcc") == 0) {
-      if (pm->pmb_pack->pmhd->peos->eos_data.is_ideal) {
-        if (pm->pmb_pack->pdyngr != nullptr) {
-          outvars.emplace_back("press",4,&(pm->pmb_pack->pmhd->w0));
-        } else {
-          outvars.emplace_back("eint",4,&(pm->pmb_pack->pmhd->w0));
-        }
-      }
-    }
-
-    // mhd passive scalars mass densities (s*d)
-    if (variable.compare("mhd_u_s") == 0 ||
-        variable.compare("mhd_u") == 0 ||
-        variable.compare("mhd_u_bcc") == 0 ||
-        variable.compare("rad_mhd_u_s") == 0 ||
-        variable.compare("rad_mhd_u") == 0 ||
-        variable.compare("rad_mhd_u_bcc") == 0) {
-      int nmhd = pm->pmb_pack->pmhd->nmhd;
-      int nvars = nmhd + pm->pmb_pack->pmhd->nscalars;
-      for (int n=nmhd; n<nvars; ++n) {
-        char number[3];
-        std::snprintf(number,sizeof(number),"%02d",(n - nmhd)%100);
-        std::string vname;
-        vname.assign("r_");
-        vname.append(number);
-        outvars.emplace_back(vname,n,&(pm->pmb_pack->pmhd->u0));
-      }
-    }
-
-    // mhd passive scalars (s)
-    if (variable.compare("mhd_w_s") == 0 ||
-        variable.compare("mhd_w") == 0 ||
-        variable.compare("mhd_w_bcc") == 0 ||
-        variable.compare("rad_mhd_w_s") == 0 ||
-        variable.compare("rad_mhd_w") == 0 ||
-        variable.compare("rad_mhd_w_bcc") == 0) {
-      int nmhd = pm->pmb_pack->pmhd->nmhd;
-      int nvars = nmhd + pm->pmb_pack->pmhd->nscalars;
-      for (int n=nmhd; n<nvars; ++n) {
-        char number[3];
-        std::snprintf(number,sizeof(number),"%02d",(n - nmhd)%100);
-        std::string vname;
-        vname.assign("s_");
-        vname.append(number);
-        outvars.emplace_back(vname,n,&(pm->pmb_pack->pmhd->w0));
-      }
-    }
-
-    // mhd cell-centered magnetic fields
-    if (variable.compare("mhd_bcc1") == 0 ||
-        variable.compare("mhd_bcc") == 0 ||
-        variable.compare("mhd_u_bcc") == 0 ||
-        variable.compare("mhd_w_bcc") == 0 ||
-        variable.compare("rad_mhd_bcc1") == 0 ||
-        variable.compare("rad_mhd_bcc") == 0 ||
-        variable.compare("rad_mhd_u_bcc") == 0 ||
-        variable.compare("rad_mhd_w_bcc") == 0) {
-      outvars.emplace_back("bcc1",0,&(pm->pmb_pack->pmhd->bcc0));
-    }
-    if (variable.compare("mhd_bcc2") == 0 ||
-        variable.compare("mhd_bcc") == 0 ||
-        variable.compare("mhd_u_bcc") == 0 ||
-        variable.compare("mhd_w_bcc") == 0 ||
-        variable.compare("rad_mhd_bcc2") == 0 ||
-        variable.compare("rad_mhd_bcc") == 0 ||
-        variable.compare("rad_mhd_u_bcc") == 0 ||
-        variable.compare("rad_mhd_w_bcc") == 0) {
-      outvars.emplace_back("bcc2",1,&(pm->pmb_pack->pmhd->bcc0));
-    }
-    if (variable.compare("mhd_bcc3") == 0 ||
-        variable.compare("mhd_bcc") == 0 ||
-        variable.compare("mhd_u_bcc") == 0 ||
-        variable.compare("mhd_w_bcc") == 0 ||
-        variable.compare("rad_mhd_bcc3") == 0 ||
-        variable.compare("rad_mhd_bcc") == 0 ||
-        variable.compare("rad_mhd_u_bcc") == 0 ||
-        variable.compare("rad_mhd_w_bcc") == 0) {
-      outvars.emplace_back("bcc3",2,&(pm->pmb_pack->pmhd->bcc0));
-    }
-
-    // MHD temperature
-    if (variable.compare("mhd_t") == 0 ||
-        ((variable.compare("mhd_w") == 0 ||
-          variable.compare("mhd_w_bcc") == 0) && pm->pmb_pack->pdyngr !=nullptr)) {
-      outvars.emplace_back("temperature",0,&(pm->pmb_pack->pdyngr->temperature));
-    }
-
-    // hydro/mhd z-component of vorticity (useful in 2D)
-    if (variable.compare("hydro_wz") == 0 ||
-        variable.compare("mhd_wz") == 0) {
-      out_params.contains_derived = true;
-      out_params.n_derived += 1;
-      int i_derived = out_params.n_derived - 1;
-      outvars.emplace_back("vorz",i_derived,&(derived_var));
-    }
-
-    // hydro/mhd magnitude of vorticity (useful in 3D)
-    if (variable.compare("hydro_w2") == 0 ||
-        variable.compare("mhd_w2") == 0) {
-      out_params.contains_derived = true;
-      out_params.n_derived += 1;
-      int i_derived = out_params.n_derived - 1;
-      outvars.emplace_back("vor2",i_derived,&(derived_var));
-    }
-
-    // mhd z-component of current density (useful in 2D)
-    if (variable.compare("mhd_jz") == 0) {
-      out_params.contains_derived = true;
-      out_params.n_derived += 1;
-      int i_derived = out_params.n_derived - 1;
-      outvars.emplace_back("jz",i_derived,&(derived_var));
-    }
-
-    // mhd magnitude of current density (useful in 3D)
-    if (variable.compare("mhd_j2") == 0) {
-      out_params.contains_derived = true;
-      out_params.n_derived += 1;
-      int i_derived = out_params.n_derived - 1;
-      outvars.emplace_back("j2",i_derived,&(derived_var));
-    }
-
+    // ---- legacy if-chain for names not yet migrated into a module output table ----
+    int n_derived_before = out_params.n_derived;
     // Added by DBF --- check & update NOUTPUT_CHOICES
     // mhd magnitude of magnetic curvature
     if (variable.compare("mhd_curv") == 0) {
@@ -542,24 +230,9 @@ BaseTypeOutput::BaseTypeOutput(ParameterInput *pin, Mesh *pm, OutputParameters o
       outvars.emplace_back("curv_perp",i_derived,&(derived_var));
     }
 
-    // mhd magnitude of magnetic curvature
-    if (variable.compare("mhd_bmag") == 0) {
-      out_params.contains_derived = true;
-      out_params.n_derived += 1;
-      int i_derived = out_params.n_derived - 1;
-      outvars.emplace_back("bmag",i_derived,&(derived_var));
-    }
-
-    // mhd divergence of B
-    if (variable.compare("mhd_divb") == 0) {
-      out_params.contains_derived = true;
-      out_params.n_derived += 1;
-      int i_derived = out_params.n_derived - 1;
-      outvars.emplace_back("divb",i_derived,&(derived_var));
-    }
 
     // added by GNW --- contravariant components of magnetic field
-    if (out_params.variable.compare("mhd_jcon") == 0) {
+    if (variable.compare("mhd_jcon") == 0) {
       pm->pmb_pack->pmhd->SetSaveWBcc();
       out_params.contains_derived = true;
       out_params.n_derived += 4;
@@ -708,10 +381,15 @@ BaseTypeOutput::BaseTypeOutput(ParameterInput *pin, Mesh *pm, OutputParameters o
       outvars.emplace_back("r23_ff",moments_offset+8,&(derived_var));
       outvars.emplace_back("r33_ff",moments_offset+9,&(derived_var));
     }
+    // record legacy derived variables so ComputeDerivedOutputs() computes them
+    if (out_params.n_derived > n_derived_before) {
+      legacy_derived.emplace_back(variable, n_derived_before);
+    }
   }
 
   // particle density binned to mesh
   if (out_params.variable.compare("prtcl_d") == 0) {
+    legacy_derived.emplace_back(out_params.variable, out_params.n_derived);
     out_params.contains_derived = true;
     out_params.n_derived += 1;
     outvars.emplace_back("pdens",0,&(derived_var));
@@ -830,7 +508,7 @@ void BaseTypeOutput::LoadOutputData(Mesh *pm) {
 
   // Calculate derived variables, if required
   if (out_params.contains_derived) {
-    ComputeDerivedVariable(out_params.variable, pm);
+    ComputeDerivedOutputs(pm);
   }
 
   // Now copy data to host (outarray) over all variables and MeshBlocks

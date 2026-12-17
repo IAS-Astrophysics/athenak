@@ -167,7 +167,7 @@ void CoarsenedBinaryOutput::LoadOutputData(Mesh *pm) {
 
   // Calculate derived variables, if required
   if (out_params.contains_derived) {
-    ComputeDerivedVariable(out_params.variable, pm);
+    ComputeDerivedOutputs(pm);
   }
 
   // Now copy data to host (outarray) over all variables and MeshBlocks

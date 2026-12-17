@@ -1,0 +1,169 @@
+//========================================================================================
+// AthenaXXX astrophysical plasma code
+// Copyright(C) 2020 James M. Stone <jmstone@ias.edu> and the Athena code team
+// Licensed under the 3-clause BSD License (the "LICENSE")
+//========================================================================================
+//! \file output_vars.cpp
+//! \brief Shared infrastructure for table-driven output variables: the module registry,
+//! lookup, expansion of a VarSpec into outvars, and the post-steps that add dynamic or
+//! conditional fields (passive scalars, dynamical-GR adjustments). Module catalogs live
+//! in <module>_output.cpp; see outputs.hpp for the table format.
+
+#include <cstdio>   // snprintf
+#include <string>
+#include <vector>
+
+#include "athena.hpp"
+#include "mesh/mesh.hpp"
+#include "eos/eos.hpp"
+#include "hydro/hydro.hpp"
+#include "mhd/mhd.hpp"
+#include "dyn_grmhd/dyn_grmhd.hpp"
+#include "outputs.hpp"
+
+namespace {
+
+//----------------------------------------------------------------------------------------
+//! \fn IsIdeal
+//! \brief whether the EOS owning array 'a' is ideal. Raw pointers carry no module
+//! identity, so compare against the known fluid arrays.
+bool IsIdeal(const DvceArray5D<Real>* a, MeshBlockPack* p) {
+  if (p->phydro != nullptr && (a == &p->phydro->u0 || a == &p->phydro->w0)) {
+    return p->phydro->peos->eos_data.is_ideal;
+  }
+  if (p->pmhd != nullptr && (a == &p->pmhd->u0 || a == &p->pmhd->w0)) {
+    return p->pmhd->peos->eos_data.is_ideal;
+  }
+  return true;
+}
+
+//----------------------------------------------------------------------------------------
+//! \fn AppendScalars
+//! \brief passive scalars (dynamic count) added OUTSIDE the table. Conserved-type
+//! outputs get r_NN from u0; primitive-type outputs get s_NN from w0. Scalars are
+//! inserted directly after the last field already drawn from the same array (so for
+//! mhd_u_bcc they precede bcc1..3), or appended if there is none (e.g. hydro_u_s).
+//! Only entries at positions >= 'start' (i.e. added for this variable) are considered.
+void AppendScalars(std::vector<OutputVariableInfo>& outvars, std::size_t start,
+                   const std::string& var, MeshBlockPack* p) {
+  DvceArray5D<Real>* arr = nullptr;
+  const char* prefix = nullptr;
+  int nbase = 0, nscal = 0;
+  if (var == "hydro_u" || var == "hydro_u_s") {
+    arr = &p->phydro->u0; prefix = "r_";
+    nbase = p->phydro->nhydro; nscal = p->phydro->nscalars;
+  } else if (var == "hydro_w" || var == "hydro_w_s") {
+    arr = &p->phydro->w0; prefix = "s_";
+    nbase = p->phydro->nhydro; nscal = p->phydro->nscalars;
+  } else if (var == "mhd_u" || var == "mhd_u_s" || var == "mhd_u_bcc") {
+    arr = &p->pmhd->u0; prefix = "r_";
+    nbase = p->pmhd->nmhd; nscal = p->pmhd->nscalars;
+  } else if (var == "mhd_w" || var == "mhd_w_s" || var == "mhd_w_bcc") {
+    arr = &p->pmhd->w0; prefix = "s_";
+    nbase = p->pmhd->nmhd; nscal = p->pmhd->nscalars;
+  } else {
+    return;  // this variable carries no passive scalars
+  }
+
+  std::size_t pos = outvars.size();
+  for (std::size_t i = start; i < outvars.size(); ++i) {
+    if (outvars[i].data_ptr == arr) pos = i + 1;
+  }
+  std::vector<OutputVariableInfo> scalars;
+  for (int n = nbase; n < nbase + nscal; ++n) {
+    char number[3];
+    std::snprintf(number, sizeof(number), "%02d", (n - nbase)%100);
+    scalars.emplace_back(std::string(prefix) + number, n, arr);
+  }
+  outvars.insert(outvars.begin() + pos, scalars.begin(), scalars.end());
+}
+
+//----------------------------------------------------------------------------------------
+//! \fn ApplyDynGR
+//! \brief dynamical-GR adjustments applied OUTSIDE the table: rename eint->press, and
+//! append temperature for primitive-based MHD outputs. Only entries at positions
+//! >= 'start' (added for this variable) are touched. 'var' is the input-file name.
+void ApplyDynGR(std::vector<OutputVariableInfo>& outvars, std::size_t start,
+                const std::string& var, MeshBlockPack* p) {
+  if (p->pdyngr == nullptr) return;
+  for (std::size_t i = start; i < outvars.size(); ++i) {
+    if (outvars[i].label == "eint") outvars[i].label = "press";
+  }
+  if (var == "mhd_w" || var == "mhd_w_bcc" || var == "mhd_t") {
+    outvars.emplace_back("temperature", 0, &(p->pdyngr->temperature));
+  }
+}
+
+// --- registry: activeness tests ---
+bool HydroActive(MeshBlockPack* p) { return p->phydro != nullptr; }
+bool MhdActive(MeshBlockPack* p)   { return p->pmhd   != nullptr; }
+
+} // namespace
+
+//----------------------------------------------------------------------------------------
+//! \fn AllModuleTables
+//! \brief registry of every migrated module's output catalog.
+//! TO ADD A MODULE: write <module>_output.cpp with a builder, declare it in outputs.hpp,
+//! and add a row here.
+const std::vector<ModuleOutputTable>& AllModuleTables() {
+  static const std::vector<ModuleOutputTable> tables = {
+    { HydroDynamics,        HydroActive, HydroOutputVars },
+    { MagnetoHydroDynamics, MhdActive,   MhdOutputVars   },
+    // future: { SpaceTimeDynamics, Z4cActive, Z4cOutputVars }, ...
+  };
+  return tables;
+}
+
+//----------------------------------------------------------------------------------------
+//! \fn FindVarSpec
+//! \brief find 'name' among the catalogs of ACTIVE modules. Inactive modules are never
+//! built (their array pointers would be null). Returns true and fills 'out' if found.
+bool FindVarSpec(const std::string& name, MeshBlockPack* p, VarSpec& out) {
+  for (const auto& m : AllModuleTables()) {
+    if (!m.is_active(p)) continue;
+    for (auto& v : m.get_vars(p)) {
+      if (name == v.name) { out = v; return true; }
+    }
+  }
+  return false;
+}
+
+//----------------------------------------------------------------------------------------
+//! \fn BaseTypeOutput::BuildOutvars
+//! \brief expand one VarSpec's fixed fields into outvars and register derived kernels.
+//! Derived groups are assigned consecutive slots of derived_var after any already used
+//! by this output (e.g. by the first variable of a 2D PDF).
+void BaseTypeOutput::BuildOutvars(const VarSpec& spec, Mesh *pm) {
+  MeshBlockPack* p = pm->pmb_pack;
+  for (const auto& g : spec.groups) {
+    if (g.on_select != nullptr) g.on_select(pm);
+    if (g.compute != nullptr) {
+      int base = out_params.n_derived;
+      for (const auto& f : g.fields) {
+        outvars.emplace_back(f.label, base + f.index, &derived_var);
+      }
+      derived_kernels.push_back({g.compute, base});
+      out_params.n_derived += static_cast<int>(g.fields.size());
+      out_params.contains_derived = true;
+    } else {
+      for (const auto& f : g.fields) {
+        if (f.rule == FieldRule::IfIdealEos && !IsIdeal(g.array, p)) continue;
+        outvars.emplace_back(f.label, f.index, g.array);
+      }
+    }
+  }
+}
+
+//----------------------------------------------------------------------------------------
+//! \fn BaseTypeOutput::AddTableVariable
+//! \brief table lookup + fixed fields + post-steps for one requested variable.
+bool BaseTypeOutput::AddTableVariable(const std::string& table_name,
+                                      const std::string& variable, Mesh *pm) {
+  VarSpec spec;
+  if (!FindVarSpec(table_name, pm->pmb_pack, spec)) return false;
+  std::size_t start = outvars.size();
+  BuildOutvars(spec, pm);                                    // fixed fields
+  AppendScalars(outvars, start, table_name, pm->pmb_pack);   // passive scalars
+  ApplyDynGR(outvars, start, variable, pm->pmb_pack);        // eint->press, temperature
+  return true;
+}

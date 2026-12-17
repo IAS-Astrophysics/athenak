@@ -160,14 +160,9 @@ PDFOutput::PDFOutput(ParameterInput *pin, Mesh *pm, OutputParameters op) :
 //  appropriate LoadXXXData() function for that physics
 
 void PDFOutput::LoadOutputData(Mesh *pm) {
-  // Calculate derived variables, if required
-  // if out_params.variable or out_params.variable_2 not a derived
-  // then ComputeDerivedVariable does nothing, so this should be fine
-  // although maybe not optimal -- should probably have a way to
-  // know beforehand which needs to be computed
+  // Calculate derived variables (for both variable and variable_2), if required
   if (out_params.contains_derived) {
-    ComputeDerivedVariable(out_params.variable, pm);
-    ComputeDerivedVariable(out_params.variable_2, pm);
+    ComputeDerivedOutputs(pm);
   }
 
   // Pointer for initial determination
