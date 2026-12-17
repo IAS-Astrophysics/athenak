@@ -85,7 +85,7 @@ FastFlow::FastFlow(MeshBlockPack *pmbp, ParameterInput *pin, int n):
   }
 
   // Convergence parameters
-  hmean_max = pin->GetOrAddReal("fastflow", "hmean_max_" + n_str, 100.);
+  hmean_max = pin->GetOrAddReal("fastflow", "hmean_tol_" + n_str, 100.);
   mass_tol = pin->GetOrAddReal("fastflow", "mass_tol_" + n_str, 1e-3);
   spec_tol = pin->GetOrAddReal("fastflow", "spec_tol_" + n_str, 1e-5);
   hrms_tol = pin->GetOrAddReal("fastflow", "hrms_tol_" + n_str, 1e-1);
@@ -189,6 +189,18 @@ FastFlow::FastFlow(MeshBlockPack *pmbp, ParameterInput *pin, int n):
                                             "wait_until_punc_are_close_" + n_str, 0);
   use_puncture_massweighted_center = pin->GetOrAddBoolean("fastflow",
                                      "use_puncture_massweighted_center_" + n_str, 0);
+
+  if (use_puncture >= 0 || wait_until_punc_are_close ||
+      use_puncture_massweighted_center) {
+    const int nco = HorizonFinder::NumTrackers(pin);
+    if (npunct < 1 || npunct > nco) {
+      std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
+                << std::endl << "fastflow/npunct = " << npunct
+                << " must be between 1 and the number of compact object trackers ("
+                << nco << ")" << std::endl;
+      exit(EXIT_FAILURE);
+    }
+  }
 
   // Timer
   start_time = pin->GetOrAddReal("fastflow", "start_time_" + n_str,
@@ -1800,6 +1812,11 @@ bool FastFlow::PuncAreClose() {
 
 FastFlowFinder::FastFlowFinder(MeshBlockPack *pmbp, ParameterInput *pin): pmbp(pmbp) {
   int nh = pin->GetOrAddInteger("fastflow", "num_horizons", 0);
+  if (nh < 1) {
+    std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__ << std::endl
+              << "horizon_finder = fastflow needs fastflow/num_horizons > 0" << std::endl;
+    exit(EXIT_FAILURE);
+  }
   for (int n = 0; n < nh; ++n) {
     pff.push_back(std::make_unique<FastFlow>(pmbp, pin, n));
   }

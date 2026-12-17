@@ -31,28 +31,33 @@
 #include "coordinates/adm.hpp"
 #include "utils/cart_grid.hpp"
 
+int HorizonFinder::NumTrackers(ParameterInput *pin) {
+  int nco = 0;
+  while (pin->DoesParameterExist("z4c", "co_" + std::to_string(nco) + "_type")) ++nco;
+  return nco;
+}
+
+std::string HorizonFinder::Type(ParameterInput *pin) {
+  if (!pin->DoesBlockExist("z4c")) return "none";
+  const bool legacy = pin->DoesParameterExist("fastflow", "num_horizons") &&
+                      pin->GetInteger("fastflow", "num_horizons") > 0;
+  std::string type = pin->GetOrAddString("z4c", "horizon_finder",
+                                         legacy ? "fastflow" : "none");
+  if (type != "none" && type != "fastflow" && type != "bhahaha") {
+    std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__ << std::endl
+              << "Unknown horizon_finder '" << type
+              << "', choose none, fastflow or bhahaha" << std::endl;
+    std::exit(EXIT_FAILURE);
+  }
+  return type;
+}
+
 std::unique_ptr<HorizonFinder> HorizonFinder::Create(MeshBlockPack *pmbp,
                                                      ParameterInput *pin) {
-  std::string type = pin->GetOrAddString("z4c", "horizon_finder", "none");
-  if (type == "none") return nullptr;
+  std::string type = Type(pin);
   if (type == "fastflow") return std::make_unique<FastFlowFinder>(pmbp, pin);
-  if (type == "bhahaha") {
-    auto phf = std::make_unique<BHAHAHorizonFinder>(pmbp, pin);
-    int n = phf->NumHorizons();
-    int nco = 0;
-    while (pin->DoesParameterExist("z4c", "co_" + std::to_string(nco) + "_type")) ++nco;
-    if (!(n == nco || (nco == 2 && n == 3))) {
-      std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
-                << std::endl << "bah_num_horizons = " << n << " is incompatible with "
-                << nco << " compact object trackers" << std::endl;
-      std::exit(EXIT_FAILURE);
-    }
-    return phf;
-  }
-  std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__ << std::endl
-            << "Unknown horizon_finder '" << type
-            << "', choose none, fastflow or bhahaha" << std::endl;
-  std::exit(EXIT_FAILURE);
+  if (type == "bhahaha") return std::make_unique<BHAHAHorizonFinder>(pmbp, pin);
+  return nullptr;
 }
 
 namespace z4c {

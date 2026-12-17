@@ -224,7 +224,9 @@ class FastFlowFinder : public HorizonFinder {
   bool Found(int h) const override { return pff[h]->ah_found; }
   const Real *Center(int h) const override { return pff[h]->center; }
   Real MinRadius(int h) const override { return pff[h]->rr_min; }
-  Real Mass(int h) const override { return pff[h]->ah_prop[FastFlow::hmass]; }
+  Real IrreducibleMass(int h) const override {
+    return pff[h]->ah_prop[FastFlow::hmass_irr];
+  }
   const Real *Spin(int h) const override { return &pff[h]->ah_prop[FastFlow::hSx]; }
 
  private:

@@ -30,7 +30,7 @@ class BHAHAHorizonFinder : public HorizonFinder {
   bool Found(int h) const override { return found_[h] != 0; }
   const Real *Center(int h) const override { return center_[h].data(); }
   Real MinRadius(int h) const override { return min_radius_[h]; }
-  Real Mass(int h) const override { return mass_[h]; }
+  Real IrreducibleMass(int h) const override { return mass_[h]; }
   const Real *Spin(int h) const override { return spin_[h].data(); }
 
   // Main entry point: find all active horizons at current timestep
@@ -46,6 +46,7 @@ class BHAHAHorizonFinder : public HorizonFinder {
   // Initialization
   void LoadParameters();
   void checkMultigridResolutionInputs();
+  void checkHorizonIndices();
   void initializePersistentState();
 
   // Persistence: set the search center from the trackers if no horizon history exists,
@@ -68,6 +69,7 @@ class BHAHAHorizonFinder : public HorizonFinder {
   void gatherMetricData(int h, size_t pts);
 
   // Core solver & cleanup
+  void solveHorizons(const std::vector<int> &todo);
   void SolveHorizon(int h);
 
   // AthenaK handles

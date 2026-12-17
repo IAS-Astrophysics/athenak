@@ -45,6 +45,7 @@ BHAHAHorizonFinder::BHAHAHorizonFinder(MeshBlockPack *pmbp, ParameterInput *pin)
   : pmbp_(pmbp), pin_(pin) {
   LoadParameters();
   checkMultigridResolutionInputs();
+  checkHorizonIndices();
   mkdir("horizon", 0775);
 
   bah_horizon_active_.assign(max_num_horizons_, 1);
@@ -91,10 +92,6 @@ BHAHAHorizonFinder::BHAHAHorizonFinder(MeshBlockPack *pmbp, ParameterInput *pin)
   }
 
   if (bah_BBH_mode_enable_) {
-    if (max_num_horizons_ != 3) {
-      std::cerr << "BBH mode requires 3 horizons" << std::endl;
-      abort();
-    }
     // common horizon not active at initial time
     bah_horizon_active_[bah_BBH_mode_common_horizon_idx_] = 0;
   }
@@ -115,9 +112,21 @@ void BHAHAHorizonFinder::LoadParameters() {
   interp_half_width_ = pin_->GetOrAddInteger("bhahaha", "bah_interp_half_width", 0);
   verbosity_ = pin_->GetOrAddInteger("bhahaha", "bah_verbosity", 0);
   max_num_horizons_ = pin_->GetOrAddInteger("bhahaha", "bah_num_horizons", 1);
+  if (max_num_horizons_ < 1) {
+    std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__ << std::endl
+              << "bah_num_horizons must be at least 1" << std::endl;
+    std::exit(EXIT_FAILURE);
+  }
 
   bah_num_resolutions_multigrid_ =
       pin_->GetOrAddInteger("bhahaha", "bah_num_resolutions_multigrid", 1);
+  if (bah_num_resolutions_multigrid_ < 1 ||
+      bah_num_resolutions_multigrid_ > MAX_RESOLUTIONS) {
+    std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__ << std::endl
+              << "bah_num_resolutions_multigrid must be between 1 and " << MAX_RESOLUTIONS
+              << std::endl;
+    std::exit(EXIT_FAILURE);
+  }
   bah_Ntheta_array_multigrid_.resize(bah_num_resolutions_multigrid_);
   bah_Nphi_array_multigrid_.resize(bah_num_resolutions_multigrid_);
   Nr_interp_  = pin_->GetOrAddInteger("bhahaha", "bah_Nr_interp", 48);
@@ -131,10 +140,8 @@ void BHAHAHorizonFinder::LoadParameters() {
         "bah_Nphi_array_multigrid_"+std::to_string(i), Nphi_);
   }
   // BHaHAHA expects the input data at the resolution of the finest multigrid level
-  if (bah_num_resolutions_multigrid_ > 0) {
-    Ntheta_ = bah_Ntheta_array_multigrid_[bah_num_resolutions_multigrid_ - 1];
-    Nphi_   = bah_Nphi_array_multigrid_[bah_num_resolutions_multigrid_ - 1];
-  }
+  Ntheta_ = bah_Ntheta_array_multigrid_.back();
+  Nphi_   = bah_Nphi_array_multigrid_.back();
   bah_BBH_mode_enable_ = pin_->GetOrAddBoolean("bhahaha", "bah_BBH_mode_enable", false);
   bah_BBH_mode_inspiral_BH_idxs_[0] =
       pin_->GetOrAddInteger("bhahaha", "bah_BBH_mode_inspiral_BH_idxs_0", 0);
@@ -150,14 +157,49 @@ void BHAHAHorizonFinder::LoadParameters() {
 }
 
 void BHAHAHorizonFinder::checkMultigridResolutionInputs() {
-  if (bah_num_resolutions_multigrid_ <= 0) {
-    std::cerr << "Invalid multigrid level count" << std::endl;
-    abort();
+  if (Nr_interp_ < 4 + 2*BHAHAHA_NGHOSTS) {
+    std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__ << std::endl
+              << "bah_Nr_interp = " << Nr_interp_ << " must be at least "
+              << 4 + 2*BHAHAHA_NGHOSTS << std::endl;
+    std::exit(EXIT_FAILURE);
   }
   for (int i = 0; i < bah_num_resolutions_multigrid_; ++i) {
-    if (bah_Ntheta_array_multigrid_[i] <= 0 || bah_Nphi_array_multigrid_[i] <= 0) {
-      std::cerr << "Invalid multigrid resolution at level " << i << std::endl;
-      abort();
+    const int nth = bah_Ntheta_array_multigrid_[i];
+    const int nph = bah_Nphi_array_multigrid_[i];
+    if (nth <= 0 || nph <= 0 || nth > Ntheta_ || nph > Nphi_ || nph % 2 != 0) {
+      std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
+                << std::endl << "Invalid multigrid level " << i << ": Ntheta = " << nth
+                << ", Nphi = " << nph << ". Both must be positive and not exceed the last"
+                << " level, and Nphi must be even" << std::endl;
+      std::exit(EXIT_FAILURE);
+    }
+  }
+}
+
+void BHAHAHorizonFinder::checkHorizonIndices() {
+  const int nh = max_num_horizons_;
+  const int nco = NumTrackers(pin_);
+  const int com = bah_BBH_mode_common_horizon_idx_;
+  if (bah_BBH_mode_enable_) {
+    const int bh1 = bah_BBH_mode_inspiral_BH_idxs_[0];
+    const int bh2 = bah_BBH_mode_inspiral_BH_idxs_[1];
+    auto valid = [nh](int i) { return i >= 0 && i < nh; };
+    if (nh != 3 || !valid(bh1) || !valid(bh2) || !valid(com) ||
+        bh1 == bh2 || bh1 == com || bh2 == com) {
+      std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
+                << std::endl << "BBH mode needs bah_num_horizons = 3 and three different "
+                << "horizon indices between 0 and 2" << std::endl;
+      std::exit(EXIT_FAILURE);
+    }
+  }
+  for (int h = 0; h < nh; ++h) {
+    if (bah_BBH_mode_enable_ && h == com) continue;
+    if (h >= nco) {
+      std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
+                << std::endl << "Horizon " << h << " has no compact object tracker ("
+                << nco << " defined). A common horizon needs bah_BBH_mode_enable = true"
+                << std::endl;
+      std::exit(EXIT_FAILURE);
     }
   }
 }
@@ -181,16 +223,29 @@ void BHAHAHorizonFinder::FindHorizons() {
     if (!bah_horizon_active_[h]) found_[h] = 0;
   }
 
+  std::vector<int> todo = bah_horizon_active_;
+  std::vector<int> had_history(max_num_horizons_, 0);
   for (int h = 0; h < max_num_horizons_; ++h) {
-    if (!bah_horizon_active_[h]) continue;
-    InterpolateMetricData(h);
+    had_history[h] = todo[h] && !params_data_[h].use_fixed_radius_guess_on_full_sphere;
+  }
+  solveHorizons(todo);
+
+  for (int h = 0; h < max_num_horizons_; ++h) {
+    todo[h] = had_history[h] && !found_[h];
+    if (todo[h]) readPersistentData(h);
+  }
+  solveHorizons(todo);
+}
+
+void BHAHAHorizonFinder::solveHorizons(const std::vector<int> &todo) {
+  for (int h = 0; h < max_num_horizons_; ++h) {
+    if (todo[h]) InterpolateMetricData(h);
   }
   for (int h = 0; h < max_num_horizons_; ++h) {
-    if (!bah_horizon_active_[h]) continue;
-    if (global_variable::my_rank == rootRank(h)) SolveHorizon(h);
+    if (todo[h] && global_variable::my_rank == rootRank(h)) SolveHorizon(h);
   }
   for (int h = 0; h < max_num_horizons_; ++h) {
-    if (!bah_horizon_active_[h]) continue;
+    if (!todo[h]) continue;
     broadcastHorizonState(h);
     if (verbosity_ > 0 && global_variable::my_rank == rootRank(h)) {
       std::cout << "BHaHAHA horizon " << h << " timing [s]: interpolation "

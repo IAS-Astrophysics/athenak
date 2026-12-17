@@ -212,7 +212,7 @@ void Coordinates::UpdateExcisionMasks() {
       hcenter.h_view(h,1) = phf->Center(h)[1]; // center y-coord.
       hcenter.h_view(h,2) = phf->Center(h)[2]; // center z-coord.
       hradius.h_view(h,0) = phf->MinRadius(h); // minimum radius
-      hfound.h_view(h,0) = phf->Found(h); // found/not found
+      hfound.h_view(h,0) = phf->Found(h) && phf->MinRadius(h) > 0.0;
     }
 
     // sync to device
