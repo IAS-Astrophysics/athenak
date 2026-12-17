@@ -24,8 +24,6 @@
 #include "mhd/mhd.hpp"
 #include "dyn_grmhd/dyn_grmhd.hpp"
 #include "srcterms/srcterms.hpp"
-#include "srcterms/turb_driver.hpp"
-#include "gravity/gravity.hpp"
 #include "outputs.hpp"
 
 #if MPI_PARALLEL_ENABLED
@@ -107,31 +105,11 @@ BaseTypeOutput::BaseTypeOutput(ParameterInput *pin, Mesh *pm, OutputParameters o
       MeshBlockPack *pmbp = pm->pmb_pack;
       const std::string &blk = out_params.block_name;
       auto starts = [&variable](const char *pre) {return variable.rfind(pre, 0) == 0;};
-      if (variable == "turb_force") {
-        RequirePhysics(pmbp->pturb != nullptr, variable, blk, "turbulence driver",
-                       "a <turb_driving> block");
-      }
-      if (variable == "grav_phi") {
-        RequirePhysics(pmbp->pgrav != nullptr, variable, blk, "Gravity",
-                       "a <gravity> block");
-      }
       if (starts("prtcl_")) {
         RequirePhysics(pmbp->ppart != nullptr, variable, blk, "Particles",
                        "a <particles> block");
       }
     }
-    // turbulent forcing
-    if (variable.compare("turb_force") == 0) {
-      outvars.emplace_back("force1",0,&(pm->pmb_pack->pturb->force));
-      outvars.emplace_back("force2",1,&(pm->pmb_pack->pturb->force));
-      outvars.emplace_back("force3",2,&(pm->pmb_pack->pturb->force));
-    }
-
-    // gravity potential
-    if (variable.compare("grav_phi") == 0) {
-      outvars.emplace_back("grav_phi",0,&(pm->pmb_pack->pgrav->phi));
-    }
-
     // record legacy derived variables so ComputeDerivedOutputs() computes them
     if (out_params.n_derived > n_derived_before) {
       legacy_derived.emplace_back(variable, n_derived_before);

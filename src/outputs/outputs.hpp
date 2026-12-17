@@ -201,6 +201,8 @@ std::vector<VarSpec> RadOutputVars(MeshBlockPack* pmbp);
 std::vector<VarSpec> AdmOutputVars(MeshBlockPack* pmbp);
 std::vector<VarSpec> Z4cOutputVars(MeshBlockPack* pmbp);
 std::vector<VarSpec> DynGROutputVars(MeshBlockPack* pmbp);
+std::vector<VarSpec> GravOutputVars(MeshBlockPack* pmbp);
+std::vector<VarSpec> TurbOutputVars(MeshBlockPack* pmbp);
 
 // Helper for tables: derived-group fields <prefix>1..<prefix>n in local slots 0..n-1
 std::vector<FieldSpec> NumberedFields(const std::string& prefix, int n);
