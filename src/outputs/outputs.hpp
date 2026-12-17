@@ -119,7 +119,7 @@ class ParameterInput;
 // it emits.
 // The tables hold only fixed, statically-known fields; dynamic or conditional extras
 // (passive scalars, dynamical-GR eint->press and temperature) are added by post-steps
-// in output_vars.cpp.
+// in output_vars/output_vars.cpp.
 //
 // Table format reference:
 //   { "name", { group, group, ... } }                       -- one VarSpec
@@ -206,7 +206,7 @@ std::vector<VarSpec> ParticleOutputVars(MeshBlockPack* pmbp);
 // Helper for tables: derived-group fields <prefix>1..<prefix>n in local slots 0..n-1
 std::vector<FieldSpec> NumberedFields(const std::string& prefix, int n);
 
-// Registry and lookup (defined in output_vars.cpp)
+// Registry and lookup (defined in output_vars/output_vars.cpp)
 const std::vector<ModuleOutputTable>& AllModuleTables();
 // find 'name' in any module's table; also returns the owning module's registry row
 bool FindVarSpec(const std::string& name, MeshBlockPack* pmbp, VarSpec& out,

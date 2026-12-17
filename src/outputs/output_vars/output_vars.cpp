@@ -7,7 +7,7 @@
 //! \brief Shared infrastructure for table-driven output variables: the module registry,
 //! lookup, expansion of a VarSpec into outvars, and the post-steps that add dynamic or
 //! conditional fields (passive scalars, dynamical-GR adjustments). Module catalogs live
-//! in output_vars/<module>_output.cpp; see outputs.hpp for the table format.
+//! in <module>_output.cpp in this directory; see outputs.hpp for the table format.
 
 #include <cstdio>   // snprintf
 #include <cstdlib>  // exit
@@ -21,7 +21,7 @@
 #include "hydro/hydro.hpp"
 #include "mhd/mhd.hpp"
 #include "dyn_grmhd/dyn_grmhd.hpp"
-#include "outputs.hpp"
+#include "outputs/outputs.hpp"
 
 namespace {
 

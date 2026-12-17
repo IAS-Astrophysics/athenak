@@ -115,7 +115,7 @@ add_executable(
         outputs/io_wrapper.cpp
         outputs/outputs.cpp
         outputs/basetype_output.cpp
-        outputs/output_vars.cpp
+        outputs/output_vars/output_vars.cpp
         outputs/output_vars/hydro_output.cpp
         outputs/output_vars/mhd_output.cpp
         outputs/output_vars/rad_output.cpp
