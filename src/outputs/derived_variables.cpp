@@ -321,32 +321,6 @@ void BaseTypeOutput::ComputeDerivedVariable(std::string name, Mesh *pm) {
   }
 
 
-  // Particle density binned to mesh.
-  if (name.compare("prtcl_d") == 0) {
-    Kokkos::realloc(derived_var, nmb_alloc, 1, n3, n2, n1);
-    auto pdens = derived_var;
-    auto pr = pm->pmb_pack->ppart->prtcl_rdata;
-    auto pi = pm->pmb_pack->ppart->prtcl_idata;
-    int &npart = pm->nprtcl_thisrank;
-    int gids = pm->pmb_pack->gids;
-
-    par_for("pdens0", DevExeSpace(), 0, (nmb-1), ks, ke, js, je, is, ie,
-    KOKKOS_LAMBDA(int m, int k, int j, int i) {
-      pdens(m,0,k,j,i) = 0.0;
-    });
-
-    par_for("pdens", DevExeSpace(), 0, (npart-1),
-    KOKKOS_LAMBDA(const int p) {
-      int m = pi(PGID,p) - gids;
-      int ip = (pr(IPX,p) - size.d_view(m).x1min)/size.d_view(m).dx1 + is;
-      int jp = (pr(IPY,p) - size.d_view(m).x2min)/size.d_view(m).dx2 + js;
-      int kp = ks;
-      if (three_d) {
-        kp = (pr(IPZ,p) - size.d_view(m).x3min)/size.d_view(m).dx3 + ks;
-      }
-      pdens(m,0,kp,jp,ip) += 1.0;
-    });
-  }
   i_dv = i_dv % n_dv; // reset derived variable index
 }
 
@@ -1363,6 +1337,38 @@ void ComputeRadFluid(DvceArray5D<Real> &dv, int base_slot, Mesh *pm) {
 }
 void ComputeRadCoordFluid(DvceArray5D<Real> &dv, int base_slot, Mesh *pm) {
   ComputeRadMoments(dv, base_slot, base_slot+10, pm);
+}
+
+//----------------------------------------------------------------------------------------
+// particle density: number of particles in each cell (active zones only)
+void ComputePrtclDens(DvceArray5D<Real> &dv, int n, Mesh *pm) {
+  int nmb = pm->pmb_pack->nmb_thispack;
+  auto &indcs = pm->mb_indcs;
+  int is = indcs.is, ie = indcs.ie, js = indcs.js, je = indcs.je;
+  int ks = indcs.ks, ke = indcs.ke;
+  auto &size = pm->pmb_pack->pmb->mb_size;
+  bool three_d = pm->three_d;
+  auto pr = pm->pmb_pack->ppart->prtcl_rdata;
+  auto pi = pm->pmb_pack->ppart->prtcl_idata;
+  int npart = pm->nprtcl_thisrank;
+  int gids = pm->pmb_pack->gids;
+
+  par_for("pdens0", DevExeSpace(), 0, (nmb-1), ks, ke, js, je, is, ie,
+  KOKKOS_LAMBDA(int m, int k, int j, int i) {
+    dv(m,n,k,j,i) = 0.0;
+  });
+
+  par_for("pdens", DevExeSpace(), 0, (npart-1),
+  KOKKOS_LAMBDA(const int p) {
+    int m = pi(PGID,p) - gids;
+    int ip = (pr(IPX,p) - size.d_view(m).x1min)/size.d_view(m).dx1 + is;
+    int jp = (pr(IPY,p) - size.d_view(m).x2min)/size.d_view(m).dx2 + js;
+    int kp = ks;
+    if (three_d) {
+      kp = (pr(IPZ,p) - size.d_view(m).x3min)/size.d_view(m).dx3 + ks;
+    }
+    dv(m,n,kp,jp,ip) += 1.0;
+  });
 }
 
 //----------------------------------------------------------------------------------------

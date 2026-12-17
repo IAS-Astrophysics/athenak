@@ -124,6 +124,7 @@ add_executable(
         outputs/dyngr_output.cpp
         outputs/grav_output.cpp
         outputs/turb_output.cpp
+        outputs/particle_output.cpp
         outputs/cartgrid.cpp
         outputs/derived_variables.cpp
         outputs/binary.cpp

@@ -30,24 +30,6 @@
 #include <mpi.h>
 #endif
 
-namespace {
-//----------------------------------------------------------------------------------------
-//! \fn RequirePhysics
-//! \brief exit with an error if a physics module needed by an output variable that is not
-//! yet in a module output table has not been constructed. (Table-driven variables are
-//! checked in BaseTypeOutput::AddTableVariable.)
-void RequirePhysics(bool present, const std::string &variable, const std::string &block,
-                    const char *module, const char *hint) {
-  if (present) return;
-  std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__ << std::endl
-            << "Output of " << module << " variable '" << variable
-            << "' requested in <output> block '" << block << "' but no " << module
-            << " object has been constructed." << std::endl
-            << "Input file is likely missing " << hint << std::endl;
-  std::exit(EXIT_FAILURE);
-}
-} // namespace
-
 //----------------------------------------------------------------------------------------
 // BaseTypeOutput base class constructor
 // Creates vector of output variable data
@@ -97,31 +79,12 @@ BaseTypeOutput::BaseTypeOutput(ParameterInput *pin, Mesh *pm, OutputParameters o
     // rad_output.cpp, ...)
     if (AddTableVariable(variable, pm)) {continue;}
 
-    // ---- legacy if-chain for names not yet migrated into a module output table ----
-    int n_derived_before = out_params.n_derived;
-
-    // physics checks for names not yet migrated into a module output table
-    {
-      MeshBlockPack *pmbp = pm->pmb_pack;
-      const std::string &blk = out_params.block_name;
-      auto starts = [&variable](const char *pre) {return variable.rfind(pre, 0) == 0;};
-      if (starts("prtcl_")) {
-        RequirePhysics(pmbp->ppart != nullptr, variable, blk, "Particles",
-                       "a <particles> block");
-      }
-    }
-    // record legacy derived variables so ComputeDerivedOutputs() computes them
-    if (out_params.n_derived > n_derived_before) {
-      legacy_derived.emplace_back(variable, n_derived_before);
-    }
-  }
-
-  // particle density binned to mesh
-  if (out_params.variable.compare("prtcl_d") == 0) {
-    legacy_derived.emplace_back(out_params.variable, out_params.n_derived);
-    out_params.contains_derived = true;
-    out_params.n_derived += 1;
-    outvars.emplace_back("pdens",0,&(derived_var));
+    // every valid choice (var_choice[]) must have an entry in some module's table
+    std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__ << std::endl
+              << "Output variable '" << variable << "' requested in <output> block '"
+              << out_params.block_name << "' is a valid choice but has no entry in any "
+              << "module output table" << std::endl;
+    std::exit(EXIT_FAILURE);
   }
 
   // initialize vector containing number of output MBs per rank

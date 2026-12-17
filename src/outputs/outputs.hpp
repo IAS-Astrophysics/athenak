@@ -203,6 +203,7 @@ std::vector<VarSpec> Z4cOutputVars(MeshBlockPack* pmbp);
 std::vector<VarSpec> DynGROutputVars(MeshBlockPack* pmbp);
 std::vector<VarSpec> GravOutputVars(MeshBlockPack* pmbp);
 std::vector<VarSpec> TurbOutputVars(MeshBlockPack* pmbp);
+std::vector<VarSpec> ParticleOutputVars(MeshBlockPack* pmbp);
 
 // Helper for tables: derived-group fields <prefix>1..<prefix>n in local slots 0..n-1
 std::vector<FieldSpec> NumberedFields(const std::string& prefix, int n);
@@ -233,6 +234,7 @@ void ComputeMhdDynamoKs(DvceArray5D<Real>& dv, int base_slot, Mesh* pm);
 void ComputeRadCoord(DvceArray5D<Real>& dv, int base_slot, Mesh* pm);
 void ComputeRadFluid(DvceArray5D<Real>& dv, int base_slot, Mesh* pm);
 void ComputeRadCoordFluid(DvceArray5D<Real>& dv, int base_slot, Mesh* pm);
+void ComputePrtclDens(DvceArray5D<Real>& dv, int base_slot, Mesh* pm);
 
 //----------------------------------------------------------------------------------------
 //! \struct OutputParameters

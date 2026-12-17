@@ -117,6 +117,7 @@ bool Z4cActive(MeshBlockPack* p)   { return p->pz4c   != nullptr; }
 bool TmunuActive(MeshBlockPack* p) { return p->ptmunu != nullptr; }
 bool GravActive(MeshBlockPack* p)  { return p->pgrav  != nullptr; }
 bool TurbActive(MeshBlockPack* p)  { return p->pturb  != nullptr; }
+bool PartActive(MeshBlockPack* p)  { return p->ppart  != nullptr; }
 
 } // namespace
 
@@ -146,6 +147,7 @@ const std::vector<ModuleOutputTable>& AllModuleTables() {
       TmunuActive, DynGROutputVars },
     { "Gravity", "<gravity>", GravActive, GravOutputVars },
     { "turbulence driver", "<turb_driving>", TurbActive, TurbOutputVars },
+    { "Particles", "<particles>", PartActive, ParticleOutputVars },
   };
   return tables;
 }
