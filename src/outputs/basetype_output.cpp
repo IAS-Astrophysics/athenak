@@ -23,7 +23,6 @@
 #include "hydro/hydro.hpp"
 #include "mhd/mhd.hpp"
 #include "dyn_grmhd/dyn_grmhd.hpp"
-#include "z4c/tmunu.hpp"
 #include "srcterms/srcterms.hpp"
 #include "srcterms/turb_driver.hpp"
 #include "gravity/gravity.hpp"
@@ -116,10 +115,6 @@ BaseTypeOutput::BaseTypeOutput(ParameterInput *pin, Mesh *pm, OutputParameters o
         RequirePhysics(pmbp->pgrav != nullptr, variable, blk, "Gravity",
                        "a <gravity> block");
       }
-      if (variable == "tmunu" || starts("tmunu_")) {
-        RequirePhysics(pmbp->ptmunu != nullptr, variable, blk, "Tmunu",
-                       "an <adm> or <z4c> block together with a <hydro> or <mhd> block");
-      }
       if (starts("prtcl_")) {
         RequirePhysics(pmbp->ppart != nullptr, variable, blk, "Particles",
                        "a <particles> block");
@@ -135,14 +130,6 @@ BaseTypeOutput::BaseTypeOutput(ParameterInput *pin, Mesh *pm, OutputParameters o
     // gravity potential
     if (variable.compare("grav_phi") == 0) {
       outvars.emplace_back("grav_phi",0,&(pm->pmb_pack->pgrav->phi));
-    }
-
-    // mat z4c variables
-    for (int v = 0; v < Tmunu::N_Tmunu; ++v) {
-      if (variable.compare("tmunu") == 0 ||
-          variable.compare(Tmunu::Tmunu_names[v]) == 0) {
-        outvars.emplace_back(Tmunu::Tmunu_names[v], v, &(pm->pmb_pack->ptmunu->u_tmunu));
-      }
     }
 
     // record legacy derived variables so ComputeDerivedOutputs() computes them

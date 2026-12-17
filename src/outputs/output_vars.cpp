@@ -114,6 +114,7 @@ bool MhdActive(MeshBlockPack* p)   { return p->pmhd   != nullptr; }
 bool RadActive(MeshBlockPack* p)   { return p->prad   != nullptr; }
 bool AdmActive(MeshBlockPack* p)   { return p->padm   != nullptr; }
 bool Z4cActive(MeshBlockPack* p)   { return p->pz4c   != nullptr; }
+bool TmunuActive(MeshBlockPack* p) { return p->ptmunu != nullptr; }
 
 } // namespace
 
@@ -139,6 +140,8 @@ const std::vector<ModuleOutputTable>& AllModuleTables() {
     { "Radiation", "<radiation>", RadActive, RadOutputVars },
     { "ADM", "<adm> or <z4c>", AdmActive, AdmOutputVars },
     { "Z4c", "<z4c>", Z4cActive, Z4cOutputVars },
+    { "Tmunu", "<z4c> or <adm> block together with an <mhd>",
+      TmunuActive, DynGROutputVars },
   };
   return tables;
 }

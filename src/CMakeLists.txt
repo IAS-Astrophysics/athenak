@@ -121,6 +121,7 @@ add_executable(
         outputs/rad_output.cpp
         outputs/adm_output.cpp
         outputs/z4c_output.cpp
+        outputs/dyngr_output.cpp
         outputs/cartgrid.cpp
         outputs/derived_variables.cpp
         outputs/binary.cpp
