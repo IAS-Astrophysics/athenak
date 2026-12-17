@@ -14,6 +14,7 @@
 #include <iostream>
 #include <cstddef>
 #include <string>
+#include <type_traits>
 
 #include <Kokkos_Core.hpp>
 
@@ -161,12 +162,36 @@ void EOSCompOSE<LogPolicy>::ReadTableFromFile(std::string fname) {
 
     { // Read Q7-> log(e)
       Real * table_Q7 = table["Q7"];
-      for (size_t in=0; in<m_nn; ++in) {
-        for (size_t iy=0; iy<m_ny; ++iy) {
-          for (size_t it=0; it<m_nt; ++it) {
-            size_t iflat = it + m_nt*(iy + m_ny*in);
-            Real e_current = mb*(table_Q7[iflat] + 1)*exp2_(host_log_nb(in));
-            host_table(ECLOGE,in,iy,it) = log2_(e_current);
+      size_t const npts = m_nn*m_ny*m_nt;
+      if constexpr (std::is_same_v<LogPolicy, NQTLogs>) {
+        // Tabulate the per-baryon excess over m_mn_eff, which is just below the
+        // lowest e/n of the table, with at least 1e-4 m_n of margin
+        Real eps_min = table_Q7[0];
+        for (size_t i=0; i<npts; ++i) {
+          eps_min = Kokkos::fmin(eps_min, table_Q7[i]);
+        }
+        Real const eps0 = Kokkos::floor(eps_min*1.0e3 - 0.1)*1.0e-3;
+        m_mn_eff = (1.0 + eps0)*mb;
+        for (size_t in=0; in<m_nn; ++in) {
+          for (size_t iy=0; iy<m_ny; ++iy) {
+            for (size_t it=0; it<m_nt; ++it) {
+              size_t iflat = it + m_nt*(iy + m_ny*in);
+              Real eps_res = mb*(table_Q7[iflat] + 1) - m_mn_eff;
+              if (!(eps_res > 0.0)) {
+                Kokkos::abort("Non-positive energy per baryon above m_mn_eff in table!");
+              }
+              host_table(ECLOGE,in,iy,it) = log2_(eps_res);
+            }
+          }
+        }
+      } else {
+        for (size_t in=0; in<m_nn; ++in) {
+          for (size_t iy=0; iy<m_ny; ++iy) {
+            for (size_t it=0; it<m_nt; ++it) {
+              size_t iflat = it + m_nt*(iy + m_ny*in);
+              Real e_current = mb*(table_Q7[iflat] + 1)*exp2_(host_log_nb(in));
+              host_table(ECLOGE,in,iy,it) = log2_(e_current);
+            }
           }
         }
       }
@@ -209,11 +234,24 @@ void EOSCompOSE<LogPolicy>::ReadTableFromFile(std::string fname) {
         Real max_log2_e_inp1 = Kokkos::fmax(host_table(ECLOGE,in+1,iy,it),
                                             host_table(ECLOGE,in+1,iy+1,it));
 
-        Real pow_e = Kokkos::fmax(
-                     Kokkos::fmax(Kokkos::fabs(min_log2_e_inp1-min_log2_e_in),
-                                  Kokkos::fabs(max_log2_e_inp1-min_log2_e_in)),
-                     Kokkos::fmax(Kokkos::fabs(min_log2_e_inp1-max_log2_e_in),
-                                  Kokkos::fabs(max_log2_e_inp1-max_log2_e_in)));
+        Real e_over_n_min;
+        if constexpr (std::is_same_v<LogPolicy, NQTLogs>) {
+          // The tabulated quantity is per baryon and exp2_ is monotonic, so the
+          // interpolated value cannot fall below the smallest node
+          e_over_n_min = m_mn_eff + Kokkos::fmin(exp2_(min_log2_e_in),
+                                                 exp2_(min_log2_e_inp1));
+        } else {
+          Real pow_e = Kokkos::fmax(
+                       Kokkos::fmax(Kokkos::fabs(min_log2_e_inp1-min_log2_e_in),
+                                    Kokkos::fabs(max_log2_e_inp1-min_log2_e_in)),
+                       Kokkos::fmax(Kokkos::fabs(min_log2_e_inp1-max_log2_e_in),
+                                    Kokkos::fabs(max_log2_e_inp1-max_log2_e_in)));
+          Real k0 =  3.696e-3; // Exact number rounded up
+          Real k1 = -9.709e-3; // Exact number rounded down
+          Real fac_e = (1-k0)*Kokkos::exp2(pow_e*k1); // N.B. not exp2_
+          e_over_n_min = fac_e*Kokkos::fmin(exp2_(min_log2_e_in)/nb,
+                                       exp2_(min_log2_e_inp1)/exp2_(host_log_nb(in+1)));
+        }
 
         Real min_log2_p_in = Kokkos::fmin(host_table(ECLOGP,in,iy,it),
                                           host_table(ECLOGP,in,iy+1,it));
@@ -234,11 +272,7 @@ void EOSCompOSE<LogPolicy>::ReadTableFromFile(std::string fname) {
         Real k0 =  3.696e-3; // Exact number rounded up
         Real k1 = -9.709e-3; // Exact number rounded down
 
-        Real fac_e = (1-k0)*Kokkos::exp2(pow_e*k1); // N.B. not exp2_
         Real fac_p = (1-k0)*Kokkos::exp2(pow_p*k1);
-
-        Real e_over_n_min = fac_e*Kokkos::fmin(exp2_(min_log2_e_in)/nb,
-                                         exp2_(min_log2_e_inp1)/exp2_(host_log_nb(in+1)));
 
         Real p_over_n_min = fac_p*Kokkos::fmin(exp2_(min_log2_p_in)/nb,
                                          exp2_(min_log2_p_inp1)/exp2_(host_log_nb(in+1)));
