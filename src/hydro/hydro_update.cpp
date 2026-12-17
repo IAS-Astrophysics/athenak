@@ -40,8 +40,10 @@ TaskStatus Hydro::RKUpdate(Driver *pdriver, int stage) {
   auto flx3 = uflx.x3f;
   auto &mbsize = pmy_pack->pmb->mb_size;
 
-  // cell-parallel update of conserved variables to the intermediate step, using the
-  // weights and fractional time step of this stage; divf stays in a register
+  // Update conserved variables to the intermediate step, using the weights and fractional
+  // time step of this stage. Each cell is independent and divf is a local scalar, so no
+  // scratch arrays or thread teams are needed: par_for runs one thread per cell on GPUs,
+  // and a vectorizable loop over i in each row on CPUs (see athena.hpp).
   par_for("h_update",DevExeSpace(),0,nmb1,0,nvar-1,ks,ke,js,je,is,ie,
   KOKKOS_LAMBDA(const int m, const int n, const int k, const int j, const int i) {
     // compute dF1/dx1

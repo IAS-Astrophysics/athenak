@@ -236,16 +236,32 @@ struct DvceEdgeFld4D {
 // 1D-range, and thread teams for use with inner vector threads. Experiments in K-Athena
 // and Parthenon indicate that 1D-range policy is generally faster than multidimensional
 // MD-range policy, so the latter is not used.
-// On host execution spaces (Serial, OpenMP) the multi-D loops parallelize over rows and
-// run the i-loop inside, so indices are computed once per row and the i-loop vectorizes.
+//
+// par_for(): the function passed in is called once per cell (m,n,k,j,i). How the cells
+// are assigned to threads depends on where the loop runs:
+//  - GPU: every cell is its own work item. The loop nest is flattened into one 1D range
+//    over all cells, and each thread computes m,n,k,j,i from its index in that range.
+//  - CPU: every row of cells in i is one work item. The 1D range covers only the rows
+//    (m,n,k,j), and a plain for loop over i runs inside it. Indices are computed once per
+//    row instead of once per cell, and the compiler can vectorize the loop over i.
+// The branch is chosen at compile time from the execution space, so each kernel contains
+// only one of the two. Cells may be updated in any order in both, so the function must
+// not depend on results from other cells in the same loop.
+//
+// par_for_outer() + par_for_inner(): one thread team per row, on both CPUs and GPUs. Use
+// these when a kernel needs scratch arrays that hold a whole row (e.g. reconstruction).
+// Kernels that only need values at one cell should use par_for(), which on GPUs avoids
+// the cost of launching a team for each row.
 
-// true for execution spaces that run on the host CPU
+// Selects the CPU or GPU branch in par_for(): true for execution spaces that can access
+// host memory (Serial, OpenMP, Threads), false for GPUs (Cuda, HIP, SYCL)
 template <typename ExeSpace>
 inline constexpr bool host_exe_space =
     Kokkos::SpaceAccessibility<ExeSpace, Kokkos::HostSpace>::accessible;
 
 //------------------------------
 // 1D loop using Kokkos 1D Range
+// There are no rows to group here, so the same loop is used on CPUs and GPUs
 template <typename ExeSpace, typename Function>
 inline void par_for(const std::string &name, ExeSpace exec_space,
                     const int &il, const int &iu, const Function &function) {
@@ -270,6 +286,7 @@ inline void par_for(const std::string &name, ExeSpace exec_space,
   const int ni = iu - il + 1;
   const int nji  = nj * ni;
   if constexpr (host_exe_space<ExeSpace>) {
+    // CPU: one work item per row, with a vectorizable loop over i inside
     Kokkos::parallel_for(name, Kokkos::RangePolicy<ExeSpace>(exec_space, 0, nj),
     KOKKOS_LAMBDA(const int &idx) {
       // compute j index of row and loop over i
@@ -279,6 +296,7 @@ inline void par_for(const std::string &name, ExeSpace exec_space,
       }
     });
   } else {
+    // GPU: one work item per cell
     Kokkos::parallel_for(name, Kokkos::RangePolicy<ExeSpace>(exec_space, 0, nji),
     KOKKOS_LAMBDA(const int &idx) {
       // compute j,i indices of thread and call function
@@ -303,6 +321,7 @@ inline void par_for(const std::string &name, ExeSpace exec_space,
   const int nkji = nk * nj * ni;
   const int nji  = nj * ni;
   if constexpr (host_exe_space<ExeSpace>) {
+    // CPU: one work item per row, with a vectorizable loop over i inside
     Kokkos::parallel_for(name, Kokkos::RangePolicy<ExeSpace>(exec_space, 0, nk*nj),
     KOKKOS_LAMBDA(const int &idx) {
       // compute k,j indices of row and loop over i
@@ -313,6 +332,7 @@ inline void par_for(const std::string &name, ExeSpace exec_space,
       }
     });
   } else {
+    // GPU: one work item per cell
     Kokkos::parallel_for(name, Kokkos::RangePolicy<ExeSpace>(exec_space, 0, nkji),
     KOKKOS_LAMBDA(const int &idx) {
       // compute k,j,i indices of thread and call function
@@ -342,6 +362,7 @@ inline void par_for(const std::string &name, ExeSpace exec_space,
   const int nkji  = nk * nj * ni;
   const int nji   = nj * ni;
   if constexpr (host_exe_space<ExeSpace>) {
+    // CPU: one work item per row, with a vectorizable loop over i inside
     Kokkos::parallel_for(name, Kokkos::RangePolicy<ExeSpace>(exec_space, 0, nn*nk*nj),
     KOKKOS_LAMBDA(const int &idx) {
       // compute n,k,j indices of row and loop over i
@@ -353,6 +374,7 @@ inline void par_for(const std::string &name, ExeSpace exec_space,
       }
     });
   } else {
+    // GPU: one work item per cell
     Kokkos::parallel_for(name, Kokkos::RangePolicy<ExeSpace>(exec_space, 0, nnkji),
     KOKKOS_LAMBDA(const int &idx) {
       // compute n,k,j,i indices of thread and call function
@@ -387,6 +409,7 @@ inline void par_for(const std::string &name, ExeSpace exec_space,
   const int nkji   = nk * nj * ni;
   const int nji    = nj * ni;
   if constexpr (host_exe_space<ExeSpace>) {
+    // CPU: one work item per row, with a vectorizable loop over i inside
     Kokkos::parallel_for(name, Kokkos::RangePolicy<ExeSpace>(exec_space, 0, nm*nn*nk*nj),
     KOKKOS_LAMBDA(const int &idx) {
       // compute m,n,k,j indices of row and loop over i
@@ -399,6 +422,7 @@ inline void par_for(const std::string &name, ExeSpace exec_space,
       }
     });
   } else {
+    // GPU: one work item per cell
     Kokkos::parallel_for(name, Kokkos::RangePolicy<ExeSpace>(exec_space, 0, nmnkji),
     KOKKOS_LAMBDA(const int &idx) {
       // compute m,n,k,j,i indices of thread and call function
