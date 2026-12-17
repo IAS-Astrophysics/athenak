@@ -12,7 +12,8 @@
 //! eint->press, and dynamical-GR temperature are added by post-steps in output_vars.cpp,
 //! not here (they are dynamic / conditional). See outputs.hpp for the table format.
 //!
-//! This builder is only called when the Hydro module is active, so phydro is valid.
+//! When Hydro is not active the array pointers are nullptr; the table is then used
+//! only to recognize hydro names and report that the module is missing.
 
 #include <vector>
 
@@ -22,8 +23,8 @@
 #include "outputs.hpp"
 
 std::vector<VarSpec> HydroOutputVars(MeshBlockPack* p) {
-  auto* u0 = &(p->phydro->u0);   // conserved
-  auto* w0 = &(p->phydro->w0);   // primitive
+  auto* u0 = (p->phydro != nullptr) ? &(p->phydro->u0) : nullptr;   // conserved
+  auto* w0 = (p->phydro != nullptr) ? &(p->phydro->w0) : nullptr;   // primitive
   return {
     // --- conserved (u0); hydro_u also gets r_NN scalars via AppendScalars ---
     { "hydro_u_d",  { { u0, { {"dens",IDN} } } } },

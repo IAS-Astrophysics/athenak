@@ -9,19 +9,25 @@
 //! Passive scalars, eint->press, and dynamical-GR temperature (mhd_w, mhd_w_bcc, mhd_t)
 //! are added by post-steps in output_vars.cpp.
 //!
-//! This builder is only called when the MHD module is active, so pmhd is valid.
+//! When MHD is not active the array pointers are nullptr; the table is then used
+//! only to recognize MHD names and report that the module is missing.
 
 #include <vector>
 
 #include "athena.hpp"
 #include "mesh/mesh.hpp"
 #include "mhd/mhd.hpp"
+#include "dyn_grmhd/dyn_grmhd.hpp"
 #include "outputs.hpp"
 
+namespace {
+bool HasDynGR(MeshBlockPack* p) { return p->pdyngr != nullptr; }
+} // namespace
+
 std::vector<VarSpec> MhdOutputVars(MeshBlockPack* p) {
-  auto* u0   = &(p->pmhd->u0);     // conserved
-  auto* w0   = &(p->pmhd->w0);     // primitive
-  auto* bcc0 = &(p->pmhd->bcc0);   // cell-centered B
+  auto* u0   = (p->pmhd != nullptr) ? &(p->pmhd->u0) : nullptr;     // conserved
+  auto* w0   = (p->pmhd != nullptr) ? &(p->pmhd->w0) : nullptr;     // primitive
+  auto* bcc0 = (p->pmhd != nullptr) ? &(p->pmhd->bcc0) : nullptr;   // cell-centered B
   return {
     // --- conserved (u0); mhd_u also gets r_NN scalars ---
     { "mhd_u_d",  { { u0, { {"dens",IDN} } } } },
@@ -73,8 +79,8 @@ std::vector<VarSpec> MhdOutputVars(MeshBlockPack* p) {
         { bcc0, { {"bcc1",IBX}, {"bcc2",IBY}, {"bcc3",IBZ} } },
     } },
 
-    // --- dynamical-GR temperature only (added by ApplyDynGR; requires <dyngr>) ---
-    { "mhd_t", { } },
+    // --- dynamical-GR temperature only (added by ApplyDynGR) ---
+    { "mhd_t", { }, { HasDynGR, "DynGRMHD", "an <adm> or <z4c> block" } },
 
     // --- derived quantities (computed into derived_var) ---
     { "mhd_wz",   { { nullptr, { {"vorz",0} }, ComputeMhdVorz } } },

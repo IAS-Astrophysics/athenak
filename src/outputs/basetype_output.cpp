@@ -35,6 +35,24 @@
 #include <mpi.h>
 #endif
 
+namespace {
+//----------------------------------------------------------------------------------------
+//! \fn RequirePhysics
+//! \brief exit with an error if a physics module needed by an output variable that is not
+//! yet in a module output table has not been constructed. (Table-driven variables are
+//! checked in BaseTypeOutput::AddTableVariable.)
+void RequirePhysics(bool present, const std::string &variable, const std::string &block,
+                    const char *module, const char *hint) {
+  if (present) return;
+  std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__ << std::endl
+            << "Output of " << module << " variable '" << variable
+            << "' requested in <output> block '" << block << "' but no " << module
+            << " object has been constructed." << std::endl
+            << "Input file is likely missing " << hint << std::endl;
+  std::exit(EXIT_FAILURE);
+}
+} // namespace
+
 //----------------------------------------------------------------------------------------
 // BaseTypeOutput base class constructor
 // Creates vector of output variable data
@@ -65,118 +83,6 @@ BaseTypeOutput::BaseTypeOutput(ParameterInput *pin, Mesh *pm, OutputParameters o
     std::exit(EXIT_FAILURE);
   }
 
-  // check that appropriate physics is defined for requested output variable
-  // TODO(@user): Index limits of variable choices below may change if more choices added
-  if ((ivar<16) && (pm->pmb_pack->phydro == nullptr)) {
-    std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__ << std::endl
-       << "Output of Hydro variable requested in <output> block '"
-       << out_params.block_name << "' but no Hydro object has been constructed."
-       << std::endl << "Input file is likely missing a <hydro> block" << std::endl;
-    exit(EXIT_FAILURE);
-  }
-  if ((ivar>=16) && (ivar<50) && (pm->pmb_pack->pmhd == nullptr)) {
-    std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__ << std::endl
-       << "Output of MHD variable requested in <output> block '"
-       << out_params.block_name << "' but no MHD object has been constructed."
-       << std::endl << "Input file is likely missing a <mhd> block" << std::endl;
-    exit(EXIT_FAILURE);
-  }
-  if ((ivar==38) && (pm->pmb_pack->pdyngr == nullptr)) {
-    std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__ << std::endl
-       << "Output of DynMHD variable requested in <output> block '"
-       << out_params.block_name << "' but no DynMHD object has been constructed."
-       << std::endl << "Input file is likely missing a <adm> or <z4c>, and/or <mhd> block"
-       << std::endl;
-    exit(EXIT_FAILURE);
-  }
-  if ((ivar==50) && (pm->pmb_pack->pturb == nullptr)) {
-    std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__ << std::endl
-       << "Output of Force variable requested in <output> block '"
-       << out_params.block_name << "' but no Force object has been constructed."
-       << std::endl << "Input file is likely missing a <forcing> block" << std::endl;
-    exit(EXIT_FAILURE);
-  }
-  if (ivar==51 && (pm->pmb_pack->prad == nullptr)) {
-    std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__ << std::endl
-       << "Output of Radiation moments requested in <output> block '"
-       << out_params.block_name << "' but no Radiation object has been constructed."
-       << std::endl << "Input file is likely missing a <radiation> block" << std::endl;
-    exit(EXIT_FAILURE);
-  }
-  if ((ivar==52 || ivar==53) &&
-      ((pm->pmb_pack->prad == nullptr) ||
-       (pm->pmb_pack->phydro == nullptr && pm->pmb_pack->pmhd == nullptr))) {
-    std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__ << std::endl
-       << "Output of Fluid Frame Radiation moments requested in <output> block '"
-       << out_params.block_name << "' but either Radiation object has not been "
-       << " constructed, or corresponding Hydro or MHD object missing" << std::endl;
-    exit(EXIT_FAILURE);
-  }
-  if ((ivar>=53) && (ivar<68) &&
-      (pm->pmb_pack->prad == nullptr || pm->pmb_pack->phydro == nullptr)) {
-    std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__ << std::endl
-       << "Output of Radiation Hydro variables requested in <output> block '"
-       << out_params.block_name << "' but Radiation and/or Hydro object not constructed."
-       << std::endl << "Input file is likely missing corresponding block" << std::endl;
-    exit(EXIT_FAILURE);
-  }
-  if ((ivar>=68) && (ivar<88) &&
-      (pm->pmb_pack->prad == nullptr || pm->pmb_pack->pmhd == nullptr)) {
-    std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__ << std::endl
-       << "Output of Radiation MHD variables requested in <output> block '"
-       << out_params.block_name << "' but Radiation and/or MHD object not constructed."
-       << std::endl << "Input file is likely missing corresponding block" << std::endl;
-    exit(EXIT_FAILURE);
-  }
-  if ((ivar>=88) && (ivar<106) && (pm->pmb_pack->padm == nullptr)) {
-    std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__ << std::endl
-       << "Output of ADM variable requested in <output> block '"
-       << out_params.block_name << "' but ADM object not constructed."
-       << std::endl << "Input file is likely missing corresponding block" << std::endl;
-    exit(EXIT_FAILURE);
-  }
-  if ((ivar>=106) && (ivar<129) && (pm->pmb_pack->pz4c == nullptr)) {
-    std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__ << std::endl
-       << "Output of Z4c variable requested in <output> block '"
-       << out_params.block_name << "' but Z4c object not constructed."
-       << std::endl << "Input file is likely missing corresponding block" << std::endl;
-    exit(EXIT_FAILURE);
-  }
-  if ((ivar>=129) && (ivar<132) && (pm->pmb_pack->pz4c == nullptr)) {
-    std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__ << std::endl
-       << "Output of weyl variable requested in <output> block '"
-       << out_params.block_name << "' but weyl object not constructed."
-       << std::endl << "Input file is likely missing corresponding block" << std::endl;
-    exit(EXIT_FAILURE);
-  }
-  if ((ivar>=132) && (ivar<140) && (pm->pmb_pack->pz4c == nullptr)) {
-    std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__ << std::endl
-       << "Output of constraint variables request in <output> block '"
-       << out_params.block_name << "' but Z4c object not constructed."
-       << std::endl << "Input file is likely missing corresponding block" << std::endl;
-    exit(EXIT_FAILURE);
-  }
-  if ((ivar>=140) && (ivar<151) && (pm->pmb_pack->ptmunu == nullptr)) {
-    std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__ << std::endl
-       << "Output of Tmunu variable requested in <output> block '"
-       << out_params.block_name << "' but no Tmunu object has been constructed."
-       << std::endl << "Input file is likely missing a <adm> block" << std::endl;
-  }
-  if ((ivar>=151) && (ivar<153) && (pm->pmb_pack->ppart == nullptr)) {
-    std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__ << std::endl
-       << "Output of particles requested in <output> block '"
-       << out_params.block_name << "' but particle object not constructed."
-       << std::endl << "Input file is likely missing corresponding block" << std::endl;
-    exit(EXIT_FAILURE);
-  }
-  if (ivar==153 && (pm->pmb_pack->pgrav == nullptr)) {
-    std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__ << std::endl
-       << "Output of gravity potential requested in <output> block '"
-       << out_params.block_name << "' but gravity object not constructed."
-       << std::endl << "Input file is likely missing a <gravity> block" << std::endl;
-    exit(EXIT_FAILURE);
-  }
-
   // Now load STL vector of output variables
   outvars.clear();
 
@@ -205,6 +111,54 @@ BaseTypeOutput::BaseTypeOutput(ParameterInput *pin, Mesh *pm, OutputParameters o
 
     // ---- legacy if-chain for names not yet migrated into a module output table ----
     int n_derived_before = out_params.n_derived;
+
+    // physics checks for names not yet migrated into a module output table
+    {
+      MeshBlockPack *pmbp = pm->pmb_pack;
+      const std::string &blk = out_params.block_name;
+      auto starts = [&variable](const char *pre) {return variable.rfind(pre, 0) == 0;};
+      if (variable == "mhd_curv" || variable == "mhd_k_jxb" ||
+          variable == "mhd_curv_perp" || variable == "mhd_jcon" ||
+          variable == "mhd_sgs" || variable == "mhd_dynamo_ks") {
+        RequirePhysics(pmbp->pmhd != nullptr, variable, blk, "MHD", "a <mhd> block");
+      }
+      if (variable == "hydro_sgs") {
+        RequirePhysics(pmbp->phydro != nullptr, variable, blk, "Hydro",
+                       "a <hydro> block");
+      }
+      if (variable == "turb_force") {
+        RequirePhysics(pmbp->pturb != nullptr, variable, blk, "turbulence driver",
+                       "a <turb_driving> block");
+      }
+      if (variable == "grav_phi") {
+        RequirePhysics(pmbp->pgrav != nullptr, variable, blk, "Gravity",
+                       "a <gravity> block");
+      }
+      if (starts("rad_")) {
+        RequirePhysics(pmbp->prad != nullptr, variable, blk, "Radiation",
+                       "a <radiation> block");
+      }
+      if (variable == "rad_fluid" || variable == "rad_coord_fluid") {
+        RequirePhysics(pmbp->phydro != nullptr || pmbp->pmhd != nullptr, variable, blk,
+                       "Hydro or MHD", "a <hydro> or <mhd> block");
+      }
+      if (variable == "adm" || starts("adm_")) {
+        RequirePhysics(pmbp->padm != nullptr, variable, blk, "ADM",
+                       "an <adm> or <z4c> block");
+      }
+      if (variable == "z4c" || starts("z4c_") || variable == "weyl" ||
+          starts("weyl_") || variable == "con" || starts("con_")) {
+        RequirePhysics(pmbp->pz4c != nullptr, variable, blk, "Z4c", "a <z4c> block");
+      }
+      if (variable == "tmunu" || starts("tmunu_")) {
+        RequirePhysics(pmbp->ptmunu != nullptr, variable, blk, "Tmunu",
+                       "an <adm> or <z4c> block together with a <hydro> or <mhd> block");
+      }
+      if (starts("prtcl_")) {
+        RequirePhysics(pmbp->ppart != nullptr, variable, blk, "Particles",
+                       "a <particles> block");
+      }
+    }
     // Added by DBF --- check & update NOUTPUT_CHOICES
     // mhd magnitude of magnetic curvature
     if (variable.compare("mhd_curv") == 0) {

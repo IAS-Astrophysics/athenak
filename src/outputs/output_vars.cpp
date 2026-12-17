@@ -10,6 +10,8 @@
 //! in <module>_output.cpp; see outputs.hpp for the table format.
 
 #include <cstdio>   // snprintf
+#include <cstdlib>  // exit
+#include <iostream>
 #include <string>
 #include <vector>
 
@@ -107,22 +109,27 @@ bool MhdActive(MeshBlockPack* p)   { return p->pmhd   != nullptr; }
 //! and add a row here.
 const std::vector<ModuleOutputTable>& AllModuleTables() {
   static const std::vector<ModuleOutputTable> tables = {
-    { HydroDynamics,        HydroActive, HydroOutputVars },
-    { MagnetoHydroDynamics, MhdActive,   MhdOutputVars   },
-    // future: { SpaceTimeDynamics, Z4cActive, Z4cOutputVars }, ...
+    { "Hydro", "<hydro>", HydroActive, HydroOutputVars },
+    { "MHD",   "<mhd>",   MhdActive,   MhdOutputVars   },
+    // future: { "Z4c", "<z4c>", Z4cActive, Z4cOutputVars }, ...
   };
   return tables;
 }
 
 //----------------------------------------------------------------------------------------
 //! \fn FindVarSpec
-//! \brief find 'name' among the catalogs of ACTIVE modules. Inactive modules are never
-//! built (their array pointers would be null). Returns true and fills 'out' if found.
-bool FindVarSpec(const std::string& name, MeshBlockPack* p, VarSpec& out) {
+//! \brief find 'name' in the catalog of ANY module (active or not; an inactive module's
+//! catalog has nullptr arrays and is used only for diagnostics). Returns true and fills
+//! 'out' and 'owner' (the module's registry row) if found.
+bool FindVarSpec(const std::string& name, MeshBlockPack* p, VarSpec& out,
+                 const ModuleOutputTable** owner) {
   for (const auto& m : AllModuleTables()) {
-    if (!m.is_active(p)) continue;
     for (auto& v : m.get_vars(p)) {
-      if (name == v.name) { out = v; return true; }
+      if (name == v.name) {
+        out = v;
+        if (owner != nullptr) *owner = &m;
+        return true;
+      }
     }
   }
   return false;
@@ -156,11 +163,34 @@ void BaseTypeOutput::BuildOutvars(const VarSpec& spec, Mesh *pm) {
 
 //----------------------------------------------------------------------------------------
 //! \fn BaseTypeOutput::AddTableVariable
-//! \brief table lookup + fixed fields + post-steps for one requested variable.
+//! \brief table lookup + physics checks + fixed fields + post-steps for one requested
+//! variable. Exits with a module-specific error if the variable's module (or an extra
+//! requirement such as dynamical GR) is missing.
 bool BaseTypeOutput::AddTableVariable(const std::string& table_name,
                                       const std::string& variable, Mesh *pm) {
   VarSpec spec;
-  if (!FindVarSpec(table_name, pm->pmb_pack, spec)) return false;
+  const ModuleOutputTable* owner = nullptr;
+  if (!FindVarSpec(table_name, pm->pmb_pack, spec, &owner)) return false;
+
+  // physics checks: owning module must be constructed, plus any extra requirement
+  if (!owner->is_active(pm->pmb_pack)) {
+    std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__ << std::endl
+              << "Output of " << owner->module_name << " variable '" << variable
+              << "' requested in <output> block '" << out_params.block_name
+              << "' but no " << owner->module_name << " object has been constructed."
+              << std::endl << "Input file is likely missing a " << owner->input_block
+              << " block" << std::endl;
+    std::exit(EXIT_FAILURE);
+  }
+  if (spec.require.met != nullptr && !spec.require.met(pm->pmb_pack)) {
+    std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__ << std::endl
+              << "Output of variable '" << variable << "' requested in <output> block '"
+              << out_params.block_name << "' but no " << spec.require.module
+              << " object has been constructed." << std::endl
+              << "Input file is likely missing " << spec.require.hint << std::endl;
+    std::exit(EXIT_FAILURE);
+  }
+
   std::size_t start = outvars.size();
   BuildOutvars(spec, pm);                                    // fixed fields
   AppendScalars(outvars, start, table_name, pm->pmb_pack);   // passive scalars

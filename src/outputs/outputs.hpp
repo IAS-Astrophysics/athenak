@@ -26,9 +26,11 @@
 // choices for output variables used in <ouput> blocks in input file
 // TO ADD MORE CHOICES:
 //   - add more strings to array below, change NOUTPUT_CHOICES above appropriately
-//   - add code to load new variables in BaseOutputType constructor
-//   - may need to change index limits that test whether physics is defined for
-//     requested output variable near start of BaseOutputType constructor (TODO)
+//   - add an entry to the module's output table (e.g. hydro_output.cpp), or for modules
+//     not yet migrated, code in the legacy if-chain of the BaseTypeOutput constructor
+//     together with a RequirePhysics() check there
+// This list is used only to reject unknown names; physics-module requirements are
+// checked where each variable's output entries are created.
 static const char *var_choice[NOUTPUT_CHOICES] = {
   // hydro variables (0-13)
   "hydro_u_d", "hydro_u_m1", "hydro_u_m2", "hydro_u_m3", "hydro_u_e",     "hydro_u",
@@ -128,9 +130,13 @@ class ParameterInput;
 //   derived group: { nullptr, { {"label", localSlot}, ... }, ComputeFn, on_select? }
 //     localSlot runs 0..n-1 within the group; ComputeFn fills those slots of derived_var.
 //   name-only entry (fields come only from post-steps): { "name", {} }
+//   extra requirement: { "name", { groups }, { TestFn, "Module", "missing block" } }
 //
-// Names not found in any active module's table fall back to the legacy if-chain in
-// the BaseTypeOutput constructor.
+// Physics checks: every module's table is built, active or not (an inactive module's
+// builder gets nullptr array pointers). A name found in the table of a module that is
+// not constructed, or whose extra requirement is not met, is a fatal error reported
+// with a module-specific message. Names in no table fall back to the legacy if-chain in
+// the BaseTypeOutput constructor, which checks its own physics requirements.
 //========================================================================================
 
 //! \enum FieldRule
@@ -163,17 +169,29 @@ struct GroupSpec {
 
 //! \struct VarSpec
 //! \brief one <output> "variable=" choice and everything it expands to.
+//! \struct VarRequirement
+//! \brief an extra condition (beyond the owning module being active) that must hold for
+//! a variable to be output, e.g. mhd_t needs dynamical GR.
+struct VarRequirement {
+  bool (*met)(MeshBlockPack*) = nullptr;  // nullptr => no extra requirement
+  const char* module = nullptr;           // error text: object that is not constructed
+  const char* hint = nullptr;             // error text: likely missing input block(s)
+};
+
 struct VarSpec {
   const char* name;                // input-file choice, e.g. "mhd_u_bcc"
   std::vector<GroupSpec> groups;   // empty => fields come only from post-steps
+  VarRequirement require = {};     // optional extra requirement
 };
 
 //! \struct ModuleOutputTable
 //! \brief registry row: a physics module, an activeness test, and its list builder.
 struct ModuleOutputTable {
-  PhysicsModule module;                              // for diagnostics
+  const char* module_name;                           // e.g. "Hydro" (for diagnostics)
+  const char* input_block;                           // e.g. "<hydro>" (for diagnostics)
   bool (*is_active)(MeshBlockPack*);                 // is this module constructed?
-  std::vector<VarSpec> (*get_vars)(MeshBlockPack*);  // build list with real pointers
+  std::vector<VarSpec> (*get_vars)(MeshBlockPack*);  // build list (nullptr arrays if
+                                                     //   the module is not active)
 };
 
 // Per-module builders (each defined in its module's *_output.cpp)
@@ -182,7 +200,9 @@ std::vector<VarSpec> MhdOutputVars(MeshBlockPack* pmbp);
 
 // Registry and lookup (defined in output_vars.cpp)
 const std::vector<ModuleOutputTable>& AllModuleTables();
-bool FindVarSpec(const std::string& name, MeshBlockPack* pmbp, VarSpec& out);
+// find 'name' in any module's table; also returns the owning module's registry row
+bool FindVarSpec(const std::string& name, MeshBlockPack* pmbp, VarSpec& out,
+                 const ModuleOutputTable** owner);
 
 // Derived-variable kernels referenced from module tables (in derived_variables.cpp)
 void ComputeHydroVorz(DvceArray5D<Real>& dv, int base_slot, Mesh* pm);
