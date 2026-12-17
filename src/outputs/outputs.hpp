@@ -21,90 +21,6 @@
     #error NHISTORY > NREDUCTION in outputs.hpp
 #endif
 
-#define NOUTPUT_CHOICES 154
-// choices for output variables used in <ouput> blocks in input file
-// TO ADD MORE CHOICES:
-//   - add more strings to array below, change NOUTPUT_CHOICES above appropriately
-//   - add an entry to the module's output table (e.g. output_vars/hydro_output.cpp);
-//     a valid name with no table entry is a fatal error
-// This list is used only to reject unknown names; physics-module requirements are
-// checked where each variable's output entries are created.
-static const char *var_choice[NOUTPUT_CHOICES] = {
-  // hydro variables (0-13)
-  "hydro_u_d", "hydro_u_m1", "hydro_u_m2", "hydro_u_m3", "hydro_u_e",     "hydro_u",
-  "hydro_w_d", "hydro_w_vx", "hydro_w_vy", "hydro_w_vz", "hydro_w_e",     "hydro_w",
-  "hydro_u_s", "hydro_w_s",
-  // hydro derived variables (14-15)
-  "hydro_wz",   "hydro_w2",
-  // MHD variables (16-37)
-  "mhd_u_d",   "mhd_u_m1",   "mhd_u_m2",   "mhd_u_m3",   "mhd_u_e",       "mhd_u",
-  "mhd_w_d",   "mhd_w_vx",   "mhd_w_vy",   "mhd_w_vz",   "mhd_w_e",       "mhd_w",
-  "mhd_u_s",   "mhd_w_s",    "mhd_wz",     "mhd_w2",
-  "mhd_bcc1",  "mhd_bcc2",   "mhd_bcc3",   "mhd_bcc",    "mhd_u_bcc",     "mhd_w_bcc",
-  // DynGRMHD variables (38)
-  "mhd_t",
-  // MHD derived variables (39-46)
-  "mhd_jz",    "mhd_j2",     "mhd_curv",   "mhd_k_jxb",  "mhd_curv_perp", "mhd_bmag",
-  "mhd_divb", "mhd_jcon",
-  // useful for coarsened binary output (47-48)
-  "hydro_sgs", "mhd_sgs",
-  // dynamo wavenumber scales (49)
-  "mhd_dynamo_ks",
-  // turbulence (50)
-  "turb_force",
-  // radiation (51-67, 68-87)
-  "rad_coord",     "rad_fluid",      "rad_coord_fluid",
-  "rad_hydro_u_d", "rad_hydro_u_m1", "rad_hydro_u_m2", "rad_hydro_u_m3", "rad_hydro_u_e",
-  "rad_hydro_u",   "rad_hydro_w_d",  "rad_hydro_w_vx", "rad_hydro_w_vy", "rad_hydro_w_vz",
-  "rad_hydro_w_e", "rad_hydro_w",    "rad_hydro_u_s",  "rad_hydro_w_s",
-  "rad_mhd_u_d",   "rad_mhd_u_m1",   "rad_mhd_u_m2",   "rad_mhd_u_m3",   "rad_mhd_u_e",
-  "rad_mhd_u",     "rad_mhd_w_d",    "rad_mhd_w_vx",   "rad_mhd_w_vy",   "rad_mhd_w_vz",
-  "rad_mhd_w_e",   "rad_mhd_w",      "rad_mhd_u_s",    "rad_mhd_w_s",    "rad_mhd_bcc1",
-  "rad_mhd_bcc2",  "rad_mhd_bcc3",   "rad_mhd_bcc",    "rad_mhd_u_bcc",  "rad_mhd_w_bcc",
-
-  // ADM (88-105)
-  "adm_gxx", "adm_gxy", "adm_gxz", "adm_gyy", "adm_gyz", "adm_gzz",
-  "adm_Kxx", "adm_Kxy", "adm_Kxz", "adm_Kyy", "adm_Kyz", "adm_Kzz",
-  "adm_psi4",
-  "adm_alpha", "adm_betax", "adm_betay", "adm_betaz",
-  "adm",
-
-  // Z4c (106-128)
-  "z4c_chi",
-  "z4c_gxx", "z4c_gxy", "z4c_gxz", "z4c_gyy", "z4c_gyz", "z4c_gzz",
-  "z4c_Khat",
-  "z4c_Axx", "z4c_Axy", "z4c_Axz", "z4c_Ayy", "z4c_Ayz", "z4c_Azz",
-  "z4c_Gamx", "z4c_Gamy", "z4c_Gamz",
-  "z4c_Theta",
-  "z4c_alpha",
-  "z4c_betax", "z4c_betay", "z4c_betaz",
-  "z4c",
-
-  // Weyl (129-131)
-  "weyl_rpsi4", "weyl_ipsi4",
-  "weyl",
-
-  // ADM constraints (132-139)
-  "con_C",
-  "con_H",
-  "con_M",
-  "con_Z",
-  "con_Mx", "con_My", "con_Mz",
-  "con",
-
-  // Tmunu (140-150)
-  "tmunu_Sxx", "tmunu_Sxy", "tmunu_Sxz", "tmunu_Syy", "tmunu_Syz", "tmunu_Szz",
-  "tmunu_E",
-  "tmunu_Sx", "tmunu_Sy", "tmunu_Sz",
-  "tmunu",
-
-  // Particles (151-152)
-  "prtcl_all", "prtcl_d",
-  // Gravity (153)
-  "grav_phi"
-};
-
-
 // forward declarations
 class Mesh;
 class MeshBlockPack;
@@ -120,6 +36,10 @@ class ParameterInput;
 // The tables hold only fixed, statically-known fields; dynamic or conditional extras
 // (passive scalars, dynamical-GR eint->press and temperature) are added by post-steps
 // in output_vars/output_vars.cpp.
+//
+// The tables are also the list of valid "variable=" choices: a name that is in no
+// module's table is rejected with a fatal error. To add an output variable, add an
+// entry to the owning module's table (e.g. output_vars/hydro_output.cpp).
 //
 // Table format reference:
 //   { "name", { group, group, ... } }                       -- one VarSpec

@@ -48,18 +48,6 @@ BaseTypeOutput::BaseTypeOutput(ParameterInput *pin, Mesh *pm, OutputParameters o
   // initialize vector containing number of output MBs per rank
   noutmbs.assign(global_variable::nranks, 0);
 
-  // check for valid choice of variables
-  int ivar = -1;
-  for (int i=0; i<(NOUTPUT_CHOICES); ++i) {
-    if (out_params.variable.compare(var_choice[i]) == 0) {ivar = i;}
-  }
-  if (ivar < 0) {
-    std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__ << std::endl
-       << "Variable '" << out_params.variable << "' in block '" << out_params.block_name
-       << "' in input file is not a valid choice" << std::endl;
-    std::exit(EXIT_FAILURE);
-  }
-
   // Now load STL vector of output variables
   outvars.clear();
 
@@ -75,15 +63,14 @@ BaseTypeOutput::BaseTypeOutput(ParameterInput *pin, Mesh *pm, OutputParameters o
 
 
   for (const auto& variable : variables) {
-    // Variables in a migrated module's output table (hydro_output.cpp, mhd_output.cpp,
-    // rad_output.cpp, ...)
+    // add the variable's entries from its module output table (output_vars/*.cpp); this
+    // also checks that the module is constructed
     if (AddTableVariable(variable, pm)) {continue;}
 
-    // every valid choice (var_choice[]) must have an entry in some module's table
+    // a name in no module's table is not a valid choice
     std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__ << std::endl
-              << "Output variable '" << variable << "' requested in <output> block '"
-              << out_params.block_name << "' is a valid choice but has no entry in any "
-              << "module output table" << std::endl;
+              << "Variable '" << variable << "' in block '" << out_params.block_name
+              << "' in input file is not a valid choice" << std::endl;
     std::exit(EXIT_FAILURE);
   }
 
