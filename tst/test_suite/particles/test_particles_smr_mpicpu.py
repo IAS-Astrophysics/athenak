@@ -53,3 +53,47 @@ def test_particle_smr_mpicpu():
         assert initial_fields["owner_rank"][0] != final_fields["owner_rank"][0]
     finally:
         shutil.rmtree("pvtk", ignore_errors=True)
+
+
+def test_particle_smr_corner_3d_x3_internal_mpicpu():
+    """Route a 3D corner crossing to the coarser edge neighbor on two MPI ranks."""
+    basename = "particle_smr_corner_3d_x3_internal_mpicpu"
+    shutil.rmtree("pvtk", ignore_errors=True)
+    try:
+        assert testutils.mpi_run(
+            "inputs/particle_smr.athinput",
+            [
+                f"job/basename={basename}",
+                "mesh/nx3=8",
+                "meshblock/nx3=4",
+                "refined_region1/x2max=0.0",
+                "refined_region1/x3max=0.0",
+                "problem/particle_y=-0.001",
+                "problem/particle_z=-0.251",
+                "problem/particle_vy=1.0",
+                "problem/particle_vz=1.0",
+            ],
+            threads=2,
+        ), "two-rank 3D particle SMR run failed"
+
+        initial = Path(f"pvtk/{basename}.prtcl_all.00000.part.vtk")
+        final = Path(f"pvtk/{basename}.prtcl_all.00001.part.vtk")
+        initial_points, initial_fields, _ = _read_particle_vtk(initial)
+        final_points, final_fields, _ = _read_particle_vtk(final)
+
+        assert initial_points.shape == (1, 3)
+        assert final_points.shape == (1, 3)
+        np.testing.assert_allclose(
+            initial_points[0], [-0.001, -0.001, -0.251], atol=1.0e-7
+        )
+        np.testing.assert_allclose(
+            final_points[0], [0.03025, 0.03025, -0.21975], atol=1.0e-7
+        )
+        np.testing.assert_array_equal(final_fields["ptag"], [0])
+        np.testing.assert_allclose(initial_fields["owner_error"], [0.0])
+        np.testing.assert_allclose(final_fields["owner_error"], [0.0])
+        np.testing.assert_allclose(initial_fields["owner_level"], [1.0])
+        np.testing.assert_allclose(final_fields["owner_level"], [0.0])
+        assert initial_fields["owner_rank"][0] != final_fields["owner_rank"][0]
+    finally:
+        shutil.rmtree("pvtk", ignore_errors=True)

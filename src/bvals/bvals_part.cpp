@@ -84,6 +84,24 @@ int CoarserFaceNeighbor(const NeighborViewType &nghbr, const int m,
   return -1;
 }
 
+// For an empty corner slot, the corner region is covered by a coarser MeshBlock stored
+// under an edge or a face slot.  A coarser edge neighbor is stored only when both
+// components of that edge leave the parent block, so if exactly one component of the
+// corner crossing stays inside the parent, one of the three edges holds the coarser
+// block that contains the particle.  Check the edges first, then the faces.
+template <typename NeighborViewType>
+KOKKOS_INLINE_FUNCTION
+int CoarserCornerNeighbor(const NeighborViewType &nghbr, const int m,
+                          const int mylevel, const int ix, const int iy, const int iz) {
+  const int edges[3][3] = {{ix, iy, 0}, {ix, 0, iz}, {0, iy, iz}};
+  for (int e=0; e<3; ++e) {
+    int indx = InitializedNeighborIndex(nghbr, m,
+                   NeighborIndex(edges[e][0], edges[e][1], edges[e][2], 0, 0));
+    if (indx >= 0 && nghbr(m,indx).lev < mylevel) return indx;
+  }
+  return CoarserFaceNeighbor(nghbr, m, mylevel, ix, iy, iz);
+}
+
 } // namespace
 
 //----------------------------------------------------------------------------------------
@@ -230,7 +248,7 @@ TaskStatus ParticlesBoundaryValues::SetNewPrtclGID() {
           // corners
           indx = NeighborIndex(ix,iy,iz,0,0);
           if (nghbr.d_view(m,indx).gid < 0) {
-            indx = CoarserFaceNeighbor(nghbr.d_view, m, mylevel, ix, iy, iz);
+            indx = CoarserCornerNeighbor(nghbr.d_view, m, mylevel, ix, iy, iz);
           }
         }
       }
