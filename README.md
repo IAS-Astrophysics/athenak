@@ -1,6 +1,6 @@
 # AthenaK
 
-Block-based AMR framework with fluid, particle and numerical relativity solvers in Kokkos.
+Block-based AMR framework with fluid, radiation, particle and numerical relativity solvers in Kokkos.
 
 ## Overview
 
