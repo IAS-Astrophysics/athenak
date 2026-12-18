@@ -60,6 +60,25 @@ def check_run(proc):
     assert proc.returncode == 0, "athena failed:\n" + proc.stdout + proc.stderr
 
 
+def assemble(fd):
+    """Arrange the MeshBlocks of a bin_convert file-data dict (uniform mesh) into one
+    array per variable, indexed [k, j, i] over the whole mesh."""
+    n1, n2, n3 = fd["nx1_out_mb"], fd["nx2_out_mb"], fd["nx3_out_mb"]
+    lx = np.array([loc[:3] for loc in fd["mb_logical"]])
+    assert len({tuple(x) for x in lx}) == len(lx), "a MeshBlock appears twice"
+    assert len(lx) == np.prod(lx.max(axis=0) + 1), "a MeshBlock is missing"
+    shape = ((lx[:, 2].max() + 1) * n3, (lx[:, 1].max() + 1) * n2,
+             (lx[:, 0].max() + 1) * n1)
+    data = {}
+    for var in fd["var_names"]:
+        blocks = fd["mb_data"][var]
+        full = np.zeros(shape, dtype=blocks[0].dtype)
+        for (i, j, k), blk in zip(lx, blocks):
+            full[k*n3:(k+1)*n3, j*n2:(j+1)*n2, i*n1:(i+1)*n1] = blk
+        data[var] = full
+    return data
+
+
 def read_bin(fname, coarsened=False):
     """Read a bin (or cbin) file of a uniform mesh into one array per variable,
     indexed [k, j, i] over the whole mesh. Also returns the file's time and cycle.
@@ -67,23 +86,13 @@ def read_bin(fname, coarsened=False):
     written with single_file_per_rank = true)."""
     reader = bin_convert.read_coarsened_binary if coarsened else bin_convert.read_binary
     fds = [reader(f) for f in ([fname] if isinstance(fname, str) else fname)]
-    fd = fds[0]
+    fd = dict(fds[0])
     for other in fds[1:]:
         assert (other["time"], other["cycle"]) == (fd["time"], fd["cycle"])
-    n1, n2, n3 = fd["nx1_out_mb"], fd["nx2_out_mb"], fd["nx3_out_mb"]
-    lx = np.array([loc[:3] for f in fds for loc in f["mb_logical"]])
-    assert len({tuple(x) for x in lx}) == len(lx), "a MeshBlock appears twice"
-    assert len(lx) == np.prod(lx.max(axis=0) + 1), "a MeshBlock is missing"
-    data = {}
-    for var in fd["var_names"]:
-        blocks = [b for f in fds for b in f["mb_data"][var]]
-        shape = ((lx[:, 2].max() + 1) * n3, (lx[:, 1].max() + 1) * n2,
-                 (lx[:, 0].max() + 1) * n1)
-        full = np.zeros(shape, dtype=blocks[0].dtype)
-        for (i, j, k), blk in zip(lx, blocks):
-            full[k*n3:(k+1)*n3, j*n2:(j+1)*n2, i*n1:(i+1)*n1] = blk
-        data[var] = full
-    return data, fd["time"], fd["cycle"]
+    fd["mb_logical"] = [loc for f in fds for loc in f["mb_logical"]]
+    fd["mb_data"] = {var: [b for f in fds for b in f["mb_data"][var]]
+                     for var in fd["var_names"]}
+    return assemble(fd), fd["time"], fd["cycle"]
 
 
 def read_vtk(fname):

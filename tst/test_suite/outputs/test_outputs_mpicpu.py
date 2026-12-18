@@ -5,8 +5,9 @@ Runs every check in output_checks.py (the same ones as test_outputs_cpu.py) on 3
 ranks. The mesh has 16 MeshBlocks, so the ranks hold 6, 5 and 5 of them, which tests
 the file offsets of the collective writes with unequal ranks. Adds checks that
   - the files written by 3 ranks hold the same data as those written by 1 rank
-  - bin and rst files written with single_file_per_rank = true hold the same data, and
-    a run restarted from per-rank rst files reproduces the original run
+  - bin and rst files written with single_file_per_rank = true hold the same data
+    (read both directly and with bin_convert.read_all_ranks_binary), and a run
+    restarted from per-rank rst files reproduces the original run
   - a run restarted on a different number of ranks reproduces the original run
 """
 
@@ -26,9 +27,11 @@ from test_suite.outputs.output_checks import (  # noqa: F401 (fixtures and tests
     test_event_log_quiet_run, test_invalid_variable,
 )
 from test_suite.outputs.output_checks import (
-    BASENAME, INPUT_FILE, LAST, W_BCC, check_run, read_bin, read_vtk, run_athena,
+    BASENAME, INPUT_FILE, LAST, W_BCC, assemble, check_run, read_bin, read_vtk,
+    run_athena,
 )
 import athena_read
+import bin_convert
 
 NRANKS = 3
 
@@ -147,6 +150,11 @@ def test_single_file_per_rank(launch, wave, tmp_path):  # noqa: F811 (fixture)
     assert (pcycle, ptime) == (scycle, stime)
     for k in W_BCC:
         assert np.array_equal(per_rank[k], single[k]), f"per-rank bin {k} differs"
+    # the reader in vis/python must find every rank's file, although the ranks hold
+    # different numbers of MeshBlocks and so write files of different sizes
+    combined = assemble(bin_convert.read_all_ranks_binary(files[0]))
+    for k in W_BCC:
+        assert np.array_equal(combined[k], single[k]), f"read_all_ranks_binary {k}"
 
     rst_files = sorted(glob.glob(os.path.join(
         rundir, "rst", "rank_*", f"{BASENAME}.00001.rst")))
