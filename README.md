@@ -14,10 +14,11 @@ AthenaK is targeting challenging problems that require exascale resources, and a
 - Non-relativistic (Newtonian) hydrodynamics and MHD
 - Special relativistic (SR) hydrodynamics and MHD
 - General relativistic (GR) hydrodynamics and MHD in stationary spacetimes
-- Relativistic radiation transport
-- Lagrangian tracer particles, and charged test particles
 - Numerical relativity solver using the Z4c formalism
 - GR hydrodynamics and MHD in dynamical spacetimes
+- Relativistic radiation transport via direct solution of the transfer equation
+- Lagrangian tracer particles, and charged test particles
+- Newtonian self-gravity using multi-grid
 
 The numerical algorithms implemented in AthenaK are all based on higher-order finite volume methods with a variety of reconstruction algorithms, Riemann solvers, and time integration methods.
 
