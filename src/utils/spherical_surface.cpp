@@ -217,6 +217,8 @@ void SphericalSurface::SetInterpolationIndices() {
       Real x1min = size.d_view(m).x1min, x1max = size.d_view(m).x1max;
       Real x2min = size.d_view(m).x2min, x2max = size.d_view(m).x2max;
       Real x3min = size.d_view(m).x3min, x3max = size.d_view(m).x3max;
+      // MeshBlock upper bounds are exclusive so that a point landing exactly on a
+      // MeshBlock face is owned by exactly one block; the search stops at first match.
       if (x >= x1min && x < x1max && y >= x2min && y < x2max &&
           z >= x3min && z < x3max) {
         Real dx1 = size.d_view(m).dx1;
