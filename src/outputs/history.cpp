@@ -25,10 +25,10 @@
 #include "outputs.hpp"
 
 //----------------------------------------------------------------------------------------
-// Constructor: also calls BaseTypeOutput base class constructor
+// Constructor: also calls OutputType base class constructor
 
 HistoryOutput::HistoryOutput(ParameterInput *pin, Mesh *pm, OutputParameters op) :
-  BaseTypeOutput(pin, pm, op) {
+  OutputType(pin, pm, op) {
   // cycle through physics modules and add HistoryData struct for each
   hist_data.clear();
 

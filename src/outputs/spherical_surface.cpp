@@ -183,7 +183,7 @@ const char *CenteringName(SphThetaCentering centering) {
 
 SphericalSurfaceOutput::SphericalSurfaceOutput(ParameterInput *pin, Mesh *pm,
                                                OutputParameters op)
-    : BaseTypeOutput(pin, pm, op) {
+    : OutputType(pin, pm, op) {
   mkdir("sph", 0755);
 
   std::vector<Real> rad = ParseRadii(pin, op);
@@ -212,7 +212,7 @@ void SphericalSurfaceOutput::LoadOutputData(Mesh *pm) {
 
   // Calculate derived variables, if required
   if (out_params.contains_derived) {
-    ComputeDerivedVariable(out_params.variable, pm);
+    ComputeDerivedOutputs(pm);
   }
 
   for (int n = 0; n < nout_vars; ++n) {

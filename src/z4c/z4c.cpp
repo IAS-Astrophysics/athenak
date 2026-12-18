@@ -31,25 +31,6 @@
 
 namespace z4c {
 
-char const * const Z4c::Z4c_names[Z4c::nz4c] = {
-  "z4c_chi",
-  "z4c_gxx", "z4c_gxy", "z4c_gxz", "z4c_gyy", "z4c_gyz", "z4c_gzz",
-  "z4c_Khat",
-  "z4c_Axx", "z4c_Axy", "z4c_Axz", "z4c_Ayy", "z4c_Ayz", "z4c_Azz",
-  "z4c_Gamx", "z4c_Gamy", "z4c_Gamz",
-  "z4c_Theta",
-  "z4c_alpha",
-  "z4c_betax", "z4c_betay", "z4c_betaz",
-};
-
-char const * const Z4c::Constraint_names[Z4c::ncon] = {
-  "con_C",
-  "con_H",
-  "con_M",
-  "con_Z",
-  "con_Mx", "con_My", "con_Mz",
-};
-
 /*char const * const Z4c::Matter_names[Z4c::nmat] = {
   "mat_rho",
   "mat_Sx", "mat_Sy", "mat_Sz",

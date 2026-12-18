@@ -1,0 +1,219 @@
+// AthenaXXX astrophysical plasma code
+// Copyright(C) 2020 James M. Stone <jmstone@ias.edu> and the Athena code team
+// Licensed under the 3-clause BSD License (the "LICENSE")
+//========================================================================================
+//! \file output_type.cpp
+//  \brief implements OutputType constructor, and LoadOutputData functions
+//
+
+#include <iostream>
+#include <sstream>
+#include <string>    // std::string, to_string()
+#include <cstdio>    // snprintf
+#include <algorithm> // min_element
+#include <utility>   // pair<>
+#include <vector>
+
+#include "athena.hpp"
+#include "parameter_input.hpp"
+#include "coordinates/cell_locations.hpp"
+#include "mesh/mesh.hpp"
+#include "eos/eos.hpp"
+#include "globals.hpp"
+#include "hydro/hydro.hpp"
+#include "mhd/mhd.hpp"
+#include "dyn_grmhd/dyn_grmhd.hpp"
+#include "srcterms/srcterms.hpp"
+#include "outputs.hpp"
+
+#if MPI_PARALLEL_ENABLED
+#include <mpi.h>
+#endif
+
+//----------------------------------------------------------------------------------------
+// OutputType base class constructor
+// Creates vector of output variable data
+
+OutputType::OutputType(ParameterInput *pin, Mesh *pm, OutputParameters opar) :
+    out_params(opar),
+    derived_var("derived-var",1,1,1,1,1),
+    outarray("cc_outvar",1,1,1,1,1),
+    outfield("fc_outvar",1,1,1,1) {
+  // exit for history, restart, or event log files
+  if (out_params.file_type.compare("hst") == 0 ||
+      out_params.file_type.compare("rst") == 0 ||
+      out_params.file_type.compare("log") == 0 ||
+      out_params.file_type.compare("trk") == 0) {return;}
+
+  // initialize vector containing number of output MBs per rank
+  noutmbs.assign(global_variable::nranks, 0);
+
+  // Now load STL vector of output variables
+  outvars.clear();
+
+  // make a vector of out_params.variables
+  std::vector<std::string> variables;
+
+  variables.push_back(out_params.variable);
+  if (out_params.file_type == "pdf") {
+    if (out_params.nbin2 > 1) {
+      variables.push_back(out_params.variable_2);
+    }
+  }
+
+
+  for (const auto& variable : variables) {
+    // add the variable's entries from its module output table (output_vars/*.cpp); this
+    // also checks that the module is constructed
+    if (AddTableVariable(variable, pm)) {continue;}
+
+    // a name in no module's table is not a valid choice
+    std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__ << std::endl
+              << "Variable '" << variable << "' in block '" << out_params.block_name
+              << "' in input file is not a valid choice" << std::endl;
+    std::exit(EXIT_FAILURE);
+  }
+
+  // initialize vector containing number of output MBs per rank
+  noutmbs.assign(global_variable::nranks, 0);
+}
+
+//----------------------------------------------------------------------------------------
+// OutputType::LoadOutputData()
+// create std::vector of HostArray3Ds containing data specified in <output> block for
+// this output type
+
+void OutputType::LoadOutputData(Mesh *pm) {
+  // out_data_ vector (indexed over # of output MBs) stores 4D array of variables
+  // so start iteration over number of MeshBlocks
+  // TODO(@user): get this working for multiple physics, which may be either defined/undef
+
+  // With AMR, number and location of output MBs can change between output times.
+  // So start with clean vector of output MeshBlock info, and re-compute
+  outmbs.clear();
+
+  // loop over all MeshBlocks
+  // set size & starting indices of output arrays, adjusted accordingly if gz included
+  auto &indcs = pm->mb_indcs;
+  auto &size  = pm->pmb_pack->pmb->mb_size;
+  auto &gids  = pm->pmb_pack->gids;
+  for (int m=0; m<(pm->pmb_pack->nmb_thispack); ++m) {
+    // skip if MeshBlock ID is specified and not equal to this ID
+    if (out_params.gid >= 0 && (m+gids) != out_params.gid) { continue; }
+
+    int ois,oie,ojs,oje,oks,oke;
+
+    if (out_params.include_gzs) {
+      int nout1 = indcs.nx1 + 2*(indcs.ng);
+      int nout2 = (indcs.nx2 > 1)? (indcs.nx2 + 2*(indcs.ng)) : 1;
+      int nout3 = (indcs.nx3 > 1)? (indcs.nx3 + 2*(indcs.ng)) : 1;
+      ois = 0; oie = nout1-1;
+      ojs = 0; oje = nout2-1;
+      oks = 0; oke = nout3-1;
+    } else {
+      ois = indcs.is; oie = indcs.ie;
+      ojs = indcs.js; oje = indcs.je;
+      oks = indcs.ks; oke = indcs.ke;
+    }
+
+    // check for slicing in each dimension, adjust start/end indices accordingly
+    if (out_params.slice1) {
+      // skip this MB if slice is out of range
+      if (out_params.slice_x1 <  size.h_view(m).x1min ||
+          out_params.slice_x1 >= size.h_view(m).x1max) { continue; }
+      // set index of slice
+      ois = CellCenterIndex(out_params.slice_x1, indcs.nx1,
+                            size.h_view(m).x1min, size.h_view(m).x1max);
+      ois += indcs.is;
+      oie = ois;
+    }
+
+    if (out_params.slice2) {
+      // skip this MB if slice is out of range
+      if (out_params.slice_x2 <  size.h_view(m).x2min ||
+          out_params.slice_x2 >= size.h_view(m).x2max) { continue; }
+      // set index of slice
+      ojs = CellCenterIndex(out_params.slice_x2, indcs.nx2,
+                            size.h_view(m).x2min, size.h_view(m).x2max);
+      ojs += indcs.js;
+      oje = ojs;
+    }
+
+    if (out_params.slice3) {
+      // skip this MB if slice is out of range
+      if (out_params.slice_x3 <  size.h_view(m).x3min ||
+          out_params.slice_x3 >= size.h_view(m).x3max) { continue; }
+      // set index of slice
+      oks = CellCenterIndex(out_params.slice_x3, indcs.nx3,
+                            size.h_view(m).x3min, size.h_view(m).x3max);
+      oks += indcs.ks;
+      oke = oks;
+    }
+
+    // set coordinate geometry information for MB
+    Real x1min = size.h_view(m).x1min;
+    Real x1max = size.h_view(m).x1max;
+    Real x2min = size.h_view(m).x2min;
+    Real x2max = size.h_view(m).x2max;
+    Real x3min = size.h_view(m).x3min;
+    Real x3max = size.h_view(m).x3max;
+
+    int id = pm->pmb_pack->pmb->mb_gid.h_view(m);
+    outmbs.emplace_back(id,ois,oie,ojs,oje,oks,oke,x1min,x1max,x2min,x2max,x3min,x3max);
+  }
+
+  std::fill(noutmbs.begin(), noutmbs.end(), 0);
+  noutmbs[global_variable::my_rank] = outmbs.size();
+#if MPI_PARALLEL_ENABLED
+  MPI_Allreduce(MPI_IN_PLACE, noutmbs.data(), global_variable::nranks,
+                MPI_INT, MPI_SUM, MPI_COMM_WORLD);
+#endif
+  noutmbs_min = *std::min_element(noutmbs.begin(), noutmbs.end());
+  noutmbs_max = *std::max_element(noutmbs.begin(), noutmbs.end());
+
+
+  // get number of output vars and MBs, then realloc outarray (HostArray)
+  int nout_vars = outvars.size();
+  int nout_mbs = outmbs.size();
+  // note that while ois,oie,etc. can be different on each MB, the number of cells output
+  // on each MeshBlock, i.e. (ois-ois+1), etc. is the same.
+  if (nout_mbs > 0) {
+    int nout1 = (outmbs[0].oie - outmbs[0].ois + 1);
+    int nout2 = (outmbs[0].oje - outmbs[0].ojs + 1);
+    int nout3 = (outmbs[0].oke - outmbs[0].oks + 1);
+    // NB: outarray stores all output data on Host
+    Kokkos::realloc(outarray, nout_vars, nout_mbs, nout3, nout2, nout1);
+  }
+
+  // Calculate derived variables, if required
+  if (out_params.contains_derived) {
+    ComputeDerivedOutputs(pm);
+  }
+
+  // Now copy data to host (outarray) over all variables and MeshBlocks
+  for (int n=0; n<nout_vars; ++n) {
+    for (int m=0; m<nout_mbs; ++m) {
+      int mbi = pm->FindMeshBlockIndex(outmbs[m].mb_gid);
+      std::pair<int,int> irange = std::make_pair(outmbs[m].ois, outmbs[m].oie+1);
+      std::pair<int,int> jrange = std::make_pair(outmbs[m].ojs, outmbs[m].oje+1);
+      std::pair<int,int> krange = std::make_pair(outmbs[m].oks, outmbs[m].oke+1);
+      int nout1 = (outmbs[0].oie - outmbs[0].ois + 1);
+      int nout2 = (outmbs[0].oje - outmbs[0].ojs + 1);
+      int nout3 = (outmbs[0].oke - outmbs[0].oks + 1);
+
+      // copy output variable to new device View
+      DvceArray3D<Real> d_output_var("d_out_var",nout3,nout2,nout1);
+      auto d_slice = Kokkos::subview(*(outvars[n].data_ptr), mbi, outvars[n].data_index,
+                                     krange,jrange,irange);
+      Kokkos::deep_copy(d_output_var,d_slice);
+
+      // copy new device View to host mirror View
+      DvceArray3D<Real>::HostMirror h_output_var = Kokkos::create_mirror(d_output_var);
+      Kokkos::deep_copy(h_output_var,d_output_var);
+
+      // copy host mirror to 5D host View containing all output variables
+      auto h_slice = Kokkos::subview(outarray,n,m,Kokkos::ALL,Kokkos::ALL,Kokkos::ALL);
+      Kokkos::deep_copy(h_slice,h_output_var);
+    }
+  }
+}

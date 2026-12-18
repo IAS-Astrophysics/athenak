@@ -55,8 +55,6 @@ class Z4c {
     I_Z4C_BETAX, I_Z4C_BETAY, I_Z4C_BETAZ,
     nz4c
   };
-  // Names of Z4c variables
-  static char const * const Z4c_names[nz4c];
   // Indices of Constraint variables
   enum {
     I_CON_C,
@@ -66,8 +64,6 @@ class Z4c {
     I_CON_MX, I_CON_MY, I_CON_MZ,
     ncon,
   };
-  // Names of constraint variables
-  static char const * const Constraint_names[ncon];
   // Indices of matter fields
   /*enum {
     I_MAT_RHO,

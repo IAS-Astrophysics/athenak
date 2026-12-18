@@ -34,8 +34,6 @@ class ADM {
     I_ADM_ALPHA, I_ADM_BETAX, I_ADM_BETAY, I_ADM_BETAZ,
     nadm
   };
-  // Names of ADM variables
-  static char const * const ADM_names[nadm];
 
   struct ADM_vars {
     AthenaTensor<Real, TensorSymm::NONE, 3, 0> alpha;     // lapse
