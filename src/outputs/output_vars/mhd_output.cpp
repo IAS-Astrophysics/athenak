@@ -66,7 +66,7 @@ std::vector<VarSpec> MhdOutputVars(MeshBlockPack* p) {
         { u0, {
             {"dens",IDN}, {"mom1",IM1}, {"mom2",IM2}, {"mom3",IM3},
             {"ener",IEN, FieldRule::IfIdealEos},
-        }},
+        } },
         { bcc0, { {"bcc1",IBX}, {"bcc2",IBY}, {"bcc3",IBZ} } },
     } },
 
@@ -75,7 +75,7 @@ std::vector<VarSpec> MhdOutputVars(MeshBlockPack* p) {
         { w0, {
             {"dens",IDN}, {"velx",IVX}, {"vely",IVY}, {"velz",IVZ},
             {"eint",IEN, FieldRule::IfIdealEos},
-        }},
+        } },
         { bcc0, { {"bcc1",IBX}, {"bcc2",IBY}, {"bcc3",IBZ} } },
     } },
 
