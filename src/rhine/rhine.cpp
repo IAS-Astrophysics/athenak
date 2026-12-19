@@ -59,6 +59,10 @@ Real SqrtGammaAlphaV(const ADMVars &adm, const DvceArray5D<Real> &w0,
   const Real wv_dir = (dir == 0) ? wv1 : ((dir == 1) ? wv2 : wv3);
   return sdetg * adm.alpha(m, k, j, i) * (wv_dir * iW);
 }
+
+//! Scale a step-averaged rate by wa ahead of this pass's wr*rate; wa = 0 resets it.
+KOKKOS_INLINE_FUNCTION
+void ScaleRate(Real &a, Real wa) { a = (wa != 0.0) ? wa*a : 0.0; }
 }  // namespace
 
 //----------------------------------------------------------------------------------------
@@ -95,7 +99,7 @@ RHINE::RHINE(MeshBlockPack *ppack, ParameterInput *pin) :
   pmode   = pin->GetOrAddInteger("rhine", "pmode", 1);
   apply   = pin->GetOrAddBoolean("rhine", "apply", true);
   clamp_cold = pin->GetOrAddBoolean("rhine", "clamp_cold", true);
-  fnu_physical = pin->GetOrAddBoolean("rhine", "fnu_physical", false);
+  fnu_physical = pin->GetOrAddBoolean("rhine", "fnu_physical", true);
   use_nqt = pin->GetOrAddBoolean("mhd", "use_NQT", false);
   std::string models_path = pin->GetString("rhine", "models_path");
   nets.InitFromFiles(models_path);
@@ -147,26 +151,29 @@ TaskStatus RHINE::Dispatch(Driver *pdrive, int stage, RhinePass pass) {
   using namespace dyngr;      // NOLINT
   using namespace Primitive;  // NOLINT
   ResetCrossingStateOnRegrid();
-  Real dt_apply = 0.0;
+  // Applied rates are averaged with u0's RK stage weights: aux = wa*aux + wr*rate.
+  Real dt_apply = 0.0, wa = 0.0, wr = 1.0;
   if (pass == RhinePass::source) {
     if (stage == 1) { SnapshotReference(); }
     dt_apply = (pdrive->beta[stage-1]) * (pmy_pack->pmesh->dt);
+    wa = (stage == 1) ? 0.0 : pdrive->gam0[stage-1];
+    wr = pdrive->beta[stage-1];
   }
   if (pmy_pack->pdyngr->error_policy == DynGRMHD_Error::reset_floor) {
     return use_nqt
-        ? RunPassEOS<EOSTransition<NQTLogs>, ResetFloor>(pass, dt_apply)
-        : RunPassEOS<EOSTransition<NormalLogs>, ResetFloor>(pass, dt_apply);
+        ? RunPassEOS<EOSTransition<NQTLogs>, ResetFloor>(pass, dt_apply, wa, wr)
+        : RunPassEOS<EOSTransition<NormalLogs>, ResetFloor>(pass, dt_apply, wa, wr);
   }
   return use_nqt
-      ? RunPassEOS<EOSTransition<NQTLogs>, ResetFloorTransition>(pass, dt_apply)
-      : RunPassEOS<EOSTransition<NormalLogs>, ResetFloorTransition>(pass, dt_apply);
+    ? RunPassEOS<EOSTransition<NQTLogs>, ResetFloorTransition>(pass, dt_apply, wa, wr)
+    : RunPassEOS<EOSTransition<NormalLogs>, ResetFloorTransition>(pass, dt_apply, wa, wr);
 }
 
 //----------------------------------------------------------------------------------------
-//! \fn TaskStatus RHINE::RunPassEOS(RhinePass pass, Real dt_apply_code)
+//! \fn TaskStatus RHINE::RunPassEOS(RhinePass pass, Real dt_apply_code, Real wa, Real wr)
 //! \brief Resync first, then evaluate the network (GR-Athena++ ordering).
 template<class EOSPolicy, class ErrorPolicy>
-TaskStatus RHINE::RunPassEOS(RhinePass pass, Real dt_apply_code) {
+TaskStatus RHINE::RunPassEOS(RhinePass pass, Real dt_apply_code, Real wa, Real wr) {
   if (pass == RhinePass::poststep) {
     NSEResyncEOS<EOSPolicy, ErrorPolicy>();
     if (!diag_due) {
@@ -175,7 +182,7 @@ TaskStatus RHINE::RunPassEOS(RhinePass pass, Real dt_apply_code) {
     }
   }
   diag_fresh = (pass != RhinePass::source);
-  return NetworkStepEOS<EOSPolicy, ErrorPolicy>(dt_apply_code);
+  return NetworkStepEOS<EOSPolicy, ErrorPolicy>(dt_apply_code, wa, wr);
 }
 
 //----------------------------------------------------------------------------------------
@@ -188,14 +195,12 @@ void RHINE::SnapshotReference() {
   int ks = indcs.ks, ke = indcs.ke;
   auto &w0 = pmy_pack->pmhd->w0;
   auto &r0_ = r0;
-  auto &aux_ = aux;
 
   par_for("rhine_r0", DevExeSpace(), 0, pmy_pack->nmb_thispack-1, ks, ke, js, je, is, ie,
   KOKKOS_LAMBDA(const int m, const int k, const int j, const int i) {
     for (int l = 0; l < N_RHINE_SCALARS; ++l) {
       r0_(m, l, k, j, i) = w0(m, I_YE + l, k, j, i);
     }
-    aux_(m, A_QEXIT, k, j, i) = 0.0;
   });
 }
 
@@ -290,10 +295,10 @@ TaskStatus RHINE::NSEResyncEOS() {
 }
 
 //----------------------------------------------------------------------------------------
-//! \fn TaskStatus RHINE::NetworkStepEOS(Real dt_apply_code)
+//! \fn TaskStatus RHINE::NetworkStepEOS(Real dt_apply_code, Real wa, Real wr)
 //! \brief Evaluate RHINE per cell: diagnostics always, back-reaction if dt_apply_code > 0.
 template<class EOSPolicy, class ErrorPolicy>
-TaskStatus RHINE::NetworkStepEOS(Real dt_apply_code) {
+TaskStatus RHINE::NetworkStepEOS(Real dt_apply_code, Real wa, Real wr) {
   auto &indcs = pmy_pack->pmesh->mb_indcs;
   int is = indcs.is, ie = indcs.ie;
   int js = indcs.js, je = indcs.je;
@@ -326,7 +331,7 @@ TaskStatus RHINE::NetworkStepEOS(Real dt_apply_code) {
   const bool apply_ = apply && (dt_apply_code > 0.0);
   const bool use_r0 = apply_;
   // The deposited heating (A_HEAT, A_QDOT, A_LNU, A_QPHYS) is recorded where it is
-  // applied: in the source stages, against the frozen step-start reference.
+  // applied: in the source stages.
   const bool own_rates = apply_ || !apply;
   // Compute reaction/heating split only where it is consumed.
   const bool want_phys = fnu_physical || (own_rates && diag_due);
@@ -359,8 +364,19 @@ TaskStatus RHINE::NetworkStepEOS(Real dt_apply_code) {
 
   par_for("rhine_src", DevExeSpace(), 0, nmb-1, ks, ke, js, je, is, ie,
   KOKKOS_LAMBDA(const int m, const int k, const int j, const int i) {
+    if (own_rates) {
+      ScaleRate(aux_(m, A_HEAT,  k, j, i), wa);
+      ScaleRate(aux_(m, A_QDOT,  k, j, i), wa);
+      ScaleRate(aux_(m, A_LNU,   k, j, i), wa);
+      ScaleRate(aux_(m, A_QPHYS, k, j, i), wa);
+    }
+    if (apply_) { ScaleRate(aux_(m, A_QEXIT, k, j, i), wa); }
     if (excise_ && excision_floor_(m, k, j, i)) {
-      for (int l = 0; l < A_NSEST; ++l) { aux_(m, l, k, j, i) = 0.0; }
+      for (int l = 0; l < A_NSEST; ++l) {
+        if (l != A_HEAT && l != A_QDOT && l != A_LNU && l != A_QPHYS) {
+          aux_(m, l, k, j, i) = 0.0;
+        }
+      }
       return;
     }
     const Real mb_conv = eos.GetBaryonMass();     // combined mass+density factor
@@ -382,13 +398,6 @@ TaskStatus RHINE::NetworkStepEOS(Real dt_apply_code) {
     aux_(m, A_TRANS, k, j, i) = w;
     aux_(m, A_XERR, k, j, i) = Y[SCXN] + Y[SCXP] + Y[SCXA] + Y[SCXH] - 1.0;
 
-    // Zero the rate diagnostics by default.
-    if (own_rates) {
-      aux_(m, A_HEAT, k, j, i) = 0.0;
-      aux_(m, A_QDOT, k, j, i) = 0.0;
-      aux_(m, A_LNU,  k, j, i) = 0.0;
-      aux_(m, A_QPHYS, k, j, i) = 0.0;
-    }
     aux_(m, A_FNU,  k, j, i) = 0.0;
     aux_(m, A_DYE,  k, j, i) = 0.0;
     aux_(m, A_DYN,  k, j, i) = 0.0;
@@ -465,7 +474,8 @@ TaskStatus RHINE::NetworkStepEOS(Real dt_apply_code) {
     const Real rho_cgs = M_U_G * n_cm3;                  // RHINE input [g/cm^3]
 
     Real ye0 = ye, yn0 = yn, ya0 = ya, yh0 = yh, ah0 = ah;
-    Real mass0 = mb_MeV*(1.0 + Y_s[SCEB]) - M_U_MEV;  // mass excess [MeV/baryon]
+    // Advected mass excess of the current stage [MeV/baryon].
+    const Real mass0 = mb_MeV*(1.0 + Y_s[SCEB]) - M_U_MEV;
     if (use_r0) {
       Real Y0[MAX_SPECIES] = {0.0};
       Real Y0_s[MAX_SPECIES];
@@ -484,7 +494,6 @@ TaskStatus RHINE::NetworkStepEOS(Real dt_apply_code) {
           const Real f0 = s_max / s_b0;
           yn0 *= f0; ya0 *= f0; yh0 *= f0;
         }
-        mass0 = mb_MeV*(1.0 + Y0_s[SCEB]) - M_U_MEV;
       }
     }
 
@@ -530,7 +539,7 @@ TaskStatus RHINE::NetworkStepEOS(Real dt_apply_code) {
 
     // Diagnostics.
     if (own_rates) {
-      aux_(m, A_HEAT, k, j, i) = -(dma - fnu * dm_nu) * MEV_TO_ERG * n_cm3;
+      aux_(m, A_HEAT, k, j, i) += wr * (-(dma - fnu * dm_nu) * MEV_TO_ERG * n_cm3);
     }
     aux_(m, A_FNU,  k, j, i) = fnu;
     aux_(m, A_DYE,  k, j, i) = dye;
@@ -545,15 +554,15 @@ TaskStatus RHINE::NetworkStepEOS(Real dt_apply_code) {
     const Real qdot = -dma * to_code - lnu;
     const bool exiting = apply_ && aux_(m, A_NSEST, k, j, i) >= 2.0;
     if (own_rates) {
-      aux_(m, A_QDOT, k, j, i) = qdot;
-      aux_(m, A_LNU,  k, j, i) = lnu;
+      aux_(m, A_QDOT, k, j, i) += wr * qdot;
+      aux_(m, A_LNU,  k, j, i) += wr * lnu;
       if (want_phys_ && !exiting) {
-        aux_(m, A_QPHYS, k, j, i) = -(1.0 - fnu) * dm_phys * to_code;
+        aux_(m, A_QPHYS, k, j, i) += wr * (-(1.0 - fnu) * dm_phys * to_code);
       }
     }
 
     if (exiting) {
-      aux_(m, A_QEXIT, k, j, i) = qdot;
+      aux_(m, A_QEXIT, k, j, i) += wr * qdot;
       aux_(m, A_NSEST, k, j, i) = 3.0;
     }
 

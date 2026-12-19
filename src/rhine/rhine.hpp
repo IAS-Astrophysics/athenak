@@ -103,15 +103,17 @@ class RHINE {
   bool diag_fresh = false;
   int  amr_seq = 0;  // mesh-update sequence the NSE-crossing state belongs to
 
-  // Diagnostic array (nmb, N_RHINE_AUX, nc3, nc2, nc1).
+  // Diagnostic array (nmb, N_RHINE_AUX, nc3, nc2, nc1). With apply, A_HEAT, A_QDOT,
+  // A_LNU, A_QPHYS and A_QEXIT are step averages of the applied rates.
   DvceArray5D<Real> aux;
   // Composition frozen at full-step start; the network's '0' reference in the source
   // pass (GR-Athena++ pscalars->r0). (nmb, N_RHINE_SCALARS, nc3, nc2, nc1).
   DvceArray5D<Real> r0;
 
-  //! `dt_apply_code <= 0` makes the evaluation diagnostics-only.
+  //! `dt_apply_code <= 0` makes the evaluation diagnostics-only. Owned rate channels
+  //! become wa*aux + wr*rate.
   template<class EOSPolicy, class ErrorPolicy>
-  TaskStatus NetworkStepEOS(Real dt_apply_code);
+  TaskStatus NetworkStepEOS(Real dt_apply_code, Real wa, Real wr);
 
   template<class EOSPolicy, class ErrorPolicy>
   TaskStatus NSEResyncEOS();
@@ -124,7 +126,7 @@ class RHINE {
   TaskStatus Dispatch(Driver *pdrive, int stage, RhinePass pass);
 
   template<class EOSPolicy, class ErrorPolicy>
-  TaskStatus RunPassEOS(RhinePass pass, Real dt_apply_code);
+  TaskStatus RunPassEOS(RhinePass pass, Real dt_apply_code, Real wa, Real wr);
 
   MeshBlockPack *pmy_pack;
 };
