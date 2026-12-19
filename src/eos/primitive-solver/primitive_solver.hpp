@@ -568,7 +568,7 @@ SolverResult PrimitiveSolver<EOSPolicy, ErrorPolicy>::ConToPrim(Real prim[NPRIM]
   // The atmosphere and density clauses move n, the temperature clause does not.
   solver_result.temp_floor = floored && n == n_c2p &&
                              n_c2p >= eos.GetDensityFloor()*eos.GetThreshold();
-  if (floored && eos.IsPrimitiveFlooringFailure()) {
+  if (floored && !solver_result.temp_floor && eos.IsPrimitiveFlooringFailure()) {
     HandleFailure(prim, cons, b, g3d, solver_result);
     solver_result.error = Error::PRIM_FLOOR;
     return solver_result;

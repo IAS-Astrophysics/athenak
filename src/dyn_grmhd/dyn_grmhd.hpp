@@ -215,6 +215,8 @@ class DynGRMHDPS : public DynGRMHD {
   virtual void QueueDynGRMHDTasks();
 
   virtual TaskStatus ConToPrim(Driver* pdrive, int stage);
+  // C2P outside the RK stages (after the operator-split update)
+  TaskStatus ConToPrimPostStep(Driver* pdrive, int stage) { return ConToPrim(pdrive, 0); }
   virtual TaskStatus NSEResync(Driver* pdrive, int stage);
   virtual void ConToPrimBC(int is, int ie, int js, int je, int ks, int ke);
   virtual void PrimToConInit(int is, int ie, int js, int je, int ks, int ke);

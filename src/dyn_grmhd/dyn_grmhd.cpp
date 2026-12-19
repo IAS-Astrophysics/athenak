@@ -588,7 +588,7 @@ void DynGRMHDPS<EOSPolicy, ErrorPolicy>::QueueDynGRMHDTasks() {
                    Task_AfterTimeIntegrator, {MHD_RecvU});
     pnr->QueueTask(&MHD::ApplyPhysicalBCs, pmhd, MHD_BCS, "MHD_BCS",
                    Task_AfterTimeIntegrator, {MHD_Prolong});
-    pnr->QueueTask(&DynGRMHDPS<EOSPolicy, ErrorPolicy>::ConToPrim, this, MHD_C2P,
+    pnr->QueueTask(&DynGRMHDPS<EOSPolicy, ErrorPolicy>::ConToPrimPostStep, this, MHD_C2P,
                    "MHD_C2P", Task_AfterTimeIntegrator, {MHD_BCS});
     pnr->QueueTask(&MHD::ClearSendU, pmhd, MHD_ClearSU, "MHD_ClearSU",
                    Task_AfterTimeIntegrator, {MHD_C2P});
@@ -722,8 +722,14 @@ TaskStatus DynGRMHDPS<EOSPolicy, ErrorPolicy>::ConToPrim(Driver *pdrive, int sta
   int n1m1 = indcs.nx1 + 2*ng - 1;
   int n2m1 = (indcs.nx2 > 1)? (indcs.nx2 + 2*ng - 1) : 0;
   int n3m1 = (indcs.nx3 > 1)? (indcs.nx3 + 2*ng - 1) : 0;
+  // Weight of this stage's floor injection in the step-end state (exact for SSP RK).
+  Real tclamp_weight = 1.0;
+  for (int s = stage; s >= 1 && s < pdrive->nexp_stages; ++s) {
+    tclamp_weight *= pdrive->gam0[s];
+  }
   eos.ConsToPrim(pmy_pack->pmhd->u0, pmy_pack->pmhd->b0, pmy_pack->pmhd->bcc0,
-                 pmy_pack->pmhd->w0, temperature, 0, n1m1, 0, n2m1, 0, n3m1, false);
+                 pmy_pack->pmhd->w0, temperature, 0, n1m1, 0, n2m1, 0, n3m1, false,
+                 tclamp_weight);
   return TaskStatus::complete;
 }
 

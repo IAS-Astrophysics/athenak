@@ -426,7 +426,8 @@ class PrimitiveSolverHydro {
                   DvceArray5D<Real> &bcc0, DvceArray5D<Real> &prim,
                   DvceArray5D<Real> &temperature,
                   const int il, const int iu, const int jl, const int ju,
-                  const int kl, const int ku, bool floors_only=false) {
+                  const int kl, const int ku, bool floors_only=false,
+                  Real tclamp_weight=1.0) {
     int &nhyd = pmy_pack->pmhd->nmhd;
     int &nscal = pmy_pack->pmhd->nscalars;
     int &nmb = pmy_pack->nmb_thispack;
@@ -659,11 +660,13 @@ class PrimitiveSolverHydro {
 
         temperature(m,0,k,j,i) = prim_pt[PTM];
 
-        // Temperature floors in active cells and the energy they inject.
+        // Temperature floors in active cells and the energy they inject; the count
+        // skips roundoff-level resets (|dtau| <= 1e-12 D).
         if (result.temp_floor && !result.cons_floor && i >= is && i <= ie &&
             j >= js && j <= je && k >= ks && k <= ke) {
-          sumtclamp++;
-          sumetclamp += (cons_pt[CTA] - cons_pt_old[CTA])*sdetg*size.d_view(m).dx1*
+          const Real dtau = cons_pt[CTA] - cons_pt_old[CTA];
+          sumtclamp += (fabs(dtau) > 1.0e-12*cons_pt_old[CDN]);
+          sumetclamp += tclamp_weight*dtau*sdetg*size.d_view(m).dx1*
                         size.d_view(m).dx2*size.d_view(m).dx3;
         }
 
