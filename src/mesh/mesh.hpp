@@ -70,8 +70,11 @@ struct LogicalLocation {
 
 struct EventCounters {
   int nfofc, neos_dfloor, neos_efloor, neos_tfloor, neos_vceil, neos_fail, maxit_c2p;
+  int neos_tclamp;      // PrimitiveSolver temperature floors
+  Real eos_tclamp_e;    // energy they injected
   EventCounters() : nfofc(0), neos_dfloor(0), neos_efloor(0), neos_tfloor(0),
-                    neos_vceil(0), neos_fail(0), maxit_c2p(0) {}
+                    neos_vceil(0), neos_fail(0), maxit_c2p(0), neos_tclamp(0),
+                    eos_tclamp_e(0.0) {}
 };
 
 // Forward declarations required due to recursive definitions amongst mesh classes

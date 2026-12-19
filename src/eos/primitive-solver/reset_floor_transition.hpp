@@ -38,9 +38,11 @@ class ResetFloorTransition : public ErrorPolicyInterface {
     hd_t_min = 0.0;
   }
 
-  /// Floor for primitive variables. Adds two wedge clauses that push a state
-  /// out of the region where neither table is valid (n below the compose edge
-  /// while T is above the Helmholtz edge, and vice versa). Floors accumulate.
+  /// Floor for primitive variables. A wedge clause pushes a state out of the region
+  /// where neither table is valid (n below the compose edge while T is above the
+  /// Helmholtz edge). The temperature floor is the minimum the inversions clamp to
+  /// (compose min_T from the ramp bottom up), matched within roundoff so that a
+  /// clamped state always counts as floored. Floors accumulate.
   KOKKOS_INLINE_FUNCTION bool PrimitiveFloor(Real& n, Real v[3], Real& T, Real *Y,
                                              int n_species) const {
     if (n < n_atm*n_threshold) {
@@ -55,16 +57,13 @@ class ResetFloorTransition : public ErrorPolicyInterface {
       return true;
     }
     bool adjusted = false;
-    if (T < T_atm) {
-      T = T_atm;
-      adjusted = true;
-    }
     if ((T > ld_t_max) && (n < hd_n_min)) {
       n = hd_n_min;
       adjusted = true;
     }
-    if ((n > ld_n_max) && (T < hd_t_min)) {
-      T = hd_t_min;
+    const Real T_min = (n >= ld_n_max) ? fmax(hd_t_min, T_atm) : T_atm;
+    if (T <= T_min*(1.0 + 1.0e-12)) {
+      T = T_min;
       adjusted = true;
     }
     return adjusted;
@@ -178,7 +177,8 @@ class ResetFloorTransition : public ErrorPolicyInterface {
     adjust_conserved = adjust;
   }
 
-  /// Set the validity edges of the low- and high-density branches.
+  /// Set the validity edges of the low- and high-density branches (n in EOS units,
+  /// T in code units).
   KOKKOS_INLINE_FUNCTION void SetTableBoundaries(Real ld_n, Real hd_n,
                                                  Real ld_t, Real hd_t) {
     ld_n_max = ld_n;

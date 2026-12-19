@@ -184,11 +184,15 @@ class PrimitiveSolverHydro {
       // Keep the value in use in the parameters for restarts.
       pin->GetOrAddReal(block, "helm_n_max", ps.GetEOS().GetHelmholtzNMax());
 
-      // Hand the table validity edges to the transition-aware error policy.
+      // Hand the table validity edges to the transition-aware error policy (T in
+      // code units).
       if constexpr (std::is_same_v<Primitive::ResetFloorTransition, ErrorPolicy>) {
         Real ld_n, hd_n, ld_t, hd_t;
         ps.GetEOS().GetTableBoundaries(ld_n, hd_n, ld_t, hd_t);
-        ps.GetEOSMutable().SetTableBoundaries(ld_n, hd_n, ld_t, hd_t);
+        auto &eos = ps.GetEOSMutable();
+        const Real t_conv =
+            eos.GetEOSUnitSystem().TemperatureConversion(eos.GetCodeUnitSystem());
+        eos.SetTableBoundaries(ld_n, hd_n, ld_t*t_conv, hd_t*t_conv);
       }
     }
   }
@@ -442,11 +446,11 @@ class PrimitiveSolverHydro {
 
     auto &indcs = pmy_pack->pmesh->mb_indcs;
     int &is = indcs.is;
-    //int &ie = indcs.ie;
+    int &ie = indcs.ie;
     int &js = indcs.js;
-    //int &je = indcs.je;
+    int &je = indcs.je;
     int &ks = indcs.ks;
-    //int &ke = indcs.ke;
+    int &ke = indcs.ke;
     auto &size = pmy_pack->pmb->mb_size;
 
     const int ni = (iu - il + 1);
@@ -472,9 +476,10 @@ class PrimitiveSolverHydro {
 
     // FIXME(JMF): We can short-circuit the primitive solve if FOFC is already enabled
     // due to a maximum principle violation.
-    int count_errs=0;
+    int count_errs=0, count_tclamp=0;
+    Real e_tclamp=0.0;
     Kokkos::parallel_reduce("pshyd_c2p",Kokkos::RangePolicy<>(DevExeSpace(), 0, nmkji),
-    KOKKOS_LAMBDA(const int &idx, int &sumerrs) {
+    KOKKOS_LAMBDA(const int &idx, int &sumerrs, int &sumtclamp, Real &sumetclamp) {
       int m = (idx)/nkji;
       int k = (idx - m*nkji)/nji;
       int j = (idx - m*nkji - k*nji)/ni;
@@ -559,6 +564,7 @@ class PrimitiveSolverHydro {
             result.cons_floor = false;
             result.prim_floor = false;
             result.cons_adjusted = true;
+            result.temp_floor = false;
             ps_.PrimToCon(prim_pt, cons_pt, b3u, g3d);
           } else {
             result = ps_.ConToPrim(prim_pt, cons_pt, b3u, g3d, g3u);
@@ -653,6 +659,14 @@ class PrimitiveSolverHydro {
 
         temperature(m,0,k,j,i) = prim_pt[PTM];
 
+        // Temperature floors in active cells and the energy they inject.
+        if (result.temp_floor && !result.cons_floor && i >= is && i <= ie &&
+            j >= js && j <= je && k >= ks && k <= ke) {
+          sumtclamp++;
+          sumetclamp += (cons_pt[CTA] - cons_pt_old[CTA])*sdetg*size.d_view(m).dx1*
+                        size.d_view(m).dx2*size.d_view(m).dx3;
+        }
+
         // If the conservative variables were floored or adjusted for consistency,
         // we need to copy the conserved variables, too.
         if (result.cons_floor || result.cons_adjusted) {
@@ -692,13 +706,16 @@ class PrimitiveSolverHydro {
           }
         }
       }
-    }, Kokkos::Sum<int>(count_errs));
+    }, Kokkos::Sum<int>(count_errs), Kokkos::Sum<int>(count_tclamp),
+       Kokkos::Sum<Real>(e_tclamp));
 
     if (floors_only) {
       ps.GetEOSMutable().SetPrimitiveFloorFailure(prim_failure);
       ps.GetEOSMutable().SetConservedFloorFailure(cons_failure);
     } else {
       nerrs += count_errs;
+      pmy_pack->pmesh->ecounter.neos_tclamp += count_tclamp;
+      pmy_pack->pmesh->ecounter.eos_tclamp_e += e_tclamp;
     }
     if (count_errs > 0) {
       Kokkos::deep_copy(nprinted, 0);
