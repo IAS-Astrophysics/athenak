@@ -1,0 +1,66 @@
+# build: cmake -B build && cmake --build build -j  (built-in problem generators, no -D PROBLEM)
+
+<comment>
+problem   = dyn-GR face frame unit test
+
+<job>
+basename  = dyngr_frame
+
+<mesh>
+nghost    = 4
+nx1       = 8
+x1min     = 0.0
+x1max     = 1.0
+ix1_bc    = periodic
+ox1_bc    = periodic
+
+nx2       = 8
+x2min     = 0.0
+x2max     = 1.0
+ix2_bc    = periodic
+ox2_bc    = periodic
+
+nx3       = 8
+x3min     = 0.0
+x3max     = 1.0
+ix3_bc    = periodic
+ox3_bc    = periodic
+
+<meshblock>
+nx1       = 8
+nx2       = 8
+nx3       = 8
+
+<time>
+evolution  = dynamic
+integrator = rk3
+cfl_number = 0.4
+nlim       = 0
+tlim       = 0
+ndiag      = 1
+
+<coord>
+general_rel = true
+minkowski   = true
+excise      = false
+m           = 0.0
+a           = 0.0
+
+<mhd>
+eos         = ideal
+dyn_eos     = ideal
+dyn_error   = reset_floor
+reconstruct = ppm4
+rsolver     = llf
+gamma       = 1.6666666666666667
+dfloor      = 1.0e-10
+pfloor      = 1.0e-12
+dthreshold  = 1.0
+dyn_scratch = 0
+
+<adm>
+
+<problem>
+pgen_name = dyngr_frame
+nsamples  = 2000
+seed      = 20260924

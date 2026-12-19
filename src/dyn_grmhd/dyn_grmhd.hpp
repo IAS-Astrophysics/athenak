@@ -14,6 +14,7 @@
 #include "driver/driver.hpp"
 #include "eos/primitive-solver/unit_system.hpp"
 #include "eos/primitive_solver_hyd.hpp"
+#include "dyn_grmhd/efl/efl.hpp"
 
 enum class DynGRMHD_RSolver {llf_dyngr, hlle_dyngr};   // Riemann solvers for dynamical GR
 enum class DynGRMHD_EOS {eos_ideal, eos_piecewise_poly,
@@ -75,6 +76,8 @@ struct DynGRMHDTaskIDs {
   TaskID postrad_clear;
 };
 
+class MeshBoundaryValuesCC;
+
 namespace dyngr {
 
 class DynGRMHD {
@@ -89,6 +92,9 @@ class DynGRMHD {
   TaskStatus SetADMVariables(Driver *d, int stage);
   TaskStatus UpdateExcisionMasks(Driver *d, int stage);
   TaskStatus ApplyPhysicalBCs(Driver *d, int stage);
+
+  TaskStatus EFLInitRecv(Driver *d, int stage);
+  TaskStatus EFLClear(Driver *d, int stage);
 
   // functions
 
@@ -121,6 +127,14 @@ class DynGRMHD {
   // Storage for temperature
   DvceArray5D<Real> temperature;
 
+  efl::EFLParams efl_params;
+
+  efl::EFLData efl_data;
+
+  MeshBoundaryValuesCC *pbval_efl = nullptr;
+
+  DvceArray5D<Real> *EFLRingForAMR();
+
  protected:
   MeshBlockPack *pmy_pack;  // ptr to MeshBlockPack containing this Hydro
   int scratch_level;        // GPU scratch level for flux and source calculations
@@ -130,13 +144,17 @@ class DynGRMHD {
   bool scalar_pplimiter;    // Apply positivity preserving limiter on scalar
   bool upwind_scalars;      // species flux = mass flux x upwind X (sharper) instead of
                             // the Riemann solver's own flux (consistent with tau)
+  DvceArray4D<Real> efl_fd_lo;  // low-order mass flux before the EFL blend; used to
+                                // carry the blend's mass-flux change into the scalars
 };
 
 template<class EOSPolicy, class ErrorPolicy>
 class DynGRMHDPS : public DynGRMHD {
  public:
   DynGRMHDPS(MeshBlockPack *ppack, ParameterInput *pin) :
-      DynGRMHD(ppack, pin), eos("mhd", ppack, pin) {}
+      DynGRMHD(ppack, pin), eos("mhd", ppack, pin) {
+    EFLCheckEOS(pin);
+  }
   virtual ~DynGRMHDPS() {}
 
   // Dynamical EOS
@@ -145,6 +163,19 @@ class DynGRMHDPS : public DynGRMHD {
   // CalculateFluxes function templated over Riemann Solvers
   template<DynGRMHD_RSolver T>
   TaskStatus CalcFluxes(Driver *d, int stage);
+
+  TaskStatus UpdateEFL(Driver *d, int stage);
+  TaskStatus EFLRecvPrep(Driver *d, int stage);
+
+  template<int Dir>
+  void EFLDirection();
+
+  void EFLPrep();
+  void EFLCheckEOS(ParameterInput *pin);
+
+  void EFLPrepMHD();
+  template<int Dir>
+  void EFLDirectionMHD();
 
   template<DynGRMHD_RSolver T>
   void FOFC(Driver *d, int stage);

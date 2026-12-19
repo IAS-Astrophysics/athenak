@@ -25,6 +25,7 @@
 #include "hydro/hydro.hpp"
 #include "mhd/mhd.hpp"
 #include "coordinates/adm.hpp"
+#include "dyn_grmhd/dyn_grmhd.hpp"
 #include "z4c/compact_object_tracker.hpp"
 #include "z4c/z4c.hpp"
 #include "radiation/radiation.hpp"
@@ -682,6 +683,13 @@ void RestartOutput::WriteOutputFile(Mesh *pm, ParameterInput *pin) {
     IOWrapperSizeT offset_zoom = step1size + step2size + step3size
                                  + sizeof(IOWrapperSizeT) + data_size*(pm->nmb_total);
     pm->pzoom->WriteRestartFile(resfile, offset_zoom, single_file_per_rank);
+  }
+
+  dyngr::DynGRMHD *pdyngr = pm->pmb_pack->pdyngr;
+  if (pdyngr != nullptr && pdyngr->efl_params.enabled && pm->pzoom == nullptr) {
+    IOWrapperSizeT offset_efl = step1size + step2size + step3size + sizeof(IOWrapperSizeT)
+        + data_size*(single_file_per_rank ? pm->nmb_thisrank : pm->nmb_total);
+    pdyngr->efl_data.WriteRestartSection(pm, resfile, offset_efl, single_file_per_rank);
   }
 
   // close file, clean up

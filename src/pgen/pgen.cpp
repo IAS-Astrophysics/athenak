@@ -23,6 +23,7 @@
 #include "hydro/hydro.hpp"
 #include "mhd/mhd.hpp"
 #include "coordinates/adm.hpp"
+#include "dyn_grmhd/dyn_grmhd.hpp"
 #include "z4c/compact_object_tracker.hpp"
 #include "z4c/z4c.hpp"
 #include "radiation/radiation.hpp"
@@ -686,6 +687,13 @@ ProblemGenerator::ProblemGenerator(ParameterInput *pin, Mesh *pm, IOWrapper resf
     pm->pzoom->ReadRestartFile(resfile, zoom_offset, single_file_per_rank);
   }
 
+  dyngr::DynGRMHD *pdyngr = pm->pmb_pack->pdyngr;
+  if (pdyngr != nullptr && pdyngr->efl_params.enabled && pm->pzoom == nullptr) {
+    IOWrapperSizeT efl_offset = headeroffset
+        + data_size*(single_file_per_rank ? pm->nmb_thisrank : pm->nmb_total);
+    pdyngr->efl_data.ReadRestartSection(pm, resfile, efl_offset, single_file_per_rank);
+  }
+
   // Check that user defined BCs were enrolled if needed
   if (user_bcs) {
     if (user_bcs_func == nullptr) {
@@ -1036,6 +1044,10 @@ void ProblemGenerator::CallProblemGenerator(ParameterInput *pin, bool is_restart
     GaussLegendre(pin, is_restart);
   } else if (pgen_fun_name.compare("rad_m1_core") == 0) {
     RadM1Core(pin, is_restart);
+  } else if (pgen_fun_name.compare("efl_eigen_grhd") == 0) {
+    EFLEigenGRHD(pin, is_restart);
+  } else if (pgen_fun_name.compare("dyngr_frame") == 0) {
+    DynGRFrame(pin, is_restart);
   } else {
     // name not set on command line or input file, print warning and quit
     std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__ << std::endl

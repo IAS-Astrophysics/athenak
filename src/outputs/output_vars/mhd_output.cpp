@@ -22,12 +22,16 @@
 
 namespace {
 bool HasDynGR(MeshBlockPack* p) { return p->pdyngr != nullptr; }
+bool HasEFL(MeshBlockPack* p) {
+  return p->pdyngr != nullptr && p->pdyngr->efl_params.enabled;
+}
 } // namespace
 
 std::vector<VarSpec> MhdOutputVars(MeshBlockPack* p) {
   auto* u0   = (p->pmhd != nullptr) ? &(p->pmhd->u0) : nullptr;     // conserved
   auto* w0   = (p->pmhd != nullptr) ? &(p->pmhd->w0) : nullptr;     // primitive
   auto* bcc0 = (p->pmhd != nullptr) ? &(p->pmhd->bcc0) : nullptr;   // cell-centered B
+  auto* efl_er = (p->pdyngr != nullptr) ? &(p->pdyngr->efl_data.er) : nullptr;  // EFL
   return {
     // --- conserved (u0); mhd_u also gets r_NN scalars ---
     { "mhd_u_d",  { { u0, { {"dens",IDN} } } } },
@@ -81,6 +85,10 @@ std::vector<VarSpec> MhdOutputVars(MeshBlockPack* p) {
 
     // --- dynamical-GR temperature only (added by ApplyDynGR) ---
     { "mhd_t", { }, { HasDynGR, "DynGRMHD", "an <adm> or <z4c> block" } },
+    // entropy-residual sensor of the entropy flux limiter (EFL)
+    { "mhd_efl_er", { { efl_er, { {"efl_er", 0} } } },
+      { HasEFL, "entropy flux limiter",
+        "a dynamical-GR MHD run with <mhd>/efl = true" } },
 
     // --- derived quantities (computed into derived_var) ---
     { "mhd_wz",   { { nullptr, { {"vorz",0} }, ComputeMhdVorz } } },
