@@ -21,10 +21,10 @@
 #include "outputs.hpp"
 
 //----------------------------------------------------------------------------------------
-// ctor: also calls BaseTypeOutput base class constructor
+// ctor: also calls OutputType base class constructor
 
 EventLogOutput::EventLogOutput(ParameterInput *pin, Mesh *pm, OutputParameters op) :
-  BaseTypeOutput(pin, pm, op) {
+  OutputType(pin, pm, op) {
   header_written = false;
 }
 

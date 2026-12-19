@@ -18,6 +18,7 @@
 #include <string>
 #include <limits>
 #include <cstdio>
+#include <type_traits>
 
 #include <Kokkos_Core.hpp>
 
@@ -48,7 +49,8 @@ class EOSCompOSE : public EOSPolicyInterface, public LogPolicy, public SupportsE
     ECMUB   = 2,   //! baryon chemical potential [MeV]
     ECMUQ   = 3,   //! charge chemical potential [MeV]
     ECMUL   = 4,   //! lepton chemical potential [MeV]
-    ECLOGE  = 5,   //! log (total energy density / 1 MeV fm^-3)
+    ECLOGE  = 5,   //! log (total energy density / 1 MeV fm^-3); for NQT logs the log
+                   //! of the energy per baryon minus m_mn_eff [MeV]
     ECCS    = 6,   //! sound speed [c]
     ECYN    = 7,   //! Y[n], neutron fraction
     ECYP    = 8,   //! Y[p], proton fraction
@@ -91,6 +93,7 @@ class EOSCompOSE : public EOSPolicyInterface, public LogPolicy, public SupportsE
     m_nt = 0;
     m_ny = 0;
     m_min_h = std::numeric_limits<Real>::max();
+    m_mn_eff = 0.0;
     mb =    std::numeric_limits<Real>::quiet_NaN();
     m_table_mn = std::numeric_limits<Real>::quiet_NaN();
     m_table_mp = std::numeric_limits<Real>::quiet_NaN();
@@ -121,11 +124,19 @@ class EOSCompOSE : public EOSPolicyInterface, public LogPolicy, public SupportsE
     assert (m_initialized);
     if (n < min_n) {
       return min_T;
-    } else if (e <= 0.0) {
-      return min_T;
     }
-    Real log_e = log2_(e);
-    return temperature_from_var(ECLOGE, log_e, n, Y[0]);
+    if constexpr (std::is_same_v<LogPolicy, NQTLogs>) {
+      Real const eps_res = e/n - m_mn_eff;
+      if (eps_res <= 0.0) {
+        return min_T;
+      }
+      return temperature_from_var(ECLOGE, log2_(eps_res), n, Y[0]);
+    } else {
+      if (e <= 0.0) {
+        return min_T;
+      }
+      return temperature_from_var(ECLOGE, log2_(e), n, Y[0]);
+    }
   }
 
   /// Calculate the temperature using.
@@ -168,8 +179,18 @@ class EOSCompOSE : public EOSPolicyInterface, public LogPolicy, public SupportsE
   /// Calculate the energy density using.
   KOKKOS_INLINE_FUNCTION Real Energy(Real n, Real T, const Real *Y) const {
     assert (m_initialized);
-    Real log_e = eval_at_nty(ECLOGE, n, T, Y[0]);
-    return exp2_(log_e);
+    return EnergyFromTableValue(eval_at_nty(ECLOGE, n, T, Y[0]), n);
+  }
+
+  /// Decode an (interpolated) ECLOGE table value at density n into the energy
+  /// density. Anything reading m_table(ECLOGE, ...) directly must go through this:
+  /// for NQT logs the table holds log2(e/n - m_mn_eff), not log2(e).
+  KOKKOS_INLINE_FUNCTION Real EnergyFromTableValue(Real log_e, Real n) const {
+    if constexpr (std::is_same_v<LogPolicy, NQTLogs>) {
+      return n*(m_mn_eff + exp2_(log_e));
+    } else {
+      return exp2_(log_e);
+    }
   }
 
   /// Calculate the pressure using.
@@ -207,13 +228,14 @@ class EOSCompOSE : public EOSPolicyInterface, public LogPolicy, public SupportsE
     weight_idx_lt(&wt0, &wt1, &it, log2_(T));
 
     auto plane = [=](int iv, int jt) {
-      return exp2_(wn0 * (wy0 * m_table(iv, in+0, iy+0, jt)  +
-                          wy1 * m_table(iv, in+0, iy+1, jt)) +
-                   wn1 * (wy0 * m_table(iv, in+1, iy+0, jt)  +
-                          wy1 * m_table(iv, in+1, iy+1, jt)));
+      return wn0 * (wy0 * m_table(iv, in+0, iy+0, jt)  +
+                    wy1 * m_table(iv, in+0, iy+1, jt)) +
+             wn1 * (wy0 * m_table(iv, in+1, iy+0, jt)  +
+                    wy1 * m_table(iv, in+1, iy+1, jt));
     };
-    return (plane(ECLOGP, it+1) - plane(ECLOGP, it)) /
-           (plane(ECLOGE, it+1) - plane(ECLOGE, it));
+    return (exp2_(plane(ECLOGP, it+1)) - exp2_(plane(ECLOGP, it))) /
+           (EnergyFromTableValue(plane(ECLOGE, it+1), n) -
+            EnergyFromTableValue(plane(ECLOGE, it), n));
   }
 
   /// Calculate the specific internal energy per unit mass
@@ -1130,6 +1152,10 @@ class EOSCompOSE : public EOSPolicyInterface, public LogPolicy, public SupportsE
   Real m_min_h;
   // Physical nucleon masses carried by the table [MeV], NaN if not supplied.
   Real m_table_mn, m_table_mp;
+  // NQT only: the tabulated energy is log2(e/n - m_mn_eff), m_mn_eff = (1 + eps0) m_n
+  // [MeV] being just below the lowest e/n of the table. The NQT logs are not scale
+  // covariant, so tabulating e ~ m_n n directly breaks the first law at grid scale.
+  Real m_mn_eff;
 
   // bool to protect against access of uninitialized table and prevent repeated reading
   // of table

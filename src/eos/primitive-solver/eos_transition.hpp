@@ -735,7 +735,8 @@ class EOSTransition : public EOSPolicyInterface, public LogPolicy,
     auto T_node = [=](int it) {
       return exp2_(compose_eos.m_log_t(it));
     };
-    // Compose table value (log2 of P or e) interpolated in (n, Ye) at node it.
+    // Compose table value interpolated in (n, Ye) at node it: log2 of P, or the
+    // ECLOGE encoding (decode with EnergyFromTableValue; for NQT it is not log2 e).
     auto vcomp_node = [=](int it) {
       return wn0*(wy0*compose_eos.m_table(iv, in+0, iy+0, it) +
                   wy1*compose_eos.m_table(iv, in+0, iy+1, it)) +
@@ -749,7 +750,9 @@ class EOSTransition : public EOSPolicyInterface, public LogPolicy,
       Real var_helm = (iv == EOSCompOSE<LogPolicy>::ECLOGP)
                     ? helmholtz_eos.pressure_at(n, T, ln_ne, lT, Y, cp)
                     : helmholtz_eos.energy_at(n, T, ln_ne, lT, Y, cp);
-      Real var_comp = exp2_(vcomp_node(it));
+      Real var_comp = (iv == EOSCompOSE<LogPolicy>::ECLOGP)
+                    ? exp2_(vcomp_node(it))
+                    : compose_eos.EnergyFromTableValue(vcomp_node(it), n);
       return var_lin - (var_helm*(1 - w) + var_comp*w);
     };
 
@@ -811,7 +814,9 @@ class EOSTransition : public EOSPolicyInterface, public LogPolicy,
       Real var_helm = (iv == EOSCompOSE<LogPolicy>::ECLOGP)
                     ? peos->helmholtz_eos.pressure_at(n, t, ln_ne, lt, Y, cp)
                     : peos->helmholtz_eos.energy_at(n, t, ln_ne, lt, Y, cp);
-      Real var_comp = peos->exp2_(v0 + wt*dv);
+      Real var_comp = (iv == EOSCompOSE<LogPolicy>::ECLOGP)
+                    ? peos->exp2_(v0 + wt*dv)
+                    : peos->compose_eos.EnergyFromTableValue(v0 + wt*dv, n);
       Real var_pt   = Kokkos::log(var_comp*f_trans + var_helm*(1 - f_trans));
       return (var - var_pt)/var;
     }

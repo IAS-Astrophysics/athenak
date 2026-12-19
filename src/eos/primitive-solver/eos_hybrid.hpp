@@ -17,6 +17,7 @@
 
 #include <string>
 #include <limits>
+#include <type_traits>
 
 #include <Kokkos_Core.hpp>
 
@@ -41,7 +42,8 @@ class EOSHybrid : public EOSPolicyInterface, public LogPolicy {
     ECMUB   = 2,  //! baryon chemical potential [MeV]
     ECMUQ   = 3,  //! charge chemical potential [MeV]
     ECMUL   = 4,  //! lepton chemical potential [MeV]
-    ECLOGE  = 5,  //! log (total energy density / 1 MeV fm^-3)
+    ECLOGE  = 5,  //! log (total energy density / 1 MeV fm^-3); for NQT logs the log of
+                  //! the energy per baryon minus m_mn_eff [MeV]
     ECCS    = 6,  //! sound speed [c]
     ECNVARS = 7
   };
@@ -59,6 +61,7 @@ class EOSHybrid : public EOSPolicyInterface, public LogPolicy {
     m_id_log_nb = std::numeric_limits<Real>::quiet_NaN();
     m_nn = 0;
     m_min_h = std::numeric_limits<Real>::max();
+    m_mn_eff = 0.0;
     mb =    std::numeric_limits<Real>::quiet_NaN();
 
     min_n = std::numeric_limits<Real>::quiet_NaN();
@@ -148,7 +151,11 @@ class EOSHybrid : public EOSPolicyInterface, public LogPolicy {
   /// Calculate energy for the cold part.
   KOKKOS_INLINE_FUNCTION Real ColdEnergy(Real n) const {
     assert (m_initialized);
-    return exp2_(eval_at_n(ECLOGE, n));
+    if constexpr (std::is_same_v<LogPolicy, NQTLogs>) {
+      return n*(m_mn_eff + exp2_(eval_at_n(ECLOGE, n)));
+    } else {
+      return exp2_(eval_at_n(ECLOGE, n));
+    }
   }
 
   /// Calculate pressure for the cold part.
@@ -286,6 +293,11 @@ class EOSHybrid : public EOSPolicyInterface, public LogPolicy {
   size_t m_nn;
   // Minimum enthalpy per baryon
   Real m_min_h;
+  // NQT only: the tabulated cold energy is log2(e/n - m_mn_eff), with
+  // m_mn_eff = (1 + eps0) m_n [MeV] just below the lowest e/n of the table. The NQT logs
+  // are not scale covariant, so tabulating e ~ m_n n directly breaks the first law at
+  // grid scale.
+  Real m_mn_eff;
 
   // bool to protect against access of uninitialized table and prevent repeated reading
   // of table
