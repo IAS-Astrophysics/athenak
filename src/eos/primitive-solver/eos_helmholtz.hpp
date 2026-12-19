@@ -24,6 +24,7 @@
 #include "../../athena.hpp"
 #include "ps_types.hpp"
 #include "eos_policy_interface.hpp"
+#include "fermi_dirac.hpp"
 #include "unit_system.hpp"
 
 namespace Primitive {
@@ -57,8 +58,7 @@ class EOSHelmholtz : public EOSPolicyInterface {
     m_id_log_t  = std::numeric_limits<Real>::quiet_NaN();
     m_nn = 0;
     m_nt = 0;
-    mn = mn_codata;
-    mp = mp_codata;
+    SetNucleonMasses(mn_codata, mp_codata);
 
     min_Y[SCYE] = 0.0;  min_Y[SCXN] = 0.0;  min_Y[SCXP] = 0.0;
     min_Y[SCXA] = 0.0;  min_Y[SCXH] = 0.0;  min_Y[SCAH] = 1.0;
@@ -83,6 +83,8 @@ class EOSHelmholtz : public EOSPolicyInterface {
   KOKKOS_INLINE_FUNCTION void SetNucleonMasses(Real new_mn, Real new_mp) {
     mn = new_mn;
     mp = new_mp;
+    x_nT[0] = Kokkos::pow(sac_const/mn, 1.5)/g_n;
+    x_nT[1] = Kokkos::pow(sac_const/mp, 1.5)/g_p;
   }
 
   /// Enable/disable the ion Coulomb (OCP) correction to P, eps and s.
@@ -152,12 +154,14 @@ class EOSHelmholtz : public EOSPolicyInterface {
 
   KOKKOS_INLINE_FUNCTION Real SoundSpeed(Real n, Real T, Real *Y) const {
     // Timmes & Arnett (1999) Gamma_1 from the (n, T) derivatives. One table
-    // point (log n_e, log T) and one Coulomb prep serve all five channels.
+    // point (log n_e, log T), one Coulomb prep and one nucleon evaluation serve all
+    // five channels.
     const Real ln_ne = Kokkos::log(n*Y[SCYE]);
     const Real lT    = Kokkos::log(T);
     const CoulombPrep cp = coulomb_prep(n, Y);
+    const NucleonTerms nt = nucleon_terms(cp, n, T, false, true);
     auto ch = [&](int vi) {
-      return add_rad_ion_lin(vi, eval_at_lnty(vi, ln_ne, lT), n, T, lT, Y, cp);
+      return add_rad_ion_lin(vi, eval_at_lnty(vi, ln_ne, lT), n, T, lT, Y, cp, nt);
     };
     Real pres    = ch(ECLOGP);
     Real eps     = ch(ECLOGEPS);
@@ -177,12 +181,14 @@ class EOSHelmholtz : public EOSPolicyInterface {
   // parameters. The floor is far below any composition the rates resolve.
   KOKKOS_INLINE_FUNCTION Real NeutronChemicalPotential(Real n, Real T, Real *Y) const {
     Real Yn = Kokkos::fmax(Y[SCXN], min_Y_free);
-    return mn + T*Kokkos::log(n*Yn/2*Kokkos::pow(sac_const/(mn*T), 1.5));
+    Real x  = n*Yn/g_n*Kokkos::pow(sac_const/(mn*T), 1.5);
+    return mn + T*FDEtaFromX(x, Kokkos::log(x));
   }
 
   KOKKOS_INLINE_FUNCTION Real ProtonChemicalPotential(Real n, Real T, Real *Y) const {
     Real Yp = Kokkos::fmax(Y[SCXP], min_Y_free);
-    return mp + T*Kokkos::log(n*Yp/2*Kokkos::pow(sac_const/(mp*T), 1.5));
+    Real x  = n*Yp/g_p*Kokkos::pow(sac_const/(mp*T), 1.5);
+    return mp + T*FDEtaFromX(x, Kokkos::log(x));
   }
 
   KOKKOS_INLINE_FUNCTION Real ElectronChemicalPotential(Real n, Real T, Real *Y) const {
@@ -244,19 +250,31 @@ class EOSHelmholtz : public EOSPolicyInterface {
     Real du;     // du/dGamma
     Real s;      // S_C per ion in kB
   };
-  // The (n, Y)-only part of the ion and Coulomb terms. Gamma = Gamma_T/T at fixed
-  // (n, Y), so the ion-sphere cbrt and log(Gamma_T) are taken once per prep and every
-  // temperature then costs a division, and for Gamma < 1 one exp in place of the pow.
+  // The (n, Y)-only part of the ion, free-nucleon and Coulomb terms. Gamma = Gamma_T/T
+  // and the nucleon x = x_T/T^1.5 at fixed (n, Y), so the ion-sphere cbrt and
+  // log(Gamma_T) are taken once per prep and every temperature then costs a division,
+  // and for Gamma < 1 one exp in place of the pow.
   // Callers that evaluate many temperatures at one (n, Y) (the inversions, the
   // multi-channel SoundSpeed, the transition strip solver) build the prep once.
   struct CoulombPrep {
-    Real inv_abar;    // 1/abar (ion term)
+    Real inv_abar;    // classical ions (alphas, heavies) per baryon
     Real y_chg;       // charged ions per baryon; 0 = no correction
     Real gamma_T;     // Gamma*T = zbar^2 e^2/a_i [MeV]
     Real ln_gamma_T;  // log(gamma_T)
+    Real y_nuc[2];    // free neutrons, protons per baryon
+    Real x_T[2];      // x*T^1.5, x = n_i lambda^3/g; 0 = species absent
   };
   KOKKOS_INLINE_FUNCTION CoulombPrep coulomb_prep(Real n, const Real *Y) const {
-    CoulombPrep cp = {inverse_abar(Y), 0.0, 0.0, 0.0};
+    CoulombPrep cp;
+    cp.inv_abar = Y[SCXA]/4 + ((Y[SCXH] > 0.0) ? Y[SCXH]/Y[SCAH] : 0.0);
+    if (Y[SCXN] + Y[SCXP] + cp.inv_abar <= 0.0) { cp.inv_abar = 1.0; }
+    for (int i = 0; i < 2; ++i) {
+      cp.y_nuc[i] = Y[SCXN + i];
+      cp.x_T[i]   = (cp.y_nuc[i] > 0.0) ? n*cp.y_nuc[i]*x_nT[i] : 0.0;
+    }
+    cp.y_chg = 0.0;
+    cp.gamma_T = 0.0;
+    cp.ln_gamma_T = 0.0;
     if (!use_coulomb) { return cp; }
     Real y_chg = Y[SCXP] + Y[SCXA]/4 + ((Y[SCXH] > 0.0) ? Y[SCXH]/Y[SCAH] : 0.0);
     if (!(y_chg > 1e-30) || !(Y[SCYE] > 0.0)) {
@@ -269,11 +287,11 @@ class EOSHelmholtz : public EOSPolicyInterface {
     cp.ln_gamma_T = Kokkos::log(cp.gamma_T);
     return cp;
   }
-  //! lT = log(T). p_e, when known (the P channel), saves the electron-pressure lookup
-  //! of the positivity guard.
+  //! lT = log(T), p_nuc the free-nucleon pressure. p_e, when known (the P channel),
+  //! saves the electron-pressure lookup of the positivity guard.
   KOKKOS_INLINE_FUNCTION CoulombTerms coulomb_terms(const CoulombPrep &cp, Real n,
                                                      Real T, Real lT, const Real *Y,
-                                                     Real p_e = -1.0) const {
+                                                     Real p_nuc, Real p_e = -1.0) const {
     CoulombTerms c = {0.0, 0.0, 0.0, 0.0, 0.0};
     if (!(cp.y_chg > 0.0) || !(T > 0.0)) {
       return c;
@@ -297,7 +315,7 @@ class EOSHelmholtz : public EOSPolicyInterface {
       c.s  = -(c2*x - a2*(b2 - 1.0)/b2*y);
     }
     const Real pcoul = n*y_chg*T*c.u/3.0;
-    const Real p_ir  = asol/3.0*T*T*T*T + n*cp.inv_abar*T;
+    const Real p_ir  = asol/3.0*T*T*T*T + n*cp.inv_abar*T + p_nuc;
     if (p_ir + pcoul <= 0.0) {
       if (p_e < 0.0) {
         p_e = Kokkos::exp(eval_at_lnty(ECLOGP, Kokkos::log(n*Y[SCYE]), lT));
@@ -311,21 +329,55 @@ class EOSHelmholtz : public EOSPolicyInterface {
     return c;
   }
 
+  // Free neutrons and protons as nonrelativistic ideal Fermi-Dirac gases (g = 2):
+  // pressure and, on request, the entropy per baryon and the pressure derivatives;
+  // e = 1.5 P/n.
+  struct NucleonTerms {
+    Real p;     // pressure [MeV fm^-3]
+    Real s;     // entropy per baryon [kB]
+    Real dpdt;  // dP/dT at fixed n [fm^-3]
+    Real dpdn;  // dP/dn at fixed T [MeV]
+  };
+  KOKKOS_INLINE_FUNCTION NucleonTerms nucleon_terms(const CoulombPrep &cp, Real n,
+                                                    Real T, bool entropy,
+                                                    bool derivs) const {
+    NucleonTerms nt = {0.0, 0.0, 0.0, 0.0};
+    const Real iT32 = 1.0/(T*Kokkos::sqrt(T));
+    for (int i = 0; i < 2; ++i) {
+      if (!(cp.x_T[i] > 0.0)) { continue; }
+      const Real x = cp.x_T[i]*iT32;
+      // log(x) only enters eta, which only s needs
+      const FDGas g = FDGasFromX(x, entropy ? Kokkos::log(x) : 0.0, derivs);
+      const Real y = cp.y_nuc[i];
+      nt.p += y*g.r32;
+      if (entropy) { nt.s += y*(2.5*g.r32 - g.eta); }
+      if (derivs) {
+        nt.dpdt += y*(2.5*g.r32 - 1.5*g.r12);
+        nt.dpdn += y*g.r12;
+      }
+    }
+    nt.p    *= n*T;
+    nt.dpdt *= n;
+    nt.dpdn *= T;
+    return nt;
+  }
+
   /// Add the analytic radiation + ion terms to an electron-gas table value.
-  /// lT = log(T); cp = coulomb_prep(n, Y). The log-stored channels (ECLOGP,
-  /// ECLOGEPS) return the total itself, not its log: every caller wants the value
-  /// or compares linearly, so no exp(log(.)) round trip.
+  /// lT = log(T); cp = coulomb_prep(n, Y); nt = nucleon_terms(cp, n, T, ...). The
+  /// log-stored channels (ECLOGP, ECLOGEPS) return the total itself, not its log:
+  /// every caller wants the value or compares linearly, so no exp(log(.)) round trip.
   KOKKOS_INLINE_FUNCTION Real add_rad_ion_lin(int vi, Real var, Real n, Real T,
                                               Real lT, const Real *Y,
-                                              const CoulombPrep &cp) const {
+                                              const CoulombPrep &cp,
+                                              const NucleonTerms &nt) const {
     const Real Ye      = Y[SCYE];
     const Real eps_fac = Ye/mb;
     switch (vi) {
       case ECLOGP: {
         Real pele = Kokkos::exp(var);
-        Real ptot = pele + (asol/3.0*T*T*T*T + n*cp.inv_abar*T);
+        Real ptot = pele + (asol/3.0*T*T*T*T + n*cp.inv_abar*T + nt.p);
         if (use_coulomb) {
-          const CoulombTerms c = coulomb_terms(cp, n, T, lT, Y, pele);
+          const CoulombTerms c = coulomb_terms(cp, n, T, lT, Y, nt.p, pele);
           Real pcoul = n*c.y_chg*T*c.u/3.0;
           if (ptot + pcoul > 0.0) { ptot += pcoul; }
         }
@@ -337,10 +389,6 @@ class EOSHelmholtz : public EOSPolicyInterface {
         Real Yp = Y[SCXP];
         Real Ya = Y[SCXA]/4;
         Real Yh = Y[SCXH]/Y[SCAH];
-        Real sn = (Yn > 0.0) ?
-          Yn*(2.5 - Kokkos::log(n*Yn/g_n*Kokkos::pow(sac_const/(mn*T), 1.5))) : 0.0;
-        Real sp = (Yp > 0.0) ?
-          Yp*(2.5 - Kokkos::log(n*Yp/g_p*Kokkos::pow(sac_const/(mp*T), 1.5))) : 0.0;
         Real sa = (Ya > 0.0) ?
           Ya*(2.5 - Kokkos::log(n*Ya/g_a*Kokkos::pow(sac_const/(ma*T), 1.5))) : 0.0;
         Real sh = 0.0;
@@ -353,18 +401,18 @@ class EOSHelmholtz : public EOSPolicyInterface {
         }
         Real scoul = 0.0;
         if (use_coulomb) {
-          const CoulombTerms c = coulomb_terms(cp, n, T, lT, Y);
+          const CoulombTerms c = coulomb_terms(cp, n, T, lT, Y, nt.p);
           scoul = c.y_chg*c.s;
         }
-        return Ye*var + srad + sn + sp + sa + sh + scoul;
+        return Ye*var + srad + nt.s + sa + sh + scoul;
       }
       case ECLOGEPS: {
         Real erad  = asol*T*T*T*T/(n*mb);
-        Real eion  = 1.5*T*cp.inv_abar/mb;
+        Real eion  = 1.5*(T*cp.inv_abar + nt.p/n)/mb;
         Real ebind = Y[SCEB];
         Real etot  = eps_fac*Kokkos::exp(var) + erad + eion + ebind;
         if (use_coulomb) {
-          const CoulombTerms c = coulomb_terms(cp, n, T, lT, Y);
+          const CoulombTerms c = coulomb_terms(cp, n, T, lT, Y, nt.p);
           Real ecoul = c.y_chg*T*c.u/mb;
           if (etot + ecoul > 0.0) { etot += ecoul; }
         }
@@ -372,32 +420,32 @@ class EOSHelmholtz : public EOSPolicyInterface {
       }
       case ECDEPSDT: {
         Real deraddt = 4.0*asol*T*T*T/(n*mb);
-        Real deiondt = 1.5*cp.inv_abar/mb;
+        Real deiondt = 1.5*(cp.inv_abar + nt.dpdt/n)/mb;
         Real decouldt = 0.0;
         if (use_coulomb) {
           // d/dT of y_chg*T*u(Gamma)/mb with dGamma/dT = -Gamma/T
-          const CoulombTerms c = coulomb_terms(cp, n, T, lT, Y);
+          const CoulombTerms c = coulomb_terms(cp, n, T, lT, Y, nt.p);
           decouldt = c.y_chg*(c.u - c.gamma*c.du)/mb;
         }
         return eps_fac*var + deraddt + deiondt + decouldt;
       }
       case ECDPDN: {
-        Real dpiondn = T*cp.inv_abar;
+        Real dpiondn = T*cp.inv_abar + nt.dpdn;
         Real dpcouldn = 0.0;
         if (use_coulomb) {
           // d/dn of n*y_chg*T*u(Gamma)/3 with dGamma/dn = Gamma/(3n)
-          const CoulombTerms c = coulomb_terms(cp, n, T, lT, Y);
+          const CoulombTerms c = coulomb_terms(cp, n, T, lT, Y, nt.p);
           dpcouldn = c.y_chg*T*(c.u + c.gamma*c.du/3.0)/3.0;
         }
         return Ye*var + dpiondn + dpcouldn;
       }
       case ECDPDT: {
         Real dpraddt = 4.0/3.0*asol*T*T*T;
-        Real dpiondt = n*cp.inv_abar;
+        Real dpiondt = n*cp.inv_abar + nt.dpdt;
         Real dpcouldt = 0.0;
         if (use_coulomb) {
           // d/dT of n*y_chg*T*u(Gamma)/3 with dGamma/dT = -Gamma/T
-          const CoulombTerms c = coulomb_terms(cp, n, T, lT, Y);
+          const CoulombTerms c = coulomb_terms(cp, n, T, lT, Y, nt.p);
           dpcouldt = n*c.y_chg*(c.u - c.gamma*c.du)/3.0;
         }
         return var + dpraddt + dpiondt + dpcouldt;
@@ -414,19 +462,22 @@ class EOSHelmholtz : public EOSPolicyInterface {
     const Real lT = Kokkos::log(T);
     Real var = eval_at_lnty(vi, Kokkos::log(n*Y[SCYE]), lT);
     if (vi == ECETA) { return var; }  // no analytic terms: skip the prep
-    return add_rad_ion_lin(vi, var, n, T, lT, Y, coulomb_prep(n, Y));
+    const CoulombPrep cp = coulomb_prep(n, Y);
+    return add_rad_ion_lin(vi, var, n, T, lT, Y, cp,
+                           nucleon_terms(cp, n, T, vi == ECENT, vi >= ECDEPSDT));
   }
 
   /// Pressure and energy density with ln_ne = log(n Ye), lT = log(T) and the prep
   /// supplied by the caller (EOSTransition's strip solver scans T at fixed n, Y).
   KOKKOS_INLINE_FUNCTION Real pressure_at(Real n, Real T, Real ln_ne, Real lT,
                                           const Real *Y, const CoulombPrep &cp) const {
-    return add_rad_ion_lin(ECLOGP, eval_at_lnty(ECLOGP, ln_ne, lT), n, T, lT, Y, cp);
+    return add_rad_ion_lin(ECLOGP, eval_at_lnty(ECLOGP, ln_ne, lT), n, T, lT, Y, cp,
+                           nucleon_terms(cp, n, T, false, false));
   }
   KOKKOS_INLINE_FUNCTION Real energy_at(Real n, Real T, Real ln_ne, Real lT,
                                         const Real *Y, const CoulombPrep &cp) const {
-    return (add_rad_ion_lin(ECLOGEPS, eval_at_lnty(ECLOGEPS, ln_ne, lT),
-                            n, T, lT, Y, cp) + 1.0)*n*mb;
+    return (add_rad_ion_lin(ECLOGEPS, eval_at_lnty(ECLOGEPS, ln_ne, lT), n, T, lT, Y, cp,
+                            nucleon_terms(cp, n, T, false, false)) + 1.0)*n*mb;
   }
 
   KOKKOS_INLINE_FUNCTION void weight_idx_ln(Real *w0, Real *w1, int *in,
@@ -476,10 +527,13 @@ class EOSHelmholtz : public EOSPolicyInterface {
     weight_idx_ln(&wn0, &wn1, &in, Kokkos::log(n*Y[SCYE]));
     // (n, Y)-only parts of the ion/Coulomb terms, identical at every T.
     const CoulombPrep cp = coulomb_prep(n, Y);
+    const bool entropy = (iv == ECENT);
+    const bool derivs  = (iv >= ECDEPSDT);
 
     auto f = [=](int it) {
       Real var_pt = wn0*m_table(iv, in+0, it) + wn1*m_table(iv, in+1, it);
-      var_pt = add_rad_ion_lin(iv, var_pt, n, m_t(it), m_log_t(it), Y, cp);
+      var_pt = add_rad_ion_lin(iv, var_pt, n, m_t(it), m_log_t(it), Y, cp,
+                               nucleon_terms(cp, n, m_t(it), entropy, derivs));
       return var - var_pt;
     };
 
@@ -550,7 +604,9 @@ class EOSHelmholtz : public EOSPolicyInterface {
     auto g = [=](Real lt) {
       Real wt     = (lt - ltlo)/(lthi - ltlo);
       Real var_pt = (1.0 - wt)*v_lo + wt*v_hi;
-      return var - add_rad_ion_lin(iv, var_pt, n, Kokkos::exp(lt), lt, Y, cp);
+      const Real T = Kokkos::exp(lt);
+      return var - add_rad_ion_lin(iv, var_pt, n, T, lt, Y, cp,
+                                   nucleon_terms(cp, n, T, entropy, derivs));
     };
 
     Real la = ltlo, lb_ = lthi;
@@ -610,6 +666,7 @@ class EOSHelmholtz : public EOSPolicyInterface {
   static constexpr Real mn_codata = 939.5654133;  // MeV
   static constexpr Real mp_codata = 938.2720813;  // MeV
   Real mn, mp;                                    // MeV
+  Real x_nT[2];  // n, p: x*T^1.5/(n Y) = (2 pi hbar^2/m)^1.5/g [MeV^1.5 fm^3]
   static constexpr Real ma = 3727.379378;    // MeV
   static constexpr int g_n = 2;
   static constexpr int g_p = 2;
