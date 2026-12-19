@@ -2376,7 +2376,7 @@ void MultigridDriver::CalculateMultipoleCoefficients() {
             mp[9]  += s * y * tx2my2;
             mp[10] += s * xy * z;
             mp[11] += s * y * fz2mr2;
-            mp[12] += s * z * (z2 - 3.0 * r2);
+            mp[12] += s * z * (5.0*z2 - 3.0 * r2);
             mp[13] += s * x * fz2mr2;
             mp[14] += s * z * hx2my2;
             mp[15] += s * x * x2mty2;
