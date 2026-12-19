@@ -701,7 +701,7 @@ Real EvalMultipolePhi(Real x, Real y, Real z,
     phis += ir7*(y*tx2my2*mpc[9] + x*x2mty2*mpc[15]
                + xy*z*mpc[10] + z*hx2my2*mpc[14]
                + (5.0*z2-r2)*(y*mpc[11] + x*mpc[13])
-               + z*(z2-3.0*r2)*mpc[12])
+               + z*(5.0*z2-3.0*r2)*mpc[12])
          + ir9*(xy*hx2my2*mpc[16]
                + 0.125*(x2*x2mty2-y2*tx2my2)*mpc[24]
                + yz*tx2my2*mpc[17] + zx*x2mty2*mpc[23]
