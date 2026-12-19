@@ -27,11 +27,11 @@
 #include "outputs.hpp"
 
 //----------------------------------------------------------------------------------------
-// Constructor: also calls BaseTypeOutput base class constructor
+// Constructor: also calls OutputType base class constructor
 
 CoarsenedBinaryOutput::CoarsenedBinaryOutput(ParameterInput *pin, Mesh *pm,
                                              OutputParameters op) :
-  BaseTypeOutput(pin, pm, op) {
+  OutputType(pin, pm, op) {
   // create directories for outputs
   // useful for mpiio-based outputs because on some supercomputers you may need to
   // set different stripe counts depending on whether mpiio is used in order to
@@ -53,7 +53,7 @@ CoarsenedBinaryOutput::CoarsenedBinaryOutput(ParameterInput *pin, Mesh *pm,
 }
 
 //----------------------------------------------------------------------------------------
-// BaseTypeOutput::LoadOutputData()
+// OutputType::LoadOutputData()
 // create std::vector of HostArray3Ds containing data specified in <output> block for
 // this output type
 
@@ -167,7 +167,7 @@ void CoarsenedBinaryOutput::LoadOutputData(Mesh *pm) {
 
   // Calculate derived variables, if required
   if (out_params.contains_derived) {
-    ComputeDerivedVariable(out_params.variable, pm);
+    ComputeDerivedOutputs(pm);
   }
 
   // Now copy data to host (outarray) over all variables and MeshBlocks

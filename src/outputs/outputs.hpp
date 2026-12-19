@@ -21,125 +21,150 @@
     #error NHISTORY > NREDUCTION in outputs.hpp
 #endif
 
-#define NOUTPUT_CHOICES 177
-// choices for output variables used in <ouput> blocks in input file
-// TO ADD MORE CHOICES:
-//   - add more strings to array below, change NOUTPUT_CHOICES above appropriately
-//   - add code to load new variables in BaseOutputType constructor
-//   - may need to change index limits that test whether physics is defined for
-//     requested output variable near start of BaseOutputType constructor (TODO)
-static const char *var_choice[NOUTPUT_CHOICES] = {
-  // hydro variables (0-13)
-  "hydro_u_d", "hydro_u_m1", "hydro_u_m2", "hydro_u_m3", "hydro_u_e",     "hydro_u",
-  "hydro_w_d", "hydro_w_vx", "hydro_w_vy", "hydro_w_vz", "hydro_w_e",     "hydro_w",
-  "hydro_u_s", "hydro_w_s",
-  // hydro derived variables (14-15)
-  "hydro_wz",   "hydro_w2",
-  // MHD variables (16-37)
-  "mhd_u_d",   "mhd_u_m1",   "mhd_u_m2",   "mhd_u_m3",   "mhd_u_e",       "mhd_u",
-  "mhd_w_d",   "mhd_w_vx",   "mhd_w_vy",   "mhd_w_vz",   "mhd_w_e",       "mhd_w",
-  "mhd_u_s",   "mhd_w_s",    "mhd_wz",     "mhd_w2",
-  "mhd_bcc1",  "mhd_bcc2",   "mhd_bcc3",   "mhd_bcc",    "mhd_u_bcc",     "mhd_w_bcc",
-  // DynGRMHD variables (38)
-  "mhd_t",
-  // MHD derived variables (39-46)
-  "mhd_jz",    "mhd_j2",     "mhd_curv",   "mhd_k_jxb",  "mhd_curv_perp", "mhd_bmag",
-  "mhd_divb", "mhd_jcon",
-  // useful for coarsened binary output (47-48)
-  "hydro_sgs", "mhd_sgs",
-  // dynamo wavenumber scales (49)
-  "mhd_dynamo_ks",
-  // turbulence (50)
-  "turb_force",
-  // radiation (51-67, 68-87)
-  "rad_coord",     "rad_fluid",      "rad_coord_fluid",
-  "rad_hydro_u_d", "rad_hydro_u_m1", "rad_hydro_u_m2", "rad_hydro_u_m3", "rad_hydro_u_e",
-  "rad_hydro_u",   "rad_hydro_w_d",  "rad_hydro_w_vx", "rad_hydro_w_vy", "rad_hydro_w_vz",
-  "rad_hydro_w_e", "rad_hydro_w",    "rad_hydro_u_s",  "rad_hydro_w_s",
-  "rad_mhd_u_d",   "rad_mhd_u_m1",   "rad_mhd_u_m2",   "rad_mhd_u_m3",   "rad_mhd_u_e",
-  "rad_mhd_u",     "rad_mhd_w_d",    "rad_mhd_w_vx",   "rad_mhd_w_vy",   "rad_mhd_w_vz",
-  "rad_mhd_w_e",   "rad_mhd_w",      "rad_mhd_u_s",    "rad_mhd_w_s",    "rad_mhd_bcc1",
-  "rad_mhd_bcc2",  "rad_mhd_bcc3",   "rad_mhd_bcc",    "rad_mhd_u_bcc",  "rad_mhd_w_bcc",
-
-  // ADM (88-105)
-  "adm_gxx", "adm_gxy", "adm_gxz", "adm_gyy", "adm_gyz", "adm_gzz",
-  "adm_Kxx", "adm_Kxy", "adm_Kxz", "adm_Kyy", "adm_Kyz", "adm_Kzz",
-  "adm_psi4",
-  "adm_alpha", "adm_betax", "adm_betay", "adm_betaz",
-  "adm",
-
-  // Z4c (106-128)
-  "z4c_chi",
-  "z4c_gxx", "z4c_gxy", "z4c_gxz", "z4c_gyy", "z4c_gyz", "z4c_gzz",
-  "z4c_Khat",
-  "z4c_Axx", "z4c_Axy", "z4c_Axz", "z4c_Ayy", "z4c_Ayz", "z4c_Azz",
-  "z4c_Gamx", "z4c_Gamy", "z4c_Gamz",
-  "z4c_Theta",
-  "z4c_alpha",
-  "z4c_betax", "z4c_betay", "z4c_betaz",
-  "z4c",
-
-  // Weyl (129-131)
-  "weyl_rpsi4", "weyl_ipsi4",
-  "weyl",
-
-  // ADM constraints (132-139)
-  "con_C",
-  "con_H",
-  "con_M",
-  "con_Z",
-  "con_Mx", "con_My", "con_Mz",
-  "con",
-
-  // Tmunu (140-150)
-  "tmunu_Sxx", "tmunu_Sxy", "tmunu_Sxz", "tmunu_Syy", "tmunu_Syz", "tmunu_Szz",
-  "tmunu_E",
-  "tmunu_Sx", "tmunu_Sy", "tmunu_Sz",
-  "tmunu",
-
-  // Particles (151-152)
-  "prtcl_all", "prtcl_d",
-
-  // Gravity (153)
-  "grav_phi",
-
-  // radiation M1 (154-165)
-  "rad_m1_N", "rad_m1_E", "rad_m1_F", "rad_m1_chi", "rad_m1_eta_0", "rad_m1_abs_0",
-  "rad_m1_eta_1", "rad_m1_abs_1", "rad_m1_scat_1", "rad_m1_vel",
-  // Grouped M1 outputs (164-165). These write SEVERAL M1 fields into ONE file, to
-  // cut the number of files per output event (file count, not volume, dominates
-  // output cost on a contended parallel filesystem). The per-variable labels
-  // inside the file are UNCHANGED ("E:0", "N:0", "Fx:0", "eta_0:0", ...), so any
-  // reader that selects by variable label keeps working; only the filename differs.
-  //   rad_m1_moments   -> E, N, Fx, Fy, Fz                    (all species)
-  //   rad_m1_opacities -> eta_0, abs_0, eta_1, abs_1, scat_1  (all species)
-  "rad_m1_moments", "rad_m1_opacities",
-
-  // radiation M1 fluid-frame derived quantities (166-171)
-  "rad_m1_J", "rad_m1_H", "rad_m1_n", "rad_m1_fnu",
-  "rad_m1_e", "rad_m1_absF",
-
-  // lower time-component of the fluid four-velocity (172)
-  "u_t",
-
-  // WinNet velocity (173)
-  "win_Vi",
-
-  // Spherical radius (174)
-  "r_sph",
-
-  // Z4c gauge only: lapse + shift, no other Z4c evolved fields (175)
-  "z4c_gauge",
-
-  // radiation M1 fluid frame, grouped (176): the undensitized J, n and chi per species,
-  // exactly as passed to the opacity calculation
-  "rad_m1_fluid_frame",
-};
-
-
 // forward declarations
 class Mesh;
+class MeshBlockPack;
 class ParameterInput;
+
+//========================================================================================
+// Table-driven output variables
+//
+// Each physics module provides a builder function (in its own file
+// src/outputs/output_vars/<module>_output.cpp) returning a list of VarSpec entries.
+// Each VarSpec maps one input-file "variable=" choice to the device-array components
+// it emits.
+// The tables hold only fixed, statically-known fields; dynamic or conditional extras
+// (passive scalars, dynamical-GR eint->press and temperature) are added by post-steps
+// in output_vars/output_vars.cpp.
+//
+// The tables are also the list of valid "variable=" choices: a name that is in no
+// module's table is rejected with a fatal error. To add an output variable, add an
+// entry to the owning module's table (e.g. output_vars/hydro_output.cpp).
+//
+// Table format reference:
+//   { "name", { group, group, ... } }                       -- one VarSpec
+//   normal group:  { &pmbp->MODULE->ARRAY, { {"label", INDEX, rule?}, ... } }
+//     INDEX is a VariableIndex/BFieldIndex enum (IDN, IM1, IEN, IBX, ...).
+//     rule defaults to FieldRule::Always; use FieldRule::IfIdealEos on energy.
+//   derived group: { nullptr, { {"label", localSlot}, ... }, ComputeFn, on_select? }
+//     localSlot runs 0..n-1 within the group; ComputeFn fills those slots of derived_var.
+//   name-only entry (fields come only from post-steps): { "name", {} }
+//   extra requirement: { "name", { groups }, { TestFn, "Module", "missing block" } }
+//
+// Physics checks: every module's table is built, active or not (an inactive module's
+// builder gets nullptr array pointers). A name found in the table of a module that is
+// not constructed, or whose extra requirement is not met, is a fatal error reported
+// with a module-specific message.
+//========================================================================================
+
+//! \enum FieldRule
+//! \brief when to include a component. Only the energy component needs a rule; all other
+//! components are Always. (Dynamical-GR and scalars are handled outside the table.)
+enum class FieldRule { Always, IfIdealEos };
+
+//! \brief kernel that fills derived_var components [base_slot, base_slot+nfields) on all
+//! MeshBlocks of this rank. derived_var is already allocated when it is called.
+using DerivedFn = void (*)(DvceArray5D<Real>& derived_var, int base_slot, Mesh* pm);
+
+//! \struct FieldSpec
+//! \brief one output component: its file-header label and its index in the array.
+struct FieldSpec {
+  std::string label;                  // name written to the file header, e.g. "dens"
+  int index;                          // component index (VariableIndex/BFieldIndex enum);
+                                      //   for a derived group, a LOCAL slot 0..n-1
+  FieldRule rule = FieldRule::Always; // include condition (default: always)
+};
+
+//! \struct GroupSpec
+//! \brief components drawn from a single device array (or computed, for a derived group).
+struct GroupSpec {
+  DvceArray5D<Real>* array;            // live device array (e.g. &pmbp->pmhd->u0);
+                                       //   nullptr for a derived group (uses derived_var)
+  std::vector<FieldSpec> fields;       // components to emit
+  DerivedFn compute = nullptr;         // set ONLY for derived groups
+  void (*on_select)(Mesh*) = nullptr;  // optional one-time setup when variable is chosen
+};
+
+//! \struct VarSpec
+//! \brief one <output> "variable=" choice and everything it expands to.
+//! \struct VarRequirement
+//! \brief an extra condition (beyond the owning module being active) that must hold for
+//! a variable to be output, e.g. mhd_t needs dynamical GR.
+struct VarRequirement {
+  bool (*met)(MeshBlockPack*) = nullptr;  // nullptr => no extra requirement
+  const char* module = nullptr;           // error text: object that is not constructed
+  const char* hint = nullptr;             // error text: likely missing input block(s)
+};
+
+struct VarSpec {
+  std::string name;                // input-file choice, e.g. "mhd_u_bcc"
+  std::vector<GroupSpec> groups;   // empty => fields come only from post-steps
+  VarRequirement require = {};     // optional extra requirement
+};
+
+//! \struct ModuleOutputTable
+//! \brief registry row: a physics module, an activeness test, and its list builder.
+struct ModuleOutputTable {
+  const char* module_name;                           // e.g. "Hydro" (for diagnostics)
+  const char* input_block;                           // e.g. "<hydro>" (for diagnostics)
+  bool (*is_active)(MeshBlockPack*);                 // is this module constructed?
+  std::vector<VarSpec> (*get_vars)(MeshBlockPack*);  // build list (nullptr arrays if
+                                                     //   the module is not active)
+};
+
+// Per-module builders (each defined in output_vars/<module>_output.cpp)
+std::vector<VarSpec> HydroOutputVars(MeshBlockPack* pmbp);
+std::vector<VarSpec> MhdOutputVars(MeshBlockPack* pmbp);
+std::vector<VarSpec> RadOutputVars(MeshBlockPack* pmbp);
+std::vector<VarSpec> AdmOutputVars(MeshBlockPack* pmbp);
+std::vector<VarSpec> Z4cOutputVars(MeshBlockPack* pmbp);
+std::vector<VarSpec> DynGROutputVars(MeshBlockPack* pmbp);
+std::vector<VarSpec> GravOutputVars(MeshBlockPack* pmbp);
+std::vector<VarSpec> TurbOutputVars(MeshBlockPack* pmbp);
+std::vector<VarSpec> ParticleOutputVars(MeshBlockPack* pmbp);
+std::vector<VarSpec> RadM1OutputVars(MeshBlockPack* pmbp);
+std::vector<VarSpec> MeshOutputVars(MeshBlockPack* pmbp);
+
+// Helper for tables: derived-group fields <prefix>1..<prefix>n in local slots 0..n-1
+std::vector<FieldSpec> NumberedFields(const std::string& prefix, int n);
+
+// Registry and lookup (defined in output_vars/output_vars.cpp)
+const std::vector<ModuleOutputTable>& AllModuleTables();
+// find 'name' in any module's table; also returns the owning module's registry row
+bool FindVarSpec(const std::string& name, MeshBlockPack* pmbp, VarSpec& out,
+                 const ModuleOutputTable** owner);
+
+// Derived-variable kernels referenced from module tables (in derived_variables.cpp)
+void ComputeHydroVorz(DvceArray5D<Real>& dv, int base_slot, Mesh* pm);
+void ComputeMhdVorz(DvceArray5D<Real>& dv, int base_slot, Mesh* pm);
+void ComputeHydroVor2(DvceArray5D<Real>& dv, int base_slot, Mesh* pm);
+void ComputeHydroSgs(DvceArray5D<Real>& dv, int base_slot, Mesh* pm);
+void ComputeMhdVor2(DvceArray5D<Real>& dv, int base_slot, Mesh* pm);
+void ComputeMhdJz(DvceArray5D<Real>& dv, int base_slot, Mesh* pm);
+void ComputeMhdJ2(DvceArray5D<Real>& dv, int base_slot, Mesh* pm);
+void ComputeMhdBmag(DvceArray5D<Real>& dv, int base_slot, Mesh* pm);
+void ComputeMhdDivb(DvceArray5D<Real>& dv, int base_slot, Mesh* pm);
+void ComputeMhdCurv(DvceArray5D<Real>& dv, int base_slot, Mesh* pm);
+void ComputeMhdKJxB(DvceArray5D<Real>& dv, int base_slot, Mesh* pm);
+void ComputeMhdCurvPerp(DvceArray5D<Real>& dv, int base_slot, Mesh* pm);
+void ComputeMhdJcon(DvceArray5D<Real>& dv, int base_slot, Mesh* pm);
+void SelectMhdJcon(Mesh* pm);   // on_select hook for mhd_jcon
+void ComputeMhdSgs(DvceArray5D<Real>& dv, int base_slot, Mesh* pm);
+void ComputeMhdDynamoKs(DvceArray5D<Real>& dv, int base_slot, Mesh* pm);
+void ComputeRadCoord(DvceArray5D<Real>& dv, int base_slot, Mesh* pm);
+void ComputeRadFluid(DvceArray5D<Real>& dv, int base_slot, Mesh* pm);
+void ComputeRadCoordFluid(DvceArray5D<Real>& dv, int base_slot, Mesh* pm);
+void ComputePrtclDens(DvceArray5D<Real>& dv, int base_slot, Mesh* pm);
+void ComputeRadM1J(DvceArray5D<Real>& dv, int base_slot, Mesh* pm);
+void ComputeRadM1H(DvceArray5D<Real>& dv, int base_slot, Mesh* pm);
+void ComputeRadM1n(DvceArray5D<Real>& dv, int base_slot, Mesh* pm);
+void ComputeRadM1Fnu(DvceArray5D<Real>& dv, int base_slot, Mesh* pm);
+void ComputeRadM1e(DvceArray5D<Real>& dv, int base_slot, Mesh* pm);
+void ComputeRadM1AbsF(DvceArray5D<Real>& dv, int base_slot, Mesh* pm);
+void ComputeRadM1FluidFrame(DvceArray5D<Real>& dv, int base_slot, Mesh* pm);
+void ComputeUt(DvceArray5D<Real>& dv, int base_slot, Mesh* pm);
+void ComputeWinVi(DvceArray5D<Real>& dv, int base_slot, Mesh* pm);
+void ComputeRSph(DvceArray5D<Real>& dv, int base_slot, Mesh* pm);
 
 //----------------------------------------------------------------------------------------
 //! \struct OutputParameters
@@ -170,8 +195,8 @@ struct OutputParameters {
   bool compute_moments; // if true then will compute
   // <q>, <q^2>, <q^3>, <q^4> for each variable q
   // DBF parameters for PDF:
-  // number of derived variables, index of current derived variable
-  int n_derived=0, i_derived=0;
+  // number of derived variables (slots in derived_var)
+  int n_derived=0;
   std::string variable_2; // DBF: for 2d PDFs
   Real bin_min, bin_max;
   Real bin2_min, bin2_max;
@@ -237,25 +262,26 @@ struct TrackedParticleData {
 
 //----------------------------------------------------------------------------------------
 // \brief abstract base class for different output types (modes/formats); node in
-//        std::list of BaseTypeOutput created & stored in the Outputs class
+//        std::list of OutputType created & stored in the Outputs class
 
-class BaseTypeOutput {
+class OutputType {
  public:
-  BaseTypeOutput(ParameterInput *pin, Mesh *pm, OutputParameters oparams);
-  virtual ~BaseTypeOutput() = default;
+  OutputType(ParameterInput *pin, Mesh *pm, OutputParameters oparams);
+  virtual ~OutputType() = default;
   // copy constructor and assignment operator
-  BaseTypeOutput(const BaseTypeOutput& copy_other) = default;
-  BaseTypeOutput& operator=(const BaseTypeOutput& copy_other) = default;
+  OutputType(const OutputType& copy_other) = default;
+  OutputType& operator=(const OutputType& copy_other) = default;
   // move constructor and assignment operator
-  BaseTypeOutput(BaseTypeOutput&&) = default;
-  BaseTypeOutput& operator=(BaseTypeOutput&&) = default;
+  OutputType(OutputType&&) = default;
+  OutputType& operator=(OutputType&&) = default;
 
   // data
   OutputParameters out_params;   // params read from <output> block for this type
   DvceArray5D<Real> derived_var; // array to store output variables computed from u0/b0
 
-  // function which computes derived output variables like vorticity and current density
-  void ComputeDerivedVariable(std::string name, Mesh *pm);
+  // computes all derived variables (vorticity, current density, ...) for this output by
+  // running the kernels registered from module tables. Call this from LoadOutputData().
+  void ComputeDerivedOutputs(Mesh *pm);
 
   // virtual functions may be over-ridden in derived classes
   virtual void LoadOutputData(Mesh *pm);
@@ -291,14 +317,25 @@ class BaseTypeOutput {
 
   // Following vector will be of length (# output variables)
   std::vector<OutputVariableInfo> outvars;
+
+ private:
+  // derived kernel registered from a module table, writing slots [base_slot, ...)
+  struct DerivedKernel { DerivedFn compute; int base_slot; };
+  std::vector<DerivedKernel> derived_kernels;
+  // expand one VarSpec's fixed fields into outvars (+ register derived kernels)
+  void BuildOutvars(const VarSpec& spec, Mesh *pm);
+  // look up 'variable' in the module output tables; if found, check its physics
+  // requirements, add its fields plus the scalar / dynamical-GR post-steps to outvars
+  // and return true
+  bool AddTableVariable(const std::string& variable, Mesh *pm);
 };
 
 
 //----------------------------------------------------------------------------------------
 //! \class FormattedTableOutput
-//  \brief derived BaseTypeOutput class for formatted table (tabular) data
+//  \brief derived OutputType class for formatted table (tabular) data
 
-class FormattedTableOutput : public BaseTypeOutput {
+class FormattedTableOutput : public OutputType {
  public:
   FormattedTableOutput(ParameterInput *pin, Mesh *pm, OutputParameters oparams);
   void WriteOutputFile(Mesh *pm, ParameterInput *pin) override;
@@ -306,9 +343,9 @@ class FormattedTableOutput : public BaseTypeOutput {
 
 //----------------------------------------------------------------------------------------
 //! \class HistoryOutput
-//  \brief derived BaseTypeOutput class for history data
+//  \brief derived OutputType class for history data
 
-class HistoryOutput : public BaseTypeOutput {
+class HistoryOutput : public OutputType {
  public:
   HistoryOutput(ParameterInput *pin, Mesh *pm, OutputParameters oparams);
 
@@ -324,9 +361,9 @@ class HistoryOutput : public BaseTypeOutput {
 
 //----------------------------------------------------------------------------------------
 //! \class CoarsenedBinaryOutput
-//  \brief derived BaseTypeOutput class for coarsened binary grid data
+//  \brief derived OutputType class for coarsened binary grid data
 
-class CoarsenedBinaryOutput : public BaseTypeOutput {
+class CoarsenedBinaryOutput : public OutputType {
  public:
   CoarsenedBinaryOutput(ParameterInput *pin, Mesh *pm, OutputParameters oparams);
 
@@ -364,9 +401,9 @@ struct PDFData {
 
 //----------------------------------------------------------------------------------------
 //! \class PDFOutput
-//  \brief derived BaseTypeOutput class for pdf data
+//  \brief derived OutputType class for pdf data
 
-class PDFOutput : public BaseTypeOutput {
+class PDFOutput : public OutputType {
  public:
   PDFOutput(ParameterInput *pin, Mesh *pm, OutputParameters oparams);
 
@@ -378,9 +415,9 @@ class PDFOutput : public BaseTypeOutput {
 
 //----------------------------------------------------------------------------------------
 //! \class MeshVTKOutput
-//  \brief derived BaseTypeOutput class for mesh data in VTK (legacy) format
+//  \brief derived OutputType class for mesh data in VTK (legacy) format
 
-class MeshVTKOutput : public BaseTypeOutput {
+class MeshVTKOutput : public OutputType {
  public:
   MeshVTKOutput(ParameterInput *pin, Mesh *pm, OutputParameters oparams);
   void WriteOutputFile(Mesh *pm, ParameterInput *pin) override;
@@ -388,9 +425,9 @@ class MeshVTKOutput : public BaseTypeOutput {
 
 //----------------------------------------------------------------------------------------
 //! \class ParticleVTKOutput
-//  \brief derived BaseTypeOutput class for particle data in VTK (legacy) format
+//  \brief derived OutputType class for particle data in VTK (legacy) format
 
-class ParticleVTKOutput : public BaseTypeOutput {
+class ParticleVTKOutput : public OutputType {
  public:
   ParticleVTKOutput(ParameterInput *pin, Mesh *pm, OutputParameters oparams);
   void LoadOutputData(Mesh *pm) override;
@@ -404,8 +441,8 @@ class ParticleVTKOutput : public BaseTypeOutput {
 
 //----------------------------------------------------------------------------------------
 //! \class MeshBinaryOutput
-//  \brief derived BaseTypeOutput class for binary mesh data (nbf format in pegasus++)
-class MeshBinaryOutput : public BaseTypeOutput {
+//  \brief derived OutputType class for binary mesh data (nbf format in pegasus++)
+class MeshBinaryOutput : public OutputType {
  public:
   MeshBinaryOutput(ParameterInput *pin, Mesh *pm, OutputParameters oparams);
   void WriteOutputFile(Mesh *pm, ParameterInput *pin) override;
@@ -413,9 +450,9 @@ class MeshBinaryOutput : public BaseTypeOutput {
 
 //----------------------------------------------------------------------------------------
 //! \class RestartOutput
-//  \brief derived BaseTypeOutput class for restarts
+//  \brief derived OutputType class for restarts
 
-class RestartOutput : public BaseTypeOutput {
+class RestartOutput : public OutputType {
  public:
   RestartOutput(ParameterInput *pin, Mesh *pm, OutputParameters oparams);
   void LoadOutputData(Mesh *pm) override;
@@ -427,8 +464,8 @@ class CartesianGrid;
 
 //----------------------------------------------------------------------------------------
 //! \class CartesianGridOutput
-//  \brief derived BaseTypeOutput class for output on a Cartesian grid
-class CartesianGridOutput : public BaseTypeOutput {
+//  \brief derived OutputType class for output on a Cartesian grid
+class CartesianGridOutput : public OutputType {
   struct MetaData {
     int cycle;
     float time;
@@ -455,8 +492,8 @@ class SphericalSurface;
 
 //----------------------------------------------------------------------------------------
 //! \class SphericalGridOutput
-//  \brief derived BaseTypeOutput class for output on a Cartesian grid
-class SphericalSurfaceOutput : public BaseTypeOutput {
+//  \brief derived OutputType class for output on a Cartesian grid
+class SphericalSurfaceOutput : public OutputType {
  public:
   SphericalSurfaceOutput(ParameterInput *pin, Mesh *pm, OutputParameters oparams);
   ~SphericalSurfaceOutput();
@@ -472,9 +509,9 @@ class SphericalSurfaceOutput : public BaseTypeOutput {
 };
 //----------------------------------------------------------------------------------------
 //! \class EventLogOutput
-//  \brief derived BaseTypeOutput class for event counter data
+//  \brief derived OutputType class for event counter data
 
-class EventLogOutput : public BaseTypeOutput {
+class EventLogOutput : public OutputType {
  public:
   EventLogOutput(ParameterInput *pin, Mesh *pm, OutputParameters oparams);
 
@@ -488,9 +525,9 @@ class EventLogOutput : public BaseTypeOutput {
 
 //----------------------------------------------------------------------------------------
 //! \class TrackedParticleOutput
-//  \brief derived BaseTypeOutput class for tracked particle data in binary format
+//  \brief derived OutputType class for tracked particle data in binary format
 
-class TrackedParticleOutput : public BaseTypeOutput {
+class TrackedParticleOutput : public OutputType {
  public:
   TrackedParticleOutput(ParameterInput *pin, Mesh *pm, OutputParameters oparams);
   void LoadOutputData(Mesh *pm) override;
@@ -506,7 +543,7 @@ class TrackedParticleOutput : public BaseTypeOutput {
 
 //----------------------------------------------------------------------------------------
 //! \class Outputs
-//  \brief root class for all Athena++ outputs. Provides a std::vector of BaseTypeOutputs,
+//  \brief root class for all Athena++ outputs. Provides a std::vector of OutputTypes,
 //   with each element representing one mode/format of output to be made.
 
 class Outputs {
@@ -514,8 +551,8 @@ class Outputs {
   Outputs(ParameterInput *pin, Mesh *pm);
   ~Outputs();
 
-  // use vector of pointers to BaseTypeOutputs since it is an abstract base class
-  std::vector<BaseTypeOutput*> pout_list;
+  // use vector of pointers to OutputTypes since it is an abstract base class
+  std::vector<OutputType*> pout_list;
 };
 
 #endif // OUTPUTS_OUTPUTS_HPP_

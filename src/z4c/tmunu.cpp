@@ -13,11 +13,6 @@
 #include "z4c/tmunu.hpp"
 #include "mesh/mesh.hpp"
 
-char const * const Tmunu::Tmunu_names[Tmunu::N_Tmunu] = {
-  "tmunu_Sxx", "tmunu_Sxy", "tmunu_Sxz", "tmunu_Syy", "tmunu_Syz", "tmunu_Szz",
-  "tmunu_E", "tmunu_Sx", "tmunu_Sy", "tmunu_Sz",
-};
-
 //----------------------------------------------------------------------------------------
 // constructor: initializes data structures and parameters
 Tmunu::Tmunu(MeshBlockPack *ppack, ParameterInput *pin):
