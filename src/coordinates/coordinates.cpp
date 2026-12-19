@@ -18,6 +18,7 @@
 #include "cell_locations.hpp"
 #include "hydro/hydro.hpp"
 #include "mhd/mhd.hpp"
+#include "z4c/horizon_finder.hpp"
 
 //----------------------------------------------------------------------------------------
 // constructor, initializes coordinates data
@@ -78,13 +79,14 @@ Coordinates::Coordinates(ParameterInput *pin, MeshBlockPack *ppack) :
           coord_data.excision_scheme = ExcisionScheme::lapse;
           coord_data.excise_lapse = pin->GetOrAddReal("coord","excise_lapse", 0.25);
         } else if (emethod.compare("horizon") == 0) {
-          if (pin->DoesBlockExist("fastflow")) {
+          if (HorizonFinder::Type(pin) != "none") {
             coord_data.excision_scheme = ExcisionScheme::horizon;
             coord_data.horizon_factor = pin->GetOrAddReal("coord","horizon_factor",1.0);
           } else {
             std::cout << "### FATAL ERROR in " << __FILE__ << " at line "
                     << __LINE__ << std::endl
-                    << "Horizon excision needs <fastflow> block!" << std::endl;
+                    << "Horizon excision needs <z4c> horizon_finder = fastflow or bhahaha"
+                    << std::endl;
             std::exit(EXIT_FAILURE);
           }
         } else {
