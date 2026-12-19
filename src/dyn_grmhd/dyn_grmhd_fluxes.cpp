@@ -28,6 +28,7 @@
 #include "reconstruct/recon.hpp"
 #include "dyn_grmhd/rsolvers/llf_dyn_grmhd.hpp"
 #include "dyn_grmhd/rsolvers/hlle_dyn_grmhd.hpp"
+#include "dyn_grmhd/rsolvers/hlld_dyn_grmhd.hpp"
 // include PrimitiveSolver stuff
 #include "eos/primitive-solver/idealgas.hpp"
 #include "eos/primitive-solver/reset_floor.hpp"
@@ -52,13 +53,16 @@ void SolveFaceDynGR(const PrimitiveSolverHydro<EOSPolicy, ErrorPolicy>& eos,
                     const int nhyd, const int nscal,
                     const adm::ADM::ADM_vars& adm,
                     const DvceArray5D<Real> &flx, const DvceArray4D<Real> &ey,
-                    const DvceArray4D<Real> &ez) {
+                    const DvceArray4D<Real> &ez, const DvceArray4D<size_t> &hlld_fail) {
   if constexpr (rsolver_method_ == DynGRMHD_RSolver::llf_dyngr) {
     LLF_DYNGR<ivx>(eos, indcs, size, coord, m, k, j, i, wl, wr, bl, br, bx,
                    nhyd, nscal, adm, flx, ey, ez);
   } else if constexpr (rsolver_method_ == DynGRMHD_RSolver::hlle_dyngr) {
     HLLE_DYNGR<ivx>(eos, indcs, size, coord, m, k, j, i, wl, wr, bl, br, bx,
                     nhyd, nscal, adm, flx, ey, ez);
+  } else if constexpr (rsolver_method_ == DynGRMHD_RSolver::hlld_dyngr) {
+    HLLD_DYNGR<ivx>(eos, indcs, size, coord, m, k, j, i, wl, wr, bl, br, bx,
+                    nhyd, nscal, adm, flx, ey, ez, hlld_fail);
   }
 }
 
@@ -157,6 +161,20 @@ TaskStatus DynGRMHDPS<EOSPolicy, ErrorPolicy>::CalcFluxes(Driver *pdriver, int s
     return TaskStatus::complete;
   }
 
+  // Optional HLLD failure monitor: zero the per-face failure mask for this call. The
+  // mask is a 1-element dummy (size() == 1) when the monitor is off.
+  auto hlld_fail_ = hlld_fail;
+  if constexpr (rsolver_method_ == DynGRMHD_RSolver::hlld_dyngr) {
+    if (monitor_failures) {
+      if (hlld_fail.extent_int(0) < nmb1 + 1) {
+        Kokkos::realloc(hlld_fail, nmb1 + 1, hlld_fail.extent_int(1),
+                        hlld_fail.extent_int(2), hlld_fail.extent_int(3));
+        hlld_fail_ = hlld_fail;
+      }
+      Kokkos::deep_copy(hlld_fail_, 0);
+    }
+  }
+
   if (efl_params.enabled) {
     this->EFLPrep();
   }
@@ -195,10 +213,11 @@ TaskStatus DynGRMHDPS<EOSPolicy, ErrorPolicy>::CalcFluxes(Driver *pdriver, int s
         auto indcs = indcs_;  auto size = size_;  auto coord = coord_;  auto adm = adm_;
         auto wl = wl_;  auto wr = wr_;  auto bl = bl_;  auto br = br_;
         auto bx = bx_;  auto flx = flx1;  auto eyl = e31;  auto ezl = e21;
+        auto hfail = hlld_fail_;
         const int nh = nhyd, ns = nvars - nhyd;
         SolveFaceDynGR<rsolver_method_, IVX>(dyn_eos, indcs, size, coord, m, k, j, i,
                                              wl, wr, bl, br, bx, nh, ns, adm,
-                                             flx, eyl, ezl);
+                                             flx, eyl, ezl, hfail);
       });
 
     if (efl_params.enabled) {
@@ -263,10 +282,11 @@ TaskStatus DynGRMHDPS<EOSPolicy, ErrorPolicy>::CalcFluxes(Driver *pdriver, int s
         auto indcs = indcs_;  auto size = size_;  auto coord = coord_;  auto adm = adm_;
         auto wl = wl_;  auto wr = wr_;  auto bl = bl_;  auto br = br_;
         auto bx = by_;  auto flx = flx2;  auto eyl = e12;  auto ezl = e32;
+        auto hfail = hlld_fail_;
         const int nh = nhyd, ns = nvars - nhyd;
         SolveFaceDynGR<rsolver_method_, IVY>(dyn_eos, indcs, size, coord, m, k, j, i,
                                              wl, wr, bl, br, bx, nh, ns, adm,
-                                             flx, eyl, ezl);
+                                             flx, eyl, ezl, hfail);
       });
 
     if (efl_params.enabled) {
@@ -327,10 +347,11 @@ TaskStatus DynGRMHDPS<EOSPolicy, ErrorPolicy>::CalcFluxes(Driver *pdriver, int s
         auto indcs = indcs_;  auto size = size_;  auto coord = coord_;  auto adm = adm_;
         auto wl = wl_;  auto wr = wr_;  auto bl = bl_;  auto br = br_;
         auto bx = bz_;  auto flx = flx3;  auto eyl = e23;  auto ezl = e13;
+        auto hfail = hlld_fail_;
         const int nh = nhyd, ns = nvars - nhyd;
         SolveFaceDynGR<rsolver_method_, IVZ>(dyn_eos, indcs, size, coord, m, k, j, i,
                                              wl, wr, bl, br, bx, nh, ns, adm,
-                                             flx, eyl, ezl);
+                                             flx, eyl, ezl, hfail);
       });
 
     if (efl_params.enabled) {
@@ -363,9 +384,38 @@ TaskStatus DynGRMHDPS<EOSPolicy, ErrorPolicy>::CalcFluxes(Driver *pdriver, int s
     }
   }
 
-  // Call FOFC if necessary
+  // If the HLLD failure monitor is enabled, count the failed faces (indexed by the
+  // cell on their high side) over the active cells.
+  if constexpr (rsolver_method_ == DynGRMHD_RSolver::hlld_dyngr) {
+    if (monitor_failures) {
+      const int nx1 = indcs_.nx1, nx2 = indcs_.nx2, nx3 = indcs_.nx3;
+      const int nmkji = (nmb1 + 1)*nx3*nx2*nx1;
+      const int nkji = nx3*nx2*nx1;
+      const int nji = nx2*nx1;
+      size_t sum = 0;
+      Kokkos::parallel_reduce("HLLDFailureCount",
+      Kokkos::RangePolicy<>(DevExeSpace(), 0, nmkji),
+      KOKKOS_LAMBDA(const int &idx, size_t &mb_sum) {
+        int m = (idx)/nkji;
+        int k = (idx - m*nkji)/nji;
+        int j = (idx - m*nkji - k*nji)/nx1;
+        int i = (idx - m*nkji - k*nji - j*nx1) + is;
+        k += ks;
+        j += js;
+        mb_sum += hlld_fail_(m, k, j, i);
+      }, Kokkos::Sum<size_t>(sum));
+      failure_count += sum;
+    }
+  }
+
+  // Call FOFC if necessary. HLLD has no FOFC kernel of its own; it falls back on HLLE
+  // (as in the upstream implementation).
   if (pmy_pack->pmhd->use_fofc || pmy_pack->pcoord->coord_data.bh_excise) {
-    FOFC<rsolver_method_>(pdriver, stage);
+    if constexpr (rsolver_method_ == DynGRMHD_RSolver::hlld_dyngr) {
+      FOFC<DynGRMHD_RSolver::hlle_dyngr>(pdriver, stage);
+    } else {
+      FOFC<rsolver_method_>(pdriver, stage);
+    }
   }
 
   return TaskStatus::complete;
@@ -379,7 +429,10 @@ TaskStatus DynGRMHDPS<EOSPolicy, ErrorPolicy>::\
             CalcFluxes<DynGRMHD_RSolver::llf_dyngr>(Driver *pdriver, int stage); \
 template \
 TaskStatus DynGRMHDPS<EOSPolicy, ErrorPolicy>::\
-            CalcFluxes<DynGRMHD_RSolver::hlle_dyngr>(Driver *pdriver, int stage);
+            CalcFluxes<DynGRMHD_RSolver::hlle_dyngr>(Driver *pdriver, int stage); \
+template \
+TaskStatus DynGRMHDPS<EOSPolicy, ErrorPolicy>::\
+            CalcFluxes<DynGRMHD_RSolver::hlld_dyngr>(Driver *pdriver, int stage);
 
 INSTANTIATE_CALC_FLUXES(Primitive::IdealGas, Primitive::ResetFloor)
 INSTANTIATE_CALC_FLUXES(Primitive::PiecewisePolytrope, Primitive::ResetFloor)

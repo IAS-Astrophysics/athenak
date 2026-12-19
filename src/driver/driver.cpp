@@ -722,6 +722,21 @@ void Driver::Finalize(Mesh *pmesh, ParameterInput *pin, Outputs *pout) {
                     MPI_COMM_WORLD);
     }
 #endif
+    // Total number of HLLD failures (faces that fell back to HLLE), if monitored
+    bool print_hlld_fail = false;
+    std::uint64_t hlld_failures = 0;
+    if (pmesh->pmb_pack->pdyngr != nullptr) {
+      auto *pdyngr = pmesh->pmb_pack->pdyngr;
+      if (pdyngr->rsolver_method == DynGRMHD_RSolver::hlld_dyngr &&
+          pdyngr->monitor_failures) {
+        print_hlld_fail = true;
+        hlld_failures = static_cast<std::uint64_t>(pdyngr->failure_count);
+#if MPI_PARALLEL_ENABLED
+        MPI_Allreduce(MPI_IN_PLACE, &hlld_failures, 1, MPI_UINT64_T, MPI_SUM,
+                      MPI_COMM_WORLD);
+#endif
+      }
+    }
     if (global_variable::my_rank == 0) {
       // Print diagnostic messages related to the end of the simulation
       OutputCycleDiagnostics(pmesh);
@@ -744,6 +759,10 @@ void Driver::Finalize(Mesh *pmesh, ParameterInput *pin, Outputs *pout) {
         std::cout << pmesh->pmr->nmb_sent_thisrank << " communicated for load balancing, "
           <<"load balancing efficiency = " << (lb_efficiency_/pmesh->ncycle) << std::endl;
 #endif
+      }
+
+      if (print_hlld_fail) {
+        std::cout << std::endl << "HLLD failures: " << hlld_failures << std::endl;
       }
 
       // Calculate and print the zone-cycles/cpu-second

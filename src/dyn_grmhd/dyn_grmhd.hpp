@@ -16,7 +16,8 @@
 #include "eos/primitive_solver_hyd.hpp"
 #include "dyn_grmhd/efl/efl.hpp"
 
-enum class DynGRMHD_RSolver {llf_dyngr, hlle_dyngr};   // Riemann solvers for dynamical GR
+// Riemann solvers for dynamical GR
+enum class DynGRMHD_RSolver {llf_dyngr, hlle_dyngr, hlld_dyngr};
 enum class DynGRMHD_EOS {eos_ideal, eos_piecewise_poly,
                       eos_compose, eos_hybrid,
                       eos_transition};                 // EOS policies for dynamical GR
@@ -139,6 +140,12 @@ class DynGRMHD {
 
   // Storage for temperature
   DvceArray5D<Real> temperature;
+
+  // Monitor for HLLD failures (faces that fell back to HLLE), enabled by
+  // <mhd>/monitor_failures. failure_count is the running total on this rank.
+  DvceArray4D<size_t> hlld_fail;
+  size_t failure_count = 0;
+  bool monitor_failures = false;
 
   // Species that the EOS policy constrains by sum(X) = 1, as indices into the scalar
   // block (add nmhd to index u0/w0), plus the index of the charge fraction (-1 if the
