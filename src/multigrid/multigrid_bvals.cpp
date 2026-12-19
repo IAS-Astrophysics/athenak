@@ -1125,6 +1125,37 @@ void FCNeighborSlot(int s, int &ox1, int &ox2, int &ox3, int &f1, int &f2, int &
   }
   ox1 = ox2 = ox3 = f1 = f2 = nface = 0;  // unreachable for s in [0,56)
 }
+
+// Tangential potential increment over one quarter of a coarse cell.
+// At a subface endpoint only inward samples are available. Use a second-order
+// one-sided derivative where possible, or a secant with two coarse samples.
+template <typename Sample>
+KOKKOS_INLINE_FUNCTION
+Real FaceOffset(int index, int count, const Sample &sample) {
+  if (index > 0 && index < count-1) {
+    return 0.125*(sample(1) - sample(-1));
+  }
+  const int inward = (index == 0) ? 1 : -1;
+  const Real first = sample(inward) - sample(0);
+  if (count == 2) return 0.25*inward*first;
+  return 0.125*inward*(4.0*first - (sample(2*inward) - sample(0)));
+}
+
+// The coarsest 2x2 fine face has only one coarse sample. Average the two
+// parallel fine differences in each direction. The four signed corrections
+// cancel in the face sum, preserving the normal flux.
+template <typename Coarse, typename Fine>
+KOKKOS_INLINE_FUNCTION
+void FaceOffsets(int i, int j, int count, const Coarse &coarse, const Fine &fine,
+                 Real &gx, Real &gy) {
+  if (count == 1) {
+    gx = 0.25*((fine(1,0) - fine(0,0)) + (fine(1,1) - fine(0,1)));
+    gy = 0.25*((fine(0,1) - fine(0,0)) + (fine(1,1) - fine(1,0)));
+    return;
+  }
+  gx = FaceOffset(i, count, [&](int d) { return coarse(d, 0); });
+  gy = FaceOffset(j, count, [&](int d) { return coarse(0, d); });
+}
 }  // namespace
 
 //----------------------------------------------------------------------------------------
@@ -1254,12 +1285,11 @@ TaskStatus MultigridBoundaryValues::ProlongateFCMG(DvceArray5D<Real> &u) {
                   int fj = ngh_l + 2*(sj - sj0);
                   int fk = ngh_l + 2*(sk - sk0);
                   Real cc = cbuf(m,v,sk,sj,si);
-                  int sjm = (sj > ngh_l) ? sj-1 : sj;
-                  int sjp = (sj < ngh_l+half-1) ? sj+1 : sj;
-                  int skm = (sk > ngh_l) ? sk-1 : sk;
-                  int skp = (sk < ngh_l+half-1) ? sk+1 : sk;
-                  Real gy = 0.125*(cbuf(m,v,sk,sjp,si)-cbuf(m,v,sk,sjm,si));
-                  Real gz = 0.125*(cbuf(m,v,skp,sj,si)-cbuf(m,v,skm,sj,si));
+                  Real gy, gz;
+                  FaceOffsets(sj-ngh_l, sk-ngh_l, half,
+                      [&](int a, int b) { return cbuf(m,v,sk+b,sj+a,si); },
+                      [&](int a, int b) { return u(m,v,fk+b,fj+a,fi); },
+                      gy, gz);
                   u(m,v,fk  ,fj  ,fig)=ot*(2.0*(cc-gy-gz)+u(m,v,fk  ,fj  ,fi));
                   u(m,v,fk  ,fj+1,fig)=ot*(2.0*(cc+gy-gz)+u(m,v,fk  ,fj+1,fi));
                   u(m,v,fk+1,fj  ,fig)=ot*(2.0*(cc-gy+gz)+u(m,v,fk+1,fj  ,fi));
@@ -1279,12 +1309,11 @@ TaskStatus MultigridBoundaryValues::ProlongateFCMG(DvceArray5D<Real> &u) {
                   int fi = ngh_l + 2*(si - si0);
                   int fk = ngh_l + 2*(sk - sk0);
                   Real cc = cbuf(m,v,sk,sj,si);
-                  int sim = (si > ngh_l) ? si-1 : si;
-                  int sip = (si < ngh_l+half-1) ? si+1 : si;
-                  int skm = (sk > ngh_l) ? sk-1 : sk;
-                  int skp = (sk < ngh_l+half-1) ? sk+1 : sk;
-                  Real gx = 0.125*(cbuf(m,v,sk,sj,sip)-cbuf(m,v,sk,sj,sim));
-                  Real gz = 0.125*(cbuf(m,v,skp,sj,si)-cbuf(m,v,skm,sj,si));
+                  Real gx, gz;
+                  FaceOffsets(si-ngh_l, sk-ngh_l, half,
+                      [&](int a, int b) { return cbuf(m,v,sk+b,sj,si+a); },
+                      [&](int a, int b) { return u(m,v,fk+b,fj,fi+a); },
+                      gx, gz);
                   u(m,v,fk  ,fjg,fi  )=ot*(2.0*(cc-gx-gz)+u(m,v,fk  ,fj,fi  ));
                   u(m,v,fk  ,fjg,fi+1)=ot*(2.0*(cc+gx-gz)+u(m,v,fk  ,fj,fi+1));
                   u(m,v,fk+1,fjg,fi  )=ot*(2.0*(cc-gx+gz)+u(m,v,fk+1,fj,fi  ));
@@ -1304,12 +1333,11 @@ TaskStatus MultigridBoundaryValues::ProlongateFCMG(DvceArray5D<Real> &u) {
                   int fi = ngh_l + 2*(si - si0);
                   int fj = ngh_l + 2*(sj - sj0);
                   Real cc = cbuf(m,v,sk,sj,si);
-                  int sim = (si > ngh_l) ? si-1 : si;
-                  int sip = (si < ngh_l+half-1) ? si+1 : si;
-                  int sjm = (sj > ngh_l) ? sj-1 : sj;
-                  int sjp = (sj < ngh_l+half-1) ? sj+1 : sj;
-                  Real gx = 0.125*(cbuf(m,v,sk,sj,sip)-cbuf(m,v,sk,sj,sim));
-                  Real gy = 0.125*(cbuf(m,v,sk,sjp,si)-cbuf(m,v,sk,sjm,si));
+                  Real gx, gy;
+                  FaceOffsets(si-ngh_l, sj-ngh_l, half,
+                      [&](int a, int b) { return cbuf(m,v,sk,sj+b,si+a); },
+                      [&](int a, int b) { return u(m,v,fk,fj+b,fi+a); },
+                      gx, gy);
                   u(m,v,fkg,fj  ,fi  )=ot*(2.0*(cc-gx-gy)+u(m,v,fk,fj  ,fi  ));
                   u(m,v,fkg,fj  ,fi+1)=ot*(2.0*(cc+gx-gy)+u(m,v,fk,fj  ,fi+1));
                   u(m,v,fkg,fj+1,fi  )=ot*(2.0*(cc-gx+gy)+u(m,v,fk,fj+1,fi  ));
