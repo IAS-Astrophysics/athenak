@@ -238,31 +238,29 @@ class EOSHelmholtz : public EOSPolicyInterface {
     return abar;
   }
 
-  // Classical one-component-plasma Coulomb correction for a single mean ion averaged
-  // over the charged species (free neutrons carry no charge). Yakovlev & Shalybkov
-  // (1989) fits with the Timmes Helmholtz coefficients.
-  // Returns the per-ion energy u = E_C/(N_i T), du/dGamma and the per-ion entropy s
-  // [kB]; y_chg = 0 means no correction. Not applied to the chemical potentials.
+  // Ion Coulomb correction in the linear mixing rule: F_C = sum_j N_j T f(Gamma_j) over
+  // free p, alphas and heavies with Gamma_j = Z_j^(5/3) Gamma_e, f the one-component
+  // plasma fit of Yakovlev & Shalybkov (1989) with the Timmes Helmholtz coefficients.
+  // Returns sums over species per baryon; zero means no correction. Not applied to the
+  // chemical potentials.
   struct CoulombTerms {
-    Real y_chg;  // charged ions per baryon
-    Real gamma;  // plasma coupling parameter
-    Real u;      // E_C per ion in units of T
-    Real du;     // du/dGamma
-    Real s;      // S_C per ion in kB
+    Real u;    // E_C/(n_b T) = sum_j y_j u_j
+    Real gdu;  // sum_j y_j Gamma_j du_j/dGamma_j
+    Real s;    // S_C per baryon in kB
   };
-  // The (n, Y)-only part of the ion, free-nucleon and Coulomb terms. Gamma = Gamma_T/T
-  // and the nucleon x = x_T/T^1.5 at fixed (n, Y), so the ion-sphere cbrt and
-  // log(Gamma_T) are taken once per prep and every temperature then costs a division,
-  // and for Gamma < 1 one exp in place of the pow.
+  // The (n, Y)-only part of the ion, free-nucleon and Coulomb terms. Gamma = G/T and the
+  // nucleon x = x_T/T^1.5 at fixed (n, Y), so the cbrts and logs are taken once per prep
+  // and every temperature then costs a division, and for Gamma < 1 one exp in place of
+  // the pow. Alphas reuse the proton powers (Gamma_a = 2^(5/3) Gamma_p).
   // Callers that evaluate many temperatures at one (n, Y) (the inversions, the
   // multi-channel SoundSpeed, the transition strip solver) build the prep once.
   struct CoulombPrep {
-    Real inv_abar;    // classical ions (alphas, heavies) per baryon
-    Real y_chg;       // charged ions per baryon; 0 = no correction
-    Real gamma_T;     // Gamma*T = zbar^2 e^2/a_i [MeV]
-    Real ln_gamma_T;  // log(gamma_T)
-    Real y_nuc[2];    // free neutrons, protons per baryon
-    Real x_T[2];      // x*T^1.5, x = n_i lambda^3/g; 0 = species absent
+    Real inv_abar;       // classical ions (alphas, heavies) per baryon
+    Real y_ion[3];       // p, alpha, heavy ions per baryon in F_C; 0 = no correction
+    Real gamma_T[2];     // Gamma*T = Z^(5/3) e^2/a_e [MeV] of p and heavies
+    Real ln_gamma_T[2];  // log(gamma_T)
+    Real y_nuc[2];       // free neutrons, protons per baryon
+    Real x_T[2];         // x*T^1.5, x = n_i lambda^3/g; 0 = species absent
   };
   KOKKOS_INLINE_FUNCTION CoulombPrep coulomb_prep(Real n, const Real *Y) const {
     CoulombPrep cp;
@@ -272,60 +270,106 @@ class EOSHelmholtz : public EOSPolicyInterface {
       cp.y_nuc[i] = Y[SCXN + i];
       cp.x_T[i]   = (cp.y_nuc[i] > 0.0) ? n*cp.y_nuc[i]*x_nT[i] : 0.0;
     }
-    cp.y_chg = 0.0;
-    cp.gamma_T = 0.0;
-    cp.ln_gamma_T = 0.0;
-    if (!use_coulomb) { return cp; }
-    Real y_chg = Y[SCXP] + Y[SCXA]/4 + ((Y[SCXH] > 0.0) ? Y[SCXH]/Y[SCAH] : 0.0);
-    if (!(y_chg > 1e-30) || !(Y[SCYE] > 0.0)) {
-      return cp;
+    for (int j = 0; j < 3; ++j) { cp.y_ion[j] = 0.0; }
+    for (int j = 0; j < 2; ++j) {
+      cp.gamma_T[j] = 0.0;
+      cp.ln_gamma_T[j] = 0.0;
     }
-    Real zbar  = Y[SCYE]/y_chg;  // charge neutrality
-    Real a_i   = Kokkos::cbrt(3.0/(4.0*M_PI*n*y_chg));
-    cp.y_chg      = y_chg;
-    cp.gamma_T    = zbar*zbar*esqu/a_i;
-    cp.ln_gamma_T = Kokkos::log(cp.gamma_T);
+    if (!use_coulomb || !(Y[SCYE] > 0.0)) { return cp; }
+    const Real ne = 4.0*M_PI/3.0*n*Y[SCYE];  // a_e^-3
+    if (Y[SCXP] > 0.0 || Y[SCXA] > 0.0) {
+      cp.y_ion[0] = (Y[SCXP] > 0.0) ? Y[SCXP] : 0.0;
+      cp.y_ion[1] = (Y[SCXA] > 0.0) ? Y[SCXA]/4 : 0.0;
+      cp.gamma_T[0] = esqu*Kokkos::cbrt(ne);
+      cp.ln_gamma_T[0] = Kokkos::log(cp.gamma_T[0]);
+    }
+    // Heavy charge from neutrality, capped to [0, A]
+    const Real y_h = (Y[SCXH] > 0.0) ? Y[SCXH]/Y[SCAH] : 0.0;
+    const Real z_h = (y_h > 0.0) ? Kokkos::fmin(Kokkos::fmax(
+                       (Y[SCYE] - Y[SCXP] - Y[SCXA]/2)/y_h, 0.0), Y[SCAH]) : 0.0;
+    if (z_h > 0.0) {
+      cp.y_ion[2] = y_h;
+      cp.gamma_T[1] = esqu*Kokkos::cbrt(ne*z_h*z_h*z_h*z_h*z_h);
+      cp.ln_gamma_T[1] = Kokkos::log(cp.gamma_T[1]);
+    }
     return cp;
+  }
+  //! One-component-plasma fit at gamma (lng = log gamma): u = E/(N T),
+  //! gdu = gamma du/dgamma, s = S/(N kB); the free energy per ion is T (u - s).
+  //! x = gamma^(1/4) for gamma >= 1, else x = gamma^(3/2) and y = gamma^b2.
+  KOKKOS_INLINE_FUNCTION void ocp_fit(Real gamma, Real lng, Real x, Real y, Real &u,
+                                      Real &gdu, Real &s) const {
+    constexpr Real a1 = -0.898004, b1 = 0.96786, c1 = 0.220703,
+                   d1 = -0.86097, e1 = 2.5269;
+    constexpr Real a2 = 0.29561, b2 = ocp_b2, c2 = 0.288675;
+    if (gamma >= 1.0) {
+      u   = a1*gamma + b1*x + c1/x + d1;
+      gdu = a1*gamma + 0.25*(b1*x - c1/x);
+      s   = -(3.0*b1*x - 5.0*c1/x + d1*(lng - 1.0) - e1);
+    } else {
+      u   = -3.0*c2*x + a2*y;
+      gdu = -4.5*c2*x + a2*b2*y;
+      s   = -(c2*x - a2*(b2 - 1.0)/b2*y);
+    }
+  }
+  KOKKOS_INLINE_FUNCTION void ocp_at(Real gamma, Real lng, Real &u, Real &gdu,
+                                     Real &s) const {
+    const Real sg = Kokkos::sqrt(gamma);
+    if (gamma >= 1.0) {
+      ocp_fit(gamma, lng, Kokkos::sqrt(sg), 0.0, u, gdu, s);
+    } else {
+      ocp_fit(gamma, lng, gamma*sg, Kokkos::exp(ocp_b2*lng), u, gdu, s);
+    }
   }
   //! lT = log(T), p_nuc the free-nucleon pressure. p_e, when known (the P channel),
   //! saves the electron-pressure lookup of the positivity guard.
   KOKKOS_INLINE_FUNCTION CoulombTerms coulomb_terms(const CoulombPrep &cp, Real n,
                                                      Real T, Real lT, const Real *Y,
                                                      Real p_nuc, Real p_e = -1.0) const {
-    CoulombTerms c = {0.0, 0.0, 0.0, 0.0, 0.0};
-    if (!(cp.y_chg > 0.0) || !(T > 0.0)) {
+    CoulombTerms c = {0.0, 0.0, 0.0};
+    if (!(T > 0.0)) {
       return c;
     }
-    const Real y_chg = cp.y_chg;
-    const Real gamma = cp.gamma_T/T;
-    const Real lng   = cp.ln_gamma_T - lT;  // log(gamma)
-    constexpr Real a1 = -0.898004, b1 = 0.96786, c1 = 0.220703,
-                   d1 = -0.86097, e1 = 2.5269;
-    constexpr Real a2 = 0.29561, b2 = 1.9885, c2 = 0.288675;
-    if (gamma >= 1.0) {
-      Real x = Kokkos::sqrt(Kokkos::sqrt(gamma));  // gamma^(1/4)
-      c.u  = a1*gamma + b1*x + c1/x + d1;
-      c.du = a1 + 0.25*(b1*x - c1/x)/gamma;
-      c.s  = -(3.0*b1*x - 5.0*c1/x + d1*(lng - 1.0) - e1);
-    } else {
-      Real x = gamma*Kokkos::sqrt(gamma);  // gamma^(3/2)
-      Real y = Kokkos::exp(b2*lng);        // gamma^b2
-      c.u  = -3.0*c2*x + a2*y;
-      c.du = (-4.5*c2*x + a2*b2*y)/gamma;
-      c.s  = -(c2*x - a2*(b2 - 1.0)/b2*y);
+    Real u, gdu, sc;
+    auto add = [&](Real y) {
+      c.u   += y*u;
+      c.gdu += y*gdu;
+      c.s   += y*sc;
+    };
+    if (cp.y_ion[0] > 0.0 || cp.y_ion[1] > 0.0) {
+      // 2^(5/3), its log, 2^(5/12), 2^(5/2), 2^(5 b2/3)
+      constexpr Real z53 = 3.174802103936399, lz53 = 1.1552453009332422,
+                     z512 = 1.3348398541700344, z52 = 5.656854249492381,
+                     zb2 = 9.946346331848648;
+      const Real g   = cp.gamma_T[0]/T;
+      const Real lng = cp.ln_gamma_T[0] - lT;
+      const Real ga  = z53*g;
+      const Real q = (ga >= 1.0) ? Kokkos::sqrt(Kokkos::sqrt(g)) : 0.0;  // g^(1/4)
+      const Real w = (g < 1.0) ? g*Kokkos::sqrt(g) : 0.0;                 // g^(3/2)
+      const Real e = (g < 1.0) ? Kokkos::exp(ocp_b2*lng) : 0.0;           // g^b2
+      if (cp.y_ion[0] > 0.0) {
+        ocp_fit(g, lng, (g >= 1.0) ? q : w, e, u, gdu, sc);
+        add(cp.y_ion[0]);
+      }
+      if (cp.y_ion[1] > 0.0) {
+        ocp_fit(ga, lng + lz53, (ga >= 1.0) ? z512*q : z52*w, zb2*e, u, gdu, sc);
+        add(cp.y_ion[1]);
+      }
     }
-    const Real pcoul = n*y_chg*T*c.u/3.0;
+    if (cp.y_ion[2] > 0.0) {
+      ocp_at(cp.gamma_T[1]/T, cp.ln_gamma_T[1] - lT, u, gdu, sc);
+      add(cp.y_ion[2]);
+    }
+    const Real pcoul = n*T*c.u/3.0;
     const Real p_ir  = asol/3.0*T*T*T*T + n*cp.inv_abar*T + p_nuc;
     if (p_ir + pcoul <= 0.0) {
       if (p_e < 0.0) {
         p_e = Kokkos::exp(eval_at_lnty(ECLOGP, Kokkos::log(n*Y[SCYE]), lT));
       }
       if (p_e + p_ir + pcoul <= 0.0) {
-        return CoulombTerms{0.0, 0.0, 0.0, 0.0, 0.0};
+        return CoulombTerms{0.0, 0.0, 0.0};
       }
     }
-    c.y_chg = y_chg;
-    c.gamma = gamma;
     return c;
   }
 
@@ -378,7 +422,7 @@ class EOSHelmholtz : public EOSPolicyInterface {
         Real ptot = pele + (asol/3.0*T*T*T*T + n*cp.inv_abar*T + nt.p);
         if (use_coulomb) {
           const CoulombTerms c = coulomb_terms(cp, n, T, lT, Y, nt.p, pele);
-          Real pcoul = n*c.y_chg*T*c.u/3.0;
+          Real pcoul = n*T*c.u/3.0;
           if (ptot + pcoul > 0.0) { ptot += pcoul; }
         }
         return ptot;
@@ -402,7 +446,7 @@ class EOSHelmholtz : public EOSPolicyInterface {
         Real scoul = 0.0;
         if (use_coulomb) {
           const CoulombTerms c = coulomb_terms(cp, n, T, lT, Y, nt.p);
-          scoul = c.y_chg*c.s;
+          scoul = c.s;
         }
         return Ye*var + srad + nt.s + sa + sh + scoul;
       }
@@ -413,7 +457,7 @@ class EOSHelmholtz : public EOSPolicyInterface {
         Real etot  = eps_fac*Kokkos::exp(var) + erad + eion + ebind;
         if (use_coulomb) {
           const CoulombTerms c = coulomb_terms(cp, n, T, lT, Y, nt.p);
-          Real ecoul = c.y_chg*T*c.u/mb;
+          Real ecoul = T*c.u/mb;
           if (etot + ecoul > 0.0) { etot += ecoul; }
         }
         return etot;
@@ -423,9 +467,9 @@ class EOSHelmholtz : public EOSPolicyInterface {
         Real deiondt = 1.5*(cp.inv_abar + nt.dpdt/n)/mb;
         Real decouldt = 0.0;
         if (use_coulomb) {
-          // d/dT of y_chg*T*u(Gamma)/mb with dGamma/dT = -Gamma/T
+          // d/dT of T*u/mb with dGamma_j/dT = -Gamma_j/T
           const CoulombTerms c = coulomb_terms(cp, n, T, lT, Y, nt.p);
-          decouldt = c.y_chg*(c.u - c.gamma*c.du)/mb;
+          decouldt = (c.u - c.gdu)/mb;
         }
         return eps_fac*var + deraddt + deiondt + decouldt;
       }
@@ -433,9 +477,9 @@ class EOSHelmholtz : public EOSPolicyInterface {
         Real dpiondn = T*cp.inv_abar + nt.dpdn;
         Real dpcouldn = 0.0;
         if (use_coulomb) {
-          // d/dn of n*y_chg*T*u(Gamma)/3 with dGamma/dn = Gamma/(3n)
+          // d/dn of n*T*u/3 with dGamma_j/dn = Gamma_j/(3n)
           const CoulombTerms c = coulomb_terms(cp, n, T, lT, Y, nt.p);
-          dpcouldn = c.y_chg*T*(c.u + c.gamma*c.du/3.0)/3.0;
+          dpcouldn = T*(c.u + c.gdu/3.0)/3.0;
         }
         return Ye*var + dpiondn + dpcouldn;
       }
@@ -444,9 +488,9 @@ class EOSHelmholtz : public EOSPolicyInterface {
         Real dpiondt = n*cp.inv_abar + nt.dpdt;
         Real dpcouldt = 0.0;
         if (use_coulomb) {
-          // d/dT of n*y_chg*T*u(Gamma)/3 with dGamma/dT = -Gamma/T
+          // d/dT of n*T*u/3 with dGamma_j/dT = -Gamma_j/T
           const CoulombTerms c = coulomb_terms(cp, n, T, lT, Y, nt.p);
-          dpcouldt = n*c.y_chg*(c.u - c.gamma*c.du)/3.0;
+          dpcouldt = n*(c.u - c.gdu)/3.0;
         }
         return var + dpraddt + dpiondt + dpcouldt;
       }
@@ -659,6 +703,7 @@ class EOSHelmholtz : public EOSPolicyInterface {
   static constexpr Real sac_const = hbarc*hbarc*2.0*M_PI;           // (MeV fm)^2
   static constexpr Real me = 0.5109989461;   // MeV
   static constexpr Real esqu = 1.4399764;    // e^2 [MeV fm]
+  static constexpr Real ocp_b2 = 1.9885;    // Gamma < 1 exponent of ocp_fit
   // Physical nucleon masses [MeV]. The CODATA values are the defaults; when the
   // Helmholtz EOS is driven by EOSTransition these are replaced by the values
   // carried by the compose table (SetNucleonMasses), since the table energies
