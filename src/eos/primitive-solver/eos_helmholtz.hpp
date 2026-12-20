@@ -188,7 +188,7 @@ class EOSHelmholtz : public EOSPolicyInterface {
   KOKKOS_INLINE_FUNCTION Real ProtonChemicalPotential(Real n, Real T, Real *Y) const {
     Real Yp = Kokkos::fmax(Y[SCXP], min_Y_free);
     Real x  = n*Yp/g_p*Kokkos::pow(sac_const/(mp*T), 1.5);
-    return mp + T*FDEtaFromX(x, Kokkos::log(x));
+    return mp + T*FDEtaFromX(x, Kokkos::log(x)) + coulomb_mu_p(n, T, Y);
   }
 
   KOKKOS_INLINE_FUNCTION Real ElectronChemicalPotential(Real n, Real T, Real *Y) const {
@@ -241,8 +241,8 @@ class EOSHelmholtz : public EOSPolicyInterface {
   // Ion Coulomb correction in the linear mixing rule: F_C = sum_j N_j T f(Gamma_j) over
   // free p, alphas and heavies with Gamma_j = Z_j^(5/3) Gamma_e, f the one-component
   // plasma fit of Yakovlev & Shalybkov (1989) with the Timmes Helmholtz coefficients.
-  // Returns sums over species per baryon; zero means no correction. Not applied to the
-  // chemical potentials.
+  // Returns sums over species per baryon; zero means no correction. The chemical
+  // potentials carry it on mu_p alone (coulomb_mu_p), mu_e stays the ideal-gas value.
   struct CoulombTerms {
     Real u;    // E_C/(n_b T) = sum_j y_j u_j
     Real gdu;  // sum_j y_j Gamma_j du_j/dGamma_j
@@ -371,6 +371,20 @@ class EOSHelmholtz : public EOSPolicyInterface {
       }
     }
     return c;
+  }
+  //! Coulomb part of mu_p: dF_C/dN_p + dF_C/dN_e = T (f(Gamma_e) + U/(3 Ye)), the
+  //! neutral combination, so mu_e keeps the ideal value as in the CompOSE tables.
+  KOKKOS_INLINE_FUNCTION Real coulomb_mu_p(Real n, Real T, const Real *Y) const {
+    if (!use_coulomb) { return 0.0; }
+    const Real lT = Kokkos::log(T);
+    const CoulombPrep cp = coulomb_prep(n, Y);
+    const CoulombTerms c = coulomb_terms(cp, n, T, lT, Y,
+                                         nucleon_terms(cp, n, T, false, false).p);
+    if (c.u == 0.0) { return 0.0; }  // no ions, or F_C dropped by the guard
+    const Real ge = esqu*Kokkos::cbrt(4.0*M_PI/3.0*n*Y[SCYE])/T;  // Gamma_e
+    Real u, gdu, s;
+    ocp_at(ge, Kokkos::log(ge), u, gdu, s);
+    return T*(u - s + c.u/(3.0*Y[SCYE]));
   }
 
   // Free neutrons and protons as nonrelativistic ideal Fermi-Dirac gases (g = 2):
