@@ -5,9 +5,10 @@
 //========================================================================================
 //! \file derived_variables.cpp
 //! \brief Kernels that calculate derived variables for outputs (vorticity, current
-//! density, SGS terms, radiation moments, particle density, ...), storing them into the
-//! "derived_var" device array of the OutputType class. Each kernel is referenced
-//! from an entry in a module output table (hydro_output.cpp, mhd_output.cpp, ...).
+//! density, SGS terms, radiation moments, M1 fluid-frame quantities, particle density,
+//! ...), storing them into the "derived_var" device array of the OutputType class.
+//! Each kernel is referenced from an entry in a module output table (hydro_output.cpp,
+//! mhd_output.cpp, ...).
 //! Variables are only calculated over active zones (ghost zones excluded) unless noted.
 
 #include <algorithm>
@@ -22,10 +23,15 @@
 #include "geodesic-grid/geodesic_grid.hpp"
 #include "mesh/mesh.hpp"
 #include "eos/eos.hpp"
+#include "dyn_grmhd/dyn_grmhd.hpp"
+#include "eos/primitive-solver/unit_system.hpp"
 #include "hydro/hydro.hpp"
 #include "mhd/mhd.hpp"
 #include "radiation/radiation.hpp"
 #include "radiation/radiation_tetrad.hpp"
+#include "radiation_m1/radiation_m1.hpp"
+#include "radiation_m1/radiation_m1_helpers.hpp"
+#include "coordinates/adm.hpp"
 #include "particles/particles.hpp"
 #include "outputs.hpp"
 #include "utils/current.hpp"
@@ -1114,6 +1120,297 @@ void ComputePrtclDens(DvceArray5D<Real> &dv, int n, Mesh *pm) {
     }
     // atomic: several particles (threads) may increment the same cell concurrently
     Kokkos::atomic_add(&dv(m,n,kp,jp,ip), 1.0);
+  });
+}
+
+//----------------------------------------------------------------------------------------
+// M1 fluid-frame neutrino quantities, per species: fluid-frame energy density
+// J = u_a u_b T^{ab}, fluid-frame flux H^i = -proj^i_a u_b T^{ab}, comoving number
+// density n = N/Gamma, and quantities built from them.
+//
+// The evolved N is carried in EOS number density units (fm^-3 for a nuclear EOS)
+// whereas E and F_i are in code units, so J and H are rescaled into EOS energy density
+// units (MeV/fm^3) on output. This keeps every dimensional quantity here in the same
+// (nuclear) system and makes <e> = J/n come out in MeV rather than in a mixed
+// code/nuclear hybrid.
+//
+// Slot layout from base_slot (nspec = number of species, s = species index):
+//   J, n, e, absF: one slot per species, s
+//   H:             3*s + (0,1,2) for H^x, H^y, H^z
+//   fnu:           4*s + (0,1,2,3) for fnu^t .. fnu^z
+//   fluid_frame:   J at s, n at nspec + s, chi at 2*nspec + s (undensitized J and n,
+//                  exactly as passed to the opacity calculation)
+
+namespace {
+enum class RadM1Derived { J, H, n, fnu, e, absF, fluid_frame };
+
+void ComputeRadM1FluidFrame(DvceArray5D<Real> &dv, int base_slot, Mesh *pm,
+                            RadM1Derived which) {
+  using namespace radiationm1;  // NOLINT(build/namespaces)
+  int nmb = pm->pmb_pack->nmb_thispack;
+  auto &indcs = pm->mb_indcs;
+  int is = indcs.is, ie = indcs.ie, js = indcs.js, je = indcs.je;
+  int ks = indcs.ks, ke = indcs.ke;
+
+  auto *pradm1        = pm->pmb_pack->pradm1;
+  const int nspecies_ = pradm1->nspecies;
+  const int nvars_    = pradm1->nvars;
+  const int mode      = static_cast<int>(which);
+  const int b         = base_slot;
+
+  auto u0_  = pradm1->u0;
+  auto chi_ = pradm1->chi;
+  auto &adm = pm->pmb_pack->padm->adm;
+  RadiationM1Params params_ = pradm1->params;
+
+  // Code energy density -> EOS energy density (MeV/fm^3 for a nuclear EOS).
+  Real ene_conv = 1.0;
+  if (pm->pmb_pack->pdyngr != nullptr) {
+    Primitive::UnitSystem code_units = pm->pmb_pack->pdyngr->GetCodeUnitSystem();
+    Primitive::UnitSystem eos_units  = pm->pmb_pack->pdyngr->GetEOSUnitSystem();
+    ene_conv = code_units.EnergyDensityConversion(eos_units);
+  }
+
+  // fluid primitives from MHD or Hydro; M1's own w0 when neither is evolved
+  DvceArray5D<Real> w0_;
+  if (pm->pmb_pack->pmhd != nullptr) {
+    w0_ = pm->pmb_pack->pmhd->w0;
+  } else if (pm->pmb_pack->phydro != nullptr) {
+    w0_ = pm->pmb_pack->phydro->w0;
+  } else {
+    w0_ = pradm1->w0;
+  }
+
+  par_for("rad_m1_fluidframe", DevExeSpace(), 0, (nmb-1), ks, ke, js, je, is, ie,
+  KOKKOS_LAMBDA(int m, int k, int j, int i) {
+    // Load 4-metric, its inverse, shift and normal vector
+    Real garr_dd[16];
+    Real garr_uu[16];
+    AthenaPointTensor<Real, TensorSymm::SYM2, 4, 2> g_uu{};
+    AthenaPointTensor<Real, TensorSymm::SYM2, 4, 2> g_dd{};
+    AthenaPointTensor<Real, TensorSymm::NONE, 4, 1> beta_u{};
+    AthenaPointTensor<Real, TensorSymm::NONE, 4, 1> n_d{};
+    const Real alp = adm.alpha(m,k,j,i);
+    pack_n_d(alp, n_d);
+
+    adm::SpacetimeMetric(
+      alp, adm.beta_u(m,0,k,j,i), adm.beta_u(m,1,k,j,i),
+      adm.beta_u(m,2,k,j,i), adm.g_dd(m,0,0,k,j,i),
+      adm.g_dd(m,0,1,k,j,i), adm.g_dd(m,0,2,k,j,i),
+      adm.g_dd(m,1,1,k,j,i), adm.g_dd(m,1,2,k,j,i),
+      adm.g_dd(m,2,2,k,j,i), garr_dd);
+    adm::SpacetimeUpperMetric(
+      alp, adm.beta_u(m,0,k,j,i), adm.beta_u(m,1,k,j,i),
+      adm.beta_u(m,2,k,j,i), adm.g_dd(m,0,0,k,j,i),
+      adm.g_dd(m,0,1,k,j,i), adm.g_dd(m,0,2,k,j,i),
+      adm.g_dd(m,1,1,k,j,i), adm.g_dd(m,1,2,k,j,i),
+      adm.g_dd(m,2,2,k,j,i), garr_uu);
+
+    for (int a = 0; a < 4; ++a) {
+      for (int c = 0; c < 4; ++c) {
+        g_dd(a,c) = garr_dd[a + c * 4];
+        g_uu(a,c) = garr_uu[a + c * 4];
+      }
+    }
+    pack_beta_u(adm.beta_u(m,0,k,j,i), adm.beta_u(m,1,k,j,i),
+                adm.beta_u(m,2,k,j,i), beta_u);
+
+    // Lorentz factor, 4-velocity, 3-velocity, fluid projector
+    AthenaPointTensor<Real, TensorSymm::NONE, 4, 1> u_u{};
+    AthenaPointTensor<Real, TensorSymm::NONE, 4, 1> u_d{};
+    AthenaPointTensor<Real, TensorSymm::NONE, 4, 1> v_u{};
+    AthenaPointTensor<Real, TensorSymm::NONE, 4, 1> v_d{};
+    AthenaPointTensor<Real, TensorSymm::NONE, 4, 2> proj_ud{};
+    const Real w_lorentz = get_w_lorentz(w0_(m,IVX,k,j,i), w0_(m,IVY,k,j,i),
+                                         w0_(m,IVZ,k,j,i), g_dd);
+    pack_u_u(w_lorentz / alp,
+             w0_(m,IVX,k,j,i) - w_lorentz * adm.beta_u(m,0,k,j,i) / alp,
+             w0_(m,IVY,k,j,i) - w_lorentz * adm.beta_u(m,1,k,j,i) / alp,
+             w0_(m,IVZ,k,j,i) - w_lorentz * adm.beta_u(m,2,k,j,i) / alp, u_u); // u^i
+    pack_v_u(u_u(0), u_u(1), u_u(2), u_u(3), alp, adm.beta_u(m,0,k,j,i),
+             adm.beta_u(m,1,k,j,i), adm.beta_u(m,2,k,j,i), v_u); // v^i
+    tensor_contract(g_dd, u_u, u_d);
+    tensor_contract(g_dd, v_u, v_d);
+    calc_proj(u_d, u_u, proj_ud); // proj^i_a
+
+    const Real volform = Kokkos::sqrt(adm::SpatialDet(
+        adm.g_dd(m, 0, 0, k, j, i), adm.g_dd(m, 0, 1, k, j, i),
+        adm.g_dd(m, 0, 2, k, j, i), adm.g_dd(m, 1, 1, k, j, i),
+        adm.g_dd(m, 1, 2, k, j, i), adm.g_dd(m, 2, 2, k, j, i)));
+
+    for (int nuidx = 0; nuidx < nspecies_; ++nuidx) {
+      const Real E = u0_(m, CombinedIdx(nuidx, M1_E_IDX, nvars_), k, j, i);
+      AthenaPointTensor<Real, TensorSymm::NONE, 4, 1> F_d{};
+      pack_F_d(beta_u(1), beta_u(2), beta_u(3),
+               u0_(m, CombinedIdx(nuidx, M1_FX_IDX, nvars_), k, j, i),
+               u0_(m, CombinedIdx(nuidx, M1_FY_IDX, nvars_), k, j, i),
+               u0_(m, CombinedIdx(nuidx, M1_FZ_IDX, nvars_), k, j, i), F_d);
+
+      // Radiation stress tensor
+      AthenaPointTensor<Real, TensorSymm::SYM2, 4, 2> P_dd{};
+      apply_closure(g_dd, g_uu, n_d, w_lorentz, u_u, v_d, proj_ud, E, F_d,
+                    chi_(m,nuidx,k,j,i), P_dd, params_);
+      AthenaPointTensor<Real, TensorSymm::SYM2, 4, 2> T_dd{};
+      assemble_rT(n_d, E, F_d, P_dd, T_dd);
+
+      // Fluid-frame projections
+      Real J = calc_J_from_rT(T_dd, u_u);
+      AthenaPointTensor<Real, TensorSymm::NONE, 4, 1> H_d{};
+      calc_H_from_rT(T_dd, u_u, proj_ud, H_d);
+      apply_floor(g_uu, J, H_d, params_);
+
+      // comoving number density n = N/Gamma (N is evolved only with >1 species)
+      Real nnu = 0.0;
+      if (nvars_ > M1_N_IDX) {
+        const Real N = u0_(m, CombinedIdx(nuidx, M1_N_IDX, nvars_), k, j, i);
+        const Real Gamma = compute_Gamma(w_lorentz, v_u, J, E, F_d, params_);
+        nnu = N / Gamma;
+      }
+
+      if (mode == static_cast<int>(RadM1Derived::J)) {
+        dv(m,b+nuidx,k,j,i) = J * ene_conv;
+      } else if (mode == static_cast<int>(RadM1Derived::H)) {
+        AthenaPointTensor<Real, TensorSymm::NONE, 4, 1> H_u{};
+        tensor_contract(g_uu, H_d, H_u);
+        dv(m,b+3*nuidx+0,k,j,i) = H_u(1) * ene_conv;
+        dv(m,b+3*nuidx+1,k,j,i) = H_u(2) * ene_conv;
+        dv(m,b+3*nuidx+2,k,j,i) = H_u(3) * ene_conv;
+      } else if (mode == static_cast<int>(RadM1Derived::n)) {
+        dv(m,b+nuidx,k,j,i) = nnu;
+      } else if (mode == static_cast<int>(RadM1Derived::fnu)) {
+        AthenaPointTensor<Real, TensorSymm::NONE, 4, 1> H_u{};
+        AthenaPointTensor<Real, TensorSymm::NONE, 4, 1> fnu_u{};
+        tensor_contract(g_uu, H_d, H_u);
+        assemble_fnu(u_u, J, H_u, fnu_u, params_);
+        dv(m,b+4*nuidx+0,k,j,i) = fnu_u(0);
+        dv(m,b+4*nuidx+1,k,j,i) = fnu_u(1);
+        dv(m,b+4*nuidx+2,k,j,i) = fnu_u(2);
+        dv(m,b+4*nuidx+3,k,j,i) = fnu_u(3);
+      } else if (mode == static_cast<int>(RadM1Derived::e)) {
+        bool j_ok = Kokkos::isfinite(J) && J > params_.rad_E_floor;
+        Real e_val = (j_ok && nnu > params_.rad_N_floor) ? J * ene_conv / nnu : 0.0;
+        dv(m,b+nuidx,k,j,i) = Kokkos::isfinite(e_val) ? e_val : 0.0;
+      } else if (mode == static_cast<int>(RadM1Derived::absF)) {
+        Real flux_fac = flux_factor(g_uu, J, H_d, params_.rad_E_floor);
+        dv(m,b+nuidx,k,j,i) = nnu * Kokkos::sqrt(flux_fac) / volform;
+      } else {  // fluid_frame
+        dv(m,b+nuidx,k,j,i)              = J * ene_conv / volform;
+        dv(m,b+nspecies_+nuidx,k,j,i)    = nnu / volform;
+        dv(m,b+2*nspecies_+nuidx,k,j,i)  = chi_(m,nuidx,k,j,i);
+      }
+    }
+  });
+}
+
+// fluid primitives for the tracer outputs: MHD if evolved, else Hydro
+DvceArray5D<Real> FluidW0(Mesh *pm) {
+  return (pm->pmb_pack->pmhd != nullptr) ? pm->pmb_pack->pmhd->w0
+                                         : pm->pmb_pack->phydro->w0;
+}
+} // namespace
+
+void ComputeRadM1J(DvceArray5D<Real> &dv, int base_slot, Mesh *pm) {
+  ComputeRadM1FluidFrame(dv, base_slot, pm, RadM1Derived::J);
+}
+void ComputeRadM1H(DvceArray5D<Real> &dv, int base_slot, Mesh *pm) {
+  ComputeRadM1FluidFrame(dv, base_slot, pm, RadM1Derived::H);
+}
+void ComputeRadM1n(DvceArray5D<Real> &dv, int base_slot, Mesh *pm) {
+  ComputeRadM1FluidFrame(dv, base_slot, pm, RadM1Derived::n);
+}
+void ComputeRadM1Fnu(DvceArray5D<Real> &dv, int base_slot, Mesh *pm) {
+  ComputeRadM1FluidFrame(dv, base_slot, pm, RadM1Derived::fnu);
+}
+void ComputeRadM1e(DvceArray5D<Real> &dv, int base_slot, Mesh *pm) {
+  ComputeRadM1FluidFrame(dv, base_slot, pm, RadM1Derived::e);
+}
+void ComputeRadM1AbsF(DvceArray5D<Real> &dv, int base_slot, Mesh *pm) {
+  ComputeRadM1FluidFrame(dv, base_slot, pm, RadM1Derived::absF);
+}
+void ComputeRadM1FluidFrameGroup(DvceArray5D<Real> &dv, int base_slot, Mesh *pm) {
+  ComputeRadM1FluidFrame(dv, base_slot, pm, RadM1Derived::fluid_frame);
+}
+
+//----------------------------------------------------------------------------------------
+// lower time-component of the fluid four-velocity, u_t
+void ComputeUt(DvceArray5D<Real> &dv, int n, Mesh *pm) {
+  int nmb = pm->pmb_pack->nmb_thispack;
+  auto &indcs = pm->mb_indcs;
+  int is = indcs.is, ie = indcs.ie, js = indcs.js, je = indcs.je;
+  int ks = indcs.ks, ke = indcs.ke;
+  auto &adm = pm->pmb_pack->padm->adm;
+  auto w0_ = FluidW0(pm);
+  par_for("u_t", DevExeSpace(), 0, (nmb-1), ks, ke, js, je, is, ie,
+  KOKKOS_LAMBDA(int m, int k, int j, int i) {
+    const Real alpha = adm.alpha(m,k,j,i);
+    const Real betax = adm.beta_u(m,0,k,j,i);
+    const Real betay = adm.beta_u(m,1,k,j,i);
+    const Real betaz = adm.beta_u(m,2,k,j,i);
+    const Real gxx = adm.g_dd(m,0,0,k,j,i);
+    const Real gxy = adm.g_dd(m,0,1,k,j,i);
+    const Real gxz = adm.g_dd(m,0,2,k,j,i);
+    const Real gyy = adm.g_dd(m,1,1,k,j,i);
+    const Real gyz = adm.g_dd(m,1,2,k,j,i);
+    const Real gzz = adm.g_dd(m,2,2,k,j,i);
+    const Real velx = w0_(m,IVX,k,j,i);
+    const Real vely = w0_(m,IVY,k,j,i);
+    const Real velz = w0_(m,IVZ,k,j,i);
+    const Real vsq = gxx*velx*velx + gyy*vely*vely + gzz*velz*velz
+                   + 2.0*(gxy*velx*vely + gxz*velx*velz + gyz*vely*velz);
+    const Real W = Kokkos::sqrt(1.0 + vsq);
+    dv(m,n,k,j,i) = -alpha*W
+        + gxx*betax*velx + gyy*betay*vely + gzz*betaz*velz
+        + gxy*(betax*vely + betay*velx)
+        + gxz*(betax*velz + betaz*velx)
+        + gyz*(betay*velz + betaz*vely);
+  });
+}
+
+//----------------------------------------------------------------------------------------
+// WinNet velocity V^i = alpha v^i - beta^i, in slots n .. n+2
+void ComputeWinVi(DvceArray5D<Real> &dv, int n, Mesh *pm) {
+  int nmb = pm->pmb_pack->nmb_thispack;
+  auto &indcs = pm->mb_indcs;
+  int is = indcs.is, ie = indcs.ie, js = indcs.js, je = indcs.je;
+  int ks = indcs.ks, ke = indcs.ke;
+  auto &adm = pm->pmb_pack->padm->adm;
+  auto w0_ = FluidW0(pm);
+  par_for("win_Vi", DevExeSpace(), 0, (nmb-1), ks, ke, js, je, is, ie,
+  KOKKOS_LAMBDA(int m, int k, int j, int i) {
+    const Real alpha = adm.alpha(m,k,j,i);
+    const Real gxx = adm.g_dd(m,0,0,k,j,i);
+    const Real gxy = adm.g_dd(m,0,1,k,j,i);
+    const Real gxz = adm.g_dd(m,0,2,k,j,i);
+    const Real gyy = adm.g_dd(m,1,1,k,j,i);
+    const Real gyz = adm.g_dd(m,1,2,k,j,i);
+    const Real gzz = adm.g_dd(m,2,2,k,j,i);
+    const Real velx = w0_(m,IVX,k,j,i);
+    const Real vely = w0_(m,IVY,k,j,i);
+    const Real velz = w0_(m,IVZ,k,j,i);
+    const Real vsq = gxx*velx*velx + gyy*vely*vely + gzz*velz*velz
+                   + 2.0*(gxy*velx*vely + gxz*velx*velz + gyz*vely*velz);
+    const Real W = Kokkos::sqrt(1.0 + vsq);
+    dv(m,n+0,k,j,i) = alpha * (velx / W) - adm.beta_u(m,0,k,j,i);
+    dv(m,n+1,k,j,i) = alpha * (vely / W) - adm.beta_u(m,1,k,j,i);
+    dv(m,n+2,k,j,i) = alpha * (velz / W) - adm.beta_u(m,2,k,j,i);
+  });
+}
+
+//----------------------------------------------------------------------------------------
+// spherical coordinate radius r = sqrt(x^2 + y^2 + z^2) of the cell centers
+void ComputeRSph(DvceArray5D<Real> &dv, int n, Mesh *pm) {
+  int nmb = pm->pmb_pack->nmb_thispack;
+  auto &indcs = pm->mb_indcs;
+  int is = indcs.is, ie = indcs.ie, js = indcs.js, je = indcs.je;
+  int ks = indcs.ks, ke = indcs.ke;
+  int nx1 = indcs.nx1, nx2 = indcs.nx2, nx3 = indcs.nx3;
+  auto &size = pm->pmb_pack->pmb->mb_size;
+  par_for("r_sph", DevExeSpace(), 0, (nmb-1), ks, ke, js, je, is, ie,
+  KOKKOS_LAMBDA(int m, int k, int j, int i) {
+    Real x1v = CellCenterX(i-is, nx1, size.d_view(m).x1min, size.d_view(m).x1max);
+    Real x2v = CellCenterX(j-js, nx2, size.d_view(m).x2min, size.d_view(m).x2max);
+    Real x3v = CellCenterX(k-ks, nx3, size.d_view(m).x3min, size.d_view(m).x3max);
+    dv(m,n,k,j,i) = Kokkos::sqrt(x1v*x1v + x2v*x2v + x3v*x3v);
   });
 }
 

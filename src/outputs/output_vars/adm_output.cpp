@@ -14,6 +14,11 @@
 //! stored in u_adm: their names stay valid choices but emit no fields, and "adm" omits
 //! them.
 //!
+//! Two derived quantities of the metric and the fluid velocity, for tracer analysis, also
+//! live here; they need Hydro or MHD as well:
+//!   - u_t:    lower time component of the fluid four-velocity
+//!   - win_Vi: WinNet velocity V^i = alpha v^i - beta^i (win_Vx, win_Vy, win_Vz)
+//!
 //! When ADM is not active the array pointer is nullptr; the table is then used only to
 //! recognize ADM names and report that the module is missing.
 
@@ -24,10 +29,15 @@
 #include "coordinates/adm.hpp"
 #include "outputs/outputs.hpp"
 
+namespace {
+bool HasFluid(MeshBlockPack* p) { return p->phydro != nullptr || p->pmhd != nullptr; }
+} // namespace
+
 std::vector<VarSpec> AdmOutputVars(MeshBlockPack* p) {
   using A = adm::ADM;
   auto* u_adm = (p->padm != nullptr) ? &(p->padm->u_adm) : nullptr;
   const bool gauge = (p->pz4c == nullptr);   // gauge stored in u_adm only without Z4c
+  const VarRequirement fluid{HasFluid, "Hydro or MHD", "a <hydro> or <mhd> block"};
 
   // gauge entries emit no fields when Z4c owns the gauge
   auto gauge_groups = [&](std::vector<FieldSpec> f) {
@@ -77,5 +87,10 @@ std::vector<VarSpec> AdmOutputVars(MeshBlockPack* p) {
 
     // --- all stored ADM variables ---
     { "adm",       { { u_adm, all } } },
+
+    // --- derived from the metric and the fluid velocity ---
+    { "u_t",    { { nullptr, { {"u_t", 0} }, ComputeUt } }, fluid },
+    { "win_Vi", { { nullptr, { {"win_Vx", 0}, {"win_Vy", 1}, {"win_Vz", 2} },
+                    ComputeWinVi } }, fluid },
   };
 }
