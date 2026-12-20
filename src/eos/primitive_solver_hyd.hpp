@@ -169,6 +169,9 @@ class PrimitiveSolverHydro {
       // Ion Coulomb (OCP) correction of the Helmholtz branch.
       ps.GetEOSMutable().SetHelmholtzCoulomb(
           pin->GetOrAddBoolean(block, "helm_coulomb", true));
+      // Heavy-nucleus excitation energy of the Helmholtz branch.
+      ps.GetEOSMutable().SetHelmholtzExcitation(
+          pin->GetOrAddBoolean(block, "eir_excitation", true));
 
       // Optional explicit transition strip (else defaults are used).
       if (pin->DoesParameterExist(block, "transition_n_start")) {

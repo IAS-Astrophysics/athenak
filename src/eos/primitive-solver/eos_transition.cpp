@@ -222,7 +222,8 @@ void EOSTransition<LogPolicy>::ReadNuclearCoefficients(std::string fname) {
   std::map<std::string, Real*> keys = {
     {"vol", &nuclear_mass.vol}, {"surf", &nuclear_mass.surf},
     {"coul", &nuclear_mass.coul}, {"sym", &nuclear_mass.sym},
-    {"ssym", &nuclear_mass.ssym}, {"cdif", &nuclear_mass.cdif}};
+    {"ssym", &nuclear_mass.ssym}, {"cdif", &nuclear_mass.cdif},
+    {"k_a", &helmholtz_eos.exc_k_a}, {"d", &helmholtz_eos.exc_d}};
   std::string line;
   while (std::getline(in, line)) {
     line = line.substr(0, line.find('#'));
@@ -239,6 +240,11 @@ void EOSTransition<LogPolicy>::ReadNuclearCoefficients(std::string fname) {
       std::exit(EXIT_FAILURE);
     }
     *keys[key] = val;
+  }
+  if (!(helmholtz_eos.exc_k_a > 0.0)) {
+    std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__ << std::endl
+              << "EOSTransition: k_a must be positive in " << fname << std::endl;
+    std::exit(EXIT_FAILURE);
   }
 }
 

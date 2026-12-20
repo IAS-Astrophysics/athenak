@@ -95,6 +95,9 @@ class EOSHelmholtz : public EOSPolicyInterface {
   KOKKOS_INLINE_FUNCTION void SetCoulomb(bool use) { use_coulomb = use; }
   KOKKOS_INLINE_FUNCTION bool GetCoulomb() const { return use_coulomb; }
 
+  /// Enable/disable the heavy-nucleus excitation energy (exc_k_a, exc_d).
+  KOKKOS_INLINE_FUNCTION void SetExcitation(bool use) { use_excitation = use; }
+
   KOKKOS_INLINE_FUNCTION bool IsInitialized() const { return m_initialized; }
 
   KOKKOS_INLINE_FUNCTION Real TemperatureFromE(Real n, Real e, Real *Y) const {
@@ -265,6 +268,8 @@ class EOSHelmholtz : public EOSPolicyInterface {
     Real ln_gamma_T[2];  // log(gamma_T)
     Real y_nuc[2];       // free neutrons, protons per baryon
     Real x_T[2];         // x*T^1.5, x = n_i lambda^3/g; 0 = species absent
+    Real ex_a;           // heavy-nucleus level density per baryon Xh/k_a [1/MeV]; 0 = off
+    Real ex_d;           // excitation gap d/sqrt(Ah) [MeV]
   };
   KOKKOS_INLINE_FUNCTION CoulombPrep coulomb_prep(Real n, const Real *Y) const {
     CoulombPrep cp;
@@ -279,6 +284,8 @@ class EOSHelmholtz : public EOSPolicyInterface {
       cp.gamma_T[j] = 0.0;
       cp.ln_gamma_T[j] = 0.0;
     }
+    cp.ex_a = (use_excitation && Y[SCXH] > 0.0) ? Y[SCXH]/exc_k_a : 0.0;
+    cp.ex_d = (cp.ex_a > 0.0) ? exc_d/Kokkos::sqrt(Kokkos::fmax(Y[SCAH], 1.0)) : 0.0;
     if (!use_coulomb || !(Y[SCYE] > 0.0)) { return cp; }
     const Real ne = 4.0*M_PI/3.0*n*Y[SCYE];  // a_e^-3
     if (Y[SCXP] > 0.0 || Y[SCXA] > 0.0) {
@@ -391,6 +398,13 @@ class EOSHelmholtz : public EOSPolicyInterface {
     return T*(u - s + c.u/(3.0*Y[SCYE]));
   }
 
+  //! Heavy-nucleus excitation: ln G = a T exp(-Delta/T) per nucleus, so per baryon
+  //! E* = ae T (T + Delta), s* = ae (2T + Delta), no pressure, with ae the returned
+  //! (Xh/k_a) exp(-Delta/T).
+  KOKKOS_INLINE_FUNCTION Real excitation_ae(const CoulombPrep &cp, Real T) const {
+    return (cp.ex_a > 0.0) ? cp.ex_a*Kokkos::exp(-cp.ex_d/T) : 0.0;
+  }
+
   // Free neutrons and protons as nonrelativistic ideal Fermi-Dirac gases (g = 2):
   // pressure and, on request, the entropy per baryon and the pressure derivatives;
   // e = 1.5 P/n.
@@ -466,13 +480,15 @@ class EOSHelmholtz : public EOSPolicyInterface {
           const CoulombTerms c = coulomb_terms(cp, n, T, lT, Y, nt.p);
           scoul = c.s;
         }
-        return Ye*var + srad + nt.s + sa + sh + scoul;
+        const Real sexc = excitation_ae(cp, T)*(2.0*T + cp.ex_d);
+        return Ye*var + srad + nt.s + sa + sh + scoul + sexc;
       }
       case ECLOGEPS: {
         Real erad  = asol*T*T*T*T/(n*mb);
         Real eion  = 1.5*(T*cp.inv_abar + nt.p/n)/mb;
         Real ebind = Y[iEB];
-        Real etot  = eps_fac*Kokkos::exp(var) + erad + eion + ebind;
+        Real eexc  = excitation_ae(cp, T)*T*(T + cp.ex_d)/mb;
+        Real etot  = eps_fac*Kokkos::exp(var) + erad + eion + ebind + eexc;
         if (use_coulomb) {
           const CoulombTerms c = coulomb_terms(cp, n, T, lT, Y, nt.p);
           Real ecoul = T*c.u/mb;
@@ -489,7 +505,9 @@ class EOSHelmholtz : public EOSPolicyInterface {
           const CoulombTerms c = coulomb_terms(cp, n, T, lT, Y, nt.p);
           decouldt = (c.u - c.gdu)/mb;
         }
-        return eps_fac*var + deraddt + deiondt + decouldt;
+        const Real dexcdt = excitation_ae(cp, T)*
+                            (2.0*(T + cp.ex_d) + cp.ex_d*cp.ex_d/T)/mb;
+        return eps_fac*var + deraddt + deiondt + decouldt + dexcdt;
       }
       case ECDPDN: {
         Real dpiondn = T*cp.inv_abar + nt.dpdn;
@@ -707,6 +725,7 @@ class EOSHelmholtz : public EOSPolicyInterface {
   static constexpr Real m_min_h = 0.0;
   bool m_initialized;
   bool use_coulomb = true;  // ion Coulomb (OCP) correction
+  bool use_excitation = true;  // heavy-nucleus excitation energy
 
   // Table storage on device.
   DvceArray1D<Real> m_log_ne;
@@ -730,6 +749,9 @@ class EOSHelmholtz : public EOSPolicyInterface {
   static constexpr Real mp_codata = 938.2720813;  // MeV
   Real mn, mp;                                    // MeV
   Real x_nT[2];  // n, p: x*T^1.5/(n Y) = (2 pi hbar^2/m)^1.5/g [MeV^1.5 fm^3]
+  // Excitation level density a = Ah/k_a [1/MeV] and gap Delta = d/sqrt(Ah) [MeV], NSE
+  // average of the winvne partition functions at 0.6-0.86 MeV.
+  Real exc_k_a = 5.7, exc_d = 11.9;
   static constexpr Real ma = 3727.379378;    // MeV
   static constexpr int g_n = 2;
   static constexpr int g_p = 2;

@@ -673,12 +673,13 @@ class EOSTransition : public EOSPolicyInterface, public LogPolicy,
   // Host-side setup (defined in eos_transition.cpp).
   //--------------------------------------------------------------------------
   void InitializeTables(std::string fname, std::string helm_fname, Real baryon_mass);
-  //! key = value file of NuclearMass coefficients.
+  //! key = value file of NuclearMass coefficients and the EIR excitation k_a, d.
   void ReadNuclearCoefficients(std::string fname);
   void SetTransition(Real n_start, Real n_end, Real T_start, Real T_end);
   void SetHelmholtzTMax(Real T_max) { m_helm_T_max = T_max; if (m_initialized) update_bounds(); }
   void SetHelmholtzNMax(Real n_max) { m_helm_n_max = n_max; if (m_initialized) update_bounds(); }
   void SetHelmholtzCoulomb(bool use) { helmholtz_eos.SetCoulomb(use); }
+  void SetHelmholtzExcitation(bool use) { helmholtz_eos.SetExcitation(use); }
   void SetHelmholtzRampDecades(Real n_dec, Real T_dec) {
     m_helm_n_ramp_dec = n_dec; m_helm_T_ramp_dec = T_dec;
     if (m_initialized) update_bounds();
