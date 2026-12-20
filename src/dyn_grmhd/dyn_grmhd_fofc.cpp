@@ -289,6 +289,30 @@ void DynGRMHDPS<EOSPolicy, ErrorPolicy>::FOFC(Driver *pdriver, int stage) {
       }
     });
 
+    // Count the DMP and scalar flags in active cells (the C2P test below skips DMP cells)
+    {
+      auto fd_ = pmy_pack->pmhd->floor_diag;
+      const bool diag_ = fd_.size() > 0;
+      const int ni = ie - is + 1, nji = (je - js + 1)*ni, nkji = (ke - ks + 1)*nji;
+      int ndmp = 0, nscalf = 0;
+      Kokkos::parallel_reduce("FOFC-count",
+          Kokkos::RangePolicy<>(DevExeSpace(), 0, nmb*nkji),
+      KOKKOS_LAMBDA(const int idx, int &sdmp, int &sscal) {
+        const int m = idx/nkji;
+        const int k = (idx%nkji)/nji + ks, j = (idx%nji)/ni + js, i = idx%ni + is;
+        bool scal = false;
+        for (int n = 0; n < nscal_; ++n) { scal = scal || fofc_scal_(m,n,k,j,i); }
+        sdmp += fofc_(m,k,j,i);
+        sscal += scal;
+        if (diag_) {
+          fd_(m,mhd::MHD::FD_DMP,k,j,i) += fofc_(m,k,j,i);
+          fd_(m,mhd::MHD::FD_SCAL,k,j,i) += scal;
+        }
+      }, Kokkos::Sum<int>(ndmp), Kokkos::Sum<int>(nscalf));
+      pmy_pack->pmesh->ecounter.nfofc_dmp += ndmp;
+      pmy_pack->pmesh->ecounter.nfofc_scal += nscalf;
+    }
+
     // Test whether conversion to primitives requires floors
     // Note b0 and w0 passed to function, but not used/changed.
     eos.ConsToPrim(utest_, pmy_pack->pmhd->b0, bcctest_,

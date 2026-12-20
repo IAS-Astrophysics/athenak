@@ -131,6 +131,7 @@ class DynGRMHD {
   // convert between code units and EOS (nuclear) units.
   virtual Primitive::UnitSystem GetCodeUnitSystem() = 0;
   virtual Primitive::UnitSystem GetEOSUnitSystem() = 0;
+  virtual Real GetBaryonMass() = 0;
 
   // DynGRMHD policies
   DynGRMHD_RSolver rsolver_method;
@@ -236,6 +237,8 @@ class DynGRMHDPS : public DynGRMHD {
   virtual Primitive::UnitSystem GetEOSUnitSystem() {
     return eos.ps.GetEOSMutable().GetEOSUnitSystem();
   }
+
+  virtual Real GetBaryonMass() { return eos.ps.GetEOS().GetBaryonMass(); }
 
   template<int NGHOST>
   void AddCoordTermsEOS(const DvceArray5D<Real> &w0, const DvceArray5D<Real> &bcc0,

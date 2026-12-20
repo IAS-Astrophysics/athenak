@@ -432,6 +432,8 @@ class PrimitiveSolverHydro {
     int &nscal = pmy_pack->pmhd->nscalars;
     int &nmb = pmy_pack->nmb_thispack;
     auto &fofc_ = pmy_pack->pmhd->fofc;
+    auto fd_ = pmy_pack->pmhd->floor_diag;
+    const bool diag_ = fd_.size() > 0;
 
     // Some problem-specific parameters
     auto &excise = pmy_pack->pcoord->coord_data.bh_excise;
@@ -577,6 +579,10 @@ class PrimitiveSolverHydro {
 
       if (result.error != Primitive::Error::SUCCESS && floors_only) {
         fofc_(m,k,j,i) = true;
+        if (i >= is && i <= ie && j >= js && j <= je && k >= ks && k <= ke) {
+          sumerrs++;
+          if (diag_) fd_(m,mhd::MHD::FD_C2P,k,j,i) += 1.0;
+        }
       } else if (!floors_only) {
         if (result.error != Primitive::Error::SUCCESS && (nerrs_ + sumerrs < errcap_)) {
           sumerrs++;
@@ -665,9 +671,10 @@ class PrimitiveSolverHydro {
         if (result.temp_floor && !result.cons_floor && i >= is && i <= ie &&
             j >= js && j <= je && k >= ks && k <= ke) {
           const Real dtau = cons_pt[CTA] - cons_pt_old[CTA];
+          const Real de = tclamp_weight*dtau*sdetg;
           sumtclamp += (fabs(dtau) > 1.0e-12*cons_pt_old[CDN]);
-          sumetclamp += tclamp_weight*dtau*sdetg*size.d_view(m).dx1*
-                        size.d_view(m).dx2*size.d_view(m).dx3;
+          sumetclamp += de*size.d_view(m).dx1*size.d_view(m).dx2*size.d_view(m).dx3;
+          if (diag_) fd_(m,mhd::MHD::FD_TCLAMP,k,j,i) += de;
         }
 
         // If the conservative variables were floored or adjusted for consistency,
@@ -715,6 +722,7 @@ class PrimitiveSolverHydro {
     if (floors_only) {
       ps.GetEOSMutable().SetPrimitiveFloorFailure(prim_failure);
       ps.GetEOSMutable().SetConservedFloorFailure(cons_failure);
+      pmy_pack->pmesh->ecounter.nfofc += count_errs;
     } else {
       nerrs += count_errs;
       pmy_pack->pmesh->ecounter.neos_tclamp += count_tclamp;
