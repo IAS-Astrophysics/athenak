@@ -703,7 +703,8 @@ class EOS : public EOSPolicy, public ErrorPolicy {
   //! \fn void SetTemperatureFloor(Real floor)
   //  \brief Set the temperature floor (in code units) used by the EOS ErrorPolicy.
   KOKKOS_INLINE_FUNCTION void SetTemperatureFloor(Real floor) {
-    T_atm = (floor >= min_T) ? floor : min_T;
+    const Real T_min = min_T*eos_units.TemperatureConversion(code_units);
+    T_atm = (floor >= T_min) ? floor : T_min;
   }
 
   //! \fn void SetSpeciesAtmosphere(Real atmo, int i)
