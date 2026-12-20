@@ -56,7 +56,7 @@ RadiationM1::RadiationM1(MeshBlockPack *ppack, ParameterInput *pin)
   params.backreact = pin->GetOrAddBoolean("radiation_m1", "backreact", true);
   params.backreact_tmunu = pin->GetOrAddBoolean("radiation_m1", "backreact_tmunu", true);
   // Carry the charged-current Ye back-reaction into the advected composition
-  // (dXn = -dYe, dXp = +dYe) and its mass excess (E_B).
+  // (dXn = -dYe, dXp = +dYe).
   params.mirror_composition =
       pin->GetOrAddBoolean("radiation_m1", "mirror_composition", true);
   params.theta_limiter = pin->GetOrAddBoolean("radiation_m1", "theta_limiter", false);

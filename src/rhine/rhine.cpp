@@ -6,13 +6,12 @@
 //! \file rhine.cpp
 //! \brief RHINE r-process heating + composition source term coupled to the transition EOS.
 //!
-//! The composition is the transition EOS's 7 mass-fraction scalars
-//! (Ye, Xn, Xp, Xa, Xh, Ah, E_B). Where the EOS is in full NSE (transition
-//! weight w >= 1) the composition is re-synchronized with the table; elsewhere
-//! the RHINE network is evaluated and (in apply mode) back-reacts. Heating is
-//! implicit: the mass-excess scalar E_B feeds eps through the EOS c2p; only the
-//! neutrino loss is an explicit energy/momentum sink. Mirrors the GR-Athena++
-//! TransitionNetwork driver.
+//! The composition is the transition EOS's 6 scalars (Ye, Xn, Xp, Xa, Xh, Ah).
+//! Where the EOS is in full NSE (transition weight w >= 1) the composition is
+//! re-synchronized with the table; elsewhere the RHINE network is evaluated and (in
+//! apply mode) back-reacts. Heating is implicit: the EOS derives E_B = m(X) from the
+//! composition, so the c2p turns the reactions' mass change into heat; only the
+//! neutrino loss is an explicit energy/momentum sink.
 
 #include <cstdlib>
 #include <iostream>
@@ -90,16 +89,17 @@ RHINE::RHINE(MeshBlockPack *ppack, ParameterInput *pin) :
               << "RHINE needs the transition EOS (dyn_eos = transition)!" << std::endl;
     std::exit(EXIT_FAILURE);
   }
-  if (pmy_pack->pmhd->nscalars < 7) {
+  if (pmy_pack->pmhd->nscalars != N_RHINE_SCALARS) {
     std::cout << "### FATAL ERROR in " <<__FILE__ << " at line " << __LINE__ << std::endl
-              << "RHINE needs >= 7 scalars (Ye,Xn,Xp,Xa,Xh,Ah,E_B)!" << std::endl;
+              << "RHINE needs nscalars = " << N_RHINE_SCALARS
+              << " (Ye,Xn,Xp,Xa,Xh,Ah), got " << pmy_pack->pmhd->nscalars << "!"
+              << std::endl;
     std::exit(EXIT_FAILURE);
   }
 
   pmode   = pin->GetOrAddInteger("rhine", "pmode", 1);
   apply   = pin->GetOrAddBoolean("rhine", "apply", true);
   clamp_cold = pin->GetOrAddBoolean("rhine", "clamp_cold", true);
-  fnu_physical = pin->GetOrAddBoolean("rhine", "fnu_physical", true);
   use_nqt = pin->GetOrAddBoolean("mhd", "use_NQT", false);
   std::string models_path = pin->GetString("rhine", "models_path");
   nets.InitFromFiles(models_path);
@@ -255,6 +255,10 @@ TaskStatus RHINE::NSEResyncEOS() {
     aux_(m, A_QREENT, k, j, i) = 0.0;
     aux_(m, A_QNSE, k, j, i) = 0.0;
 
+    Real Y[MAX_SPECIES] = {0.0};
+    for (int l = 0; l < N_RHINE_SCALARS; ++l) { Y[SCYE + l] = w0(m, I_YE + l, k, j, i); }
+    const Real D = u0(m, IDN, k, j, i);
+
     const Real st = aux_(m, A_NSEST, k, j, i);
     if (eos.GetTransitionFactor(n_fm3, T) < 1.0) {
       if (st == 3.0 || st == 0.0) { aux_(m, A_NSEST, k, j, i) = 1.0; }
@@ -262,14 +266,10 @@ TaskStatus RHINE::NSEResyncEOS() {
     }
     aux_(m, A_NSEST, k, j, i) = 2.0;
 
-    Real Y[MAX_SPECIES] = {0.0};
-    for (int l = 0; l < N_RHINE_SCALARS; ++l) { Y[SCYE + l] = w0(m, I_YE + l, k, j, i); }
-
-    const Real eb_old = Y[SCEB];
+    const Real m_old = eos.GetMassExcess(Y);
     if (!eos.NSEResync(n_fm3, T, Y)) { return; }
 
     // Ye (l = 0) is not part of the resync.
-    const Real D = u0(m, IDN, k, j, i);
     for (int l = 1; l < N_RHINE_SCALARS; ++l) {
       w0(m, I_YE + l, k, j, i) = Y[SCYE + l];
       u0(m, I_YE + l, k, j, i) = Y[SCYE + l] * D;
@@ -284,7 +284,8 @@ TaskStatus RHINE::NSEResyncEOS() {
       const Real wv3 = w0(m, IVZ, k, j, i);
       const Real Wlor = Kokkos::sqrt(1.0 + g11*wv1*wv1 + g22*wv2*wv2 + g33*wv3*wv3
                         + 2.0*(g12*wv1*wv2 + g13*wv1*wv3 + g23*wv2*wv3));
-      const Real q_nse = -D * Wlor * (w0(m, I_EB, k, j, i) - eb_old) / dt_code;
+      const Real q_nse = -D * Wlor * (eos.GetMassExcess(Y) - m_old)
+                         / (eos.GetBaryonMassMeV() * dt_code);
       aux_(m, A_QNSE, k, j, i) = q_nse;
 
       if (st == 1.0 || st == 3.0) { aux_(m, A_QREENT, k, j, i) = q_nse; }
@@ -333,8 +334,6 @@ TaskStatus RHINE::NetworkStepEOS(Real dt_apply_code, Real wa, Real wr) {
   // The deposited heating (A_HEAT, A_QDOT, A_LNU, A_QPHYS) is recorded where it is
   // applied: in the source stages.
   const bool own_rates = apply_ || !apply;
-  // Compute reaction/heating split only where it is consumed.
-  const bool want_phys = fnu_physical || (own_rates && diag_due);
 
   const bool multi_d = pmy_pack->pmesh->multi_d;
   const bool three_d = pmy_pack->pmesh->three_d;
@@ -346,12 +345,9 @@ TaskStatus RHINE::NetworkStepEOS(Real dt_apply_code, Real wa, Real wr) {
   RhineNets nets_ = nets;
   const int  pmode_ = pmode;
   const bool clamp_cold_ = clamp_cold;
-  const bool fnu_physical_ = fnu_physical;
-  const bool want_phys_ = want_phys;
 
   constexpr Real MEV_TO_ERG = 1.602176634e-6;    // erg per MeV
   constexpr Real M_U_G      = 1.66053906660e-24; // atomic mass unit [g]
-  constexpr Real M_U_MEV    = 931.49410242;      // atomic mass unit [MeV]
   // RHINE zeroes every rate below T9 = 0.1, which assumes r-process heating keeps
   // ejecta above 0.1 GK until the neutrons are gone. Cold low-entropy tidal matter
   // leaves NSE already below that and then never ignites (X_n ~ 0.7 frozen). Neutron
@@ -391,7 +387,6 @@ TaskStatus RHINE::NetworkStepEOS(Real dt_apply_code, Real wa, Real wr) {
     Y[SCXA] = w0(m, I_XA, k, j, i);
     Y[SCXH] = w0(m, I_XH, k, j, i);
     Y[SCAH] = w0(m, I_AH, k, j, i);
-    Y[SCEB] = w0(m, I_EB, k, j, i);
 
     // Always-on diagnostics.
     const Real w = eos.GetTransitionFactor(n_fm3, T);
@@ -473,9 +468,19 @@ TaskStatus RHINE::NetworkStepEOS(Real dt_apply_code, Real wa, Real wr) {
     const Real n_cm3   = n_fm3 * 1e39;
     const Real rho_cgs = M_U_G * n_cm3;                  // RHINE input [g/cm^3]
 
+    // Mass excess [MeV/baryon] of the network abundances, from the EOS.
+    auto mass_excess = [&](Real ye_, Real yn_, Real ya_, Real yh_, Real ah_) {
+      Real Ym[MAX_SPECIES];
+      Ym[SCYE] = ye_;
+      Ym[SCXN] = yn_;
+      Ym[SCXP] = 1.0 - yn_ - 4.0*ya_ - ah_*yh_;
+      Ym[SCXA] = 4.0*ya_;
+      Ym[SCXH] = ah_*yh_;
+      Ym[SCAH] = ah_;
+      return eos.GetMassExcess(Ym);
+    };
     Real ye0 = ye, yn0 = yn, ya0 = ya, yh0 = yh, ah0 = ah;
-    // Advected mass excess of the current stage [MeV/baryon].
-    const Real mass0 = mb_MeV*(1.0 + Y_s[SCEB]) - M_U_MEV;
+    const Real m_now = mass_excess(ye, yn, ya, yh, ah);
     if (use_r0) {
       Real Y0[MAX_SPECIES] = {0.0};
       Real Y0_s[MAX_SPECIES];
@@ -503,22 +508,16 @@ TaskStatus RHINE::NetworkStepEOS(Real dt_apply_code, Real wa, Real wr) {
     }
     Real dye, dyn, dyp, dya, dyh, dah, dma, fnu;
     nets_.run(rho_cgs, T_net, ye, yn, ya, yh, ah, drho, dt_net,
-              ye0, yn0, ya0, yh0, ah0, mass0,
-              dye, dyn, dyp, dya, dyh, dah, dma, fnu, pmode_);
+              ye0, yn0, ya0, yh0, ah0,
+              dye, dyn, dyp, dya, dyh, dah, fnu, pmode_);
 
     if (!(Kokkos::isfinite(dye) && Kokkos::isfinite(dyn) && Kokkos::isfinite(dyp) &&
           Kokkos::isfinite(dya) && Kokkos::isfinite(dyh) && Kokkos::isfinite(dah) &&
-          Kokkos::isfinite(dma) && Kokkos::isfinite(fnu))) {
-      dye = dyn = dyp = dya = dyh = dah = dma = fnu = 0.0;
+          Kokkos::isfinite(fnu))) {
+      dye = dyn = dyp = dya = dyh = dah = fnu = 0.0;
     }
-    // Split of the release. dm_phys is the m-tilde change from this call's reaction
-    // increments alone, both ends on the current composition; dma - dm_phys is the
-    // reconciliation of the advected m-tilde with it (transport/mixing, NSE hand-off),
-    // which emits no neutrinos. fnu (model 8) is the share of the nuclear release
-    // carried off by beta-decay neutrinos.
-    Real dm_phys = dma;
-    if (want_phys_ && dma != 0.0) {
-      const Real m_now = nets_.massExcess(ye, yn, ya, yh, ah);
+    // Release of this call's reaction increments; fnu (model 8) is its neutrino share.
+    {
       const Real dxh1 = dah*yh0 + ah0*dyh + dt_net*dah*dyh;
       Real yn1 = Kokkos::fmax(yn + dyn*dt_net, 0.0);
       Real ya1 = Kokkos::fmax(ya + dya*dt_net, 0.0);
@@ -529,17 +528,14 @@ TaskStatus RHINE::NetworkStepEOS(Real dt_apply_code, Real wa, Real wr) {
         const Real f1 = s_max / s1;
         yn1 *= f1; ya1 *= f1; yh1 *= f1;
       }
-      const Real m_next = nets_.massExcess(ye + dye*dt_net, yn1, ya1, yh1, ah1);
-      dm_phys = (m_next - m_now) / dt_net;
-      if (!Kokkos::isfinite(dm_phys)) { dm_phys = dma; }
+      dma = (mass_excess(ye + dye*dt_net, yn1, ya1, yh1, ah1) - m_now) / dt_net;
+      if (!Kokkos::isfinite(dma)) { dma = 0.0; }
     }
-    const Real dm_nu = fnu_physical_ ? dm_phys : dma;
-    // fnu is only valid while that release is positive (dm_nu < 0).
-    if (!(dm_nu < 0.0)) { fnu = 0.0; }
+    if (!(dma < 0.0)) { fnu = 0.0; }
 
     // Diagnostics.
     if (own_rates) {
-      aux_(m, A_HEAT, k, j, i) += wr * (-(dma - fnu * dm_nu) * MEV_TO_ERG * n_cm3);
+      aux_(m, A_HEAT, k, j, i) += wr * (-(1.0 - fnu) * dma * MEV_TO_ERG * n_cm3);
     }
     aux_(m, A_FNU,  k, j, i) = fnu;
     aux_(m, A_DYE,  k, j, i) = dye;
@@ -550,15 +546,13 @@ TaskStatus RHINE::NetworkStepEOS(Real dt_apply_code, Real wa, Real wr) {
     aux_(m, A_DAH,  k, j, i) = dah;
     aux_(m, A_DMA,  k, j, i) = dma;
     const Real to_code = D / mb_MeV * alpha * time_cgs;  // densitized code rate
-    const Real lnu = -fnu * dm_nu * to_code;
+    const Real lnu = -fnu * dma * to_code;
     const Real qdot = -dma * to_code - lnu;
     const bool exiting = apply_ && aux_(m, A_NSEST, k, j, i) >= 2.0;
     if (own_rates) {
       aux_(m, A_QDOT, k, j, i) += wr * qdot;
       aux_(m, A_LNU,  k, j, i) += wr * lnu;
-      if (want_phys_ && !exiting) {
-        aux_(m, A_QPHYS, k, j, i) += wr * (-(1.0 - fnu) * dm_phys * to_code);
-      }
+      if (!exiting) { aux_(m, A_QPHYS, k, j, i) += wr * qdot; }
     }
 
     if (exiting) {
@@ -568,7 +562,7 @@ TaskStatus RHINE::NetworkStepEOS(Real dt_apply_code, Real wa, Real wr) {
 
     if (!apply_) { return; }
 
-    // --- Apply. Heating is implicit (E_B feeds eps via c2p); the neutrino loss
+    // --- Apply. Heating is implicit (m(X) feeds eps via c2p); the neutrino loss
     //     is an explicit tau/momentum sink.
     // (Xh1 - Xh0)/dt_net; must use the '0' reference for the baryon-number identity
     // dyn + dyp + 4 dya + dxh = 0 to hold.
@@ -579,12 +573,11 @@ TaskStatus RHINE::NetworkStepEOS(Real dt_apply_code, Real wa, Real wr) {
     u0(m, I_XH, k, j, i) += D * dxh * dt_ap;
     u0(m, I_YE, k, j, i) += D * dye * dt_ap;
     u0(m, I_AH, k, j, i) += D * dah * dt_ap;
-    u0(m, I_EB, k, j, i) += D * (dma / mb_MeV) * dt_ap;
 
     // Neutrino energy sink (no 1/W; four-force tau projection).
-    u0(m, IEN, k, j, i) += D * fnu * (dm_nu / mb_MeV) * (dt_apply_code * alpha * time_cgs);
+    u0(m, IEN, k, j, i) += D * fnu * (dma / mb_MeV) * (dt_apply_code * alpha * time_cgs);
     // Neutrino momentum sink (proper-time factor).
-    const Real snu = D * fnu * (dm_nu / mb_MeV) * dt_ap;
+    const Real snu = D * fnu * (dma / mb_MeV) * dt_ap;
     const Real u_d_1 = g11*wv1 + g12*wv2 + g13*wv3;
     const Real u_d_2 = g12*wv1 + g22*wv2 + g23*wv3;
     const Real u_d_3 = g13*wv1 + g23*wv2 + g33*wv3;

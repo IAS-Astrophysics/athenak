@@ -11,7 +11,8 @@
 //
 //  Used only as a sub-component of EOSTransition (never a standalone EOSPolicy).
 //  The electron-gas table lives in Kokkos Views and evaluation is device
-//  callable. Composition is passed through Y[] via the ScalarVariables indices.
+//  callable. Composition is passed through Y[] via the ScalarVariables indices, plus
+//  the binding E_B in Y[iEB] (set by EOSTransition).
 
 ///  \warning Assumes the table is uniformly spaced in log n_e and log T.
 
@@ -45,6 +46,9 @@ class EOSHelmholtz : public EOSPolicyInterface {
     ECDPDT   = 6,
     ECNVARS  = 7
   };
+  //! E_B = mbar/mb - 1 slot appended to the composition, and the length of Y.
+  static constexpr int iEB = SCNVAR;
+  static constexpr int nY  = SCNVAR + 1;
 
   EOSHelmholtz() :
       m_log_ne("helm log ne", 1),
@@ -451,7 +455,7 @@ class EOSHelmholtz : public EOSPolicyInterface {
           Ya*(2.5 - Kokkos::log(n*Ya/g_a*Kokkos::pow(sac_const/(ma*T), 1.5))) : 0.0;
         Real sh = 0.0;
         if (Yh > 0.0) {
-          Real mbar = mb*(1 + Y[SCEB]);
+          Real mbar = mb*(1 + Y[iEB]);
           Real mh   = (mbar - Yn*mn - Yp*mp - Ya*ma)/Yh;
           if (mh > 0.0) {
             sh = Yh*(2.5 - Kokkos::log(n*Yh/g_h*Kokkos::pow(sac_const/(mh*T), 1.5)));
@@ -467,7 +471,7 @@ class EOSHelmholtz : public EOSPolicyInterface {
       case ECLOGEPS: {
         Real erad  = asol*T*T*T*T/(n*mb);
         Real eion  = 1.5*(T*cp.inv_abar + nt.p/n)/mb;
-        Real ebind = Y[SCEB];
+        Real ebind = Y[iEB];
         Real etot  = eps_fac*Kokkos::exp(var) + erad + eion + ebind;
         if (use_coulomb) {
           const CoulombTerms c = coulomb_terms(cp, n, T, lT, Y, nt.p);

@@ -11,8 +11,11 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <fstream>
 #include <iostream>
 #include <limits>
+#include <map>
+#include <sstream>
 #include <string>
 
 #include "athena.hpp"
@@ -54,8 +57,6 @@ template<typename LogPolicy>
 void EOSTransition<LogPolicy>::SetBaryonMass(Real new_mb) {
   helmholtz_eos.SetBaryonMass(new_mb);
   compose_eos.SetBaryonMass(new_mb);
-  min_Y[SCEB] = mFe/(56.0*new_mb) - 1.0;      // most bound nucleus is Fe-56
-  max_Y[SCEB] = helmholtz_eos.mn/new_mb - 1.0;  // free neutron limit
   m_min_h     = std::min(new_mb, mFe/56.0);  // Coulomb can bind below Fe-56
   mb          = new_mb;
 }
@@ -197,7 +198,6 @@ void EOSTransition<LogPolicy>::InitializeTables(std::string fname,
   if (std::isnan(m_trans_T_width) || std::isnan(m_trans_ln_width)) {
     SetTransition(10.0*compose_eos.min_n, compose_eos.min_n, 0.6, 0.5);
   }
-  // Before SetBaryonMass: max_Y[SCEB] is built from the neutron mass.
   SyncNucleonMasses();
   SetBaryonMass(baryon_mass);
   update_bounds();
@@ -206,10 +206,40 @@ void EOSTransition<LogPolicy>::InitializeTables(std::string fname,
   std::cout << "EOSTransition: mb = " << mb << " MeV (convention), mn = "
             << helmholtz_eos.mn << ", mp = " << helmholtz_eos.mp
             << " MeV (Qnp = " << helmholtz_eos.mn - helmholtz_eos.mp << ")\n"
-            << "  E_B window = [" << min_Y[SCEB] << ", " << max_Y[SCEB] << "]\n"
             << "  helm_n_max = " << m_helm_n_max << " fm^-3 ("
             << m_helm_n_max*mb*eos_units.MassDensityConversion(MakeCGS()) << " g/cm^3)"
             << std::endl;
+}
+
+template<typename LogPolicy>
+void EOSTransition<LogPolicy>::ReadNuclearCoefficients(std::string fname) {
+  std::ifstream in(fname);
+  if (!in) {
+    std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__ << std::endl
+              << "EOSTransition: cannot open nuclear_mass_file " << fname << std::endl;
+    std::exit(EXIT_FAILURE);
+  }
+  std::map<std::string, Real*> keys = {
+    {"vol", &nuclear_mass.vol}, {"surf", &nuclear_mass.surf},
+    {"coul", &nuclear_mass.coul}, {"sym", &nuclear_mass.sym},
+    {"ssym", &nuclear_mass.ssym}, {"cdif", &nuclear_mass.cdif}};
+  std::string line;
+  while (std::getline(in, line)) {
+    line = line.substr(0, line.find('#'));
+    const size_t eq = line.find('=');
+    if (eq == std::string::npos) { continue; }
+    std::istringstream k(line.substr(0, eq)), v(line.substr(eq + 1));
+    std::string key;
+    Real val;
+    k >> key;
+    if (!(v >> val) || keys.count(key) == 0) {
+      std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
+                << std::endl << "EOSTransition: bad line in " << fname << ": " << line
+                << std::endl;
+      std::exit(EXIT_FAILURE);
+    }
+    *keys[key] = val;
+  }
 }
 
 template class EOSTransition<NormalLogs>;

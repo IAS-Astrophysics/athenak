@@ -6,14 +6,15 @@
 // Licensed under the 3-clause BSD License (the "LICENSE")
 //========================================================================================
 //! \file rhine.hpp
-//! \brief Definitions for the RHINE class (neural-network r-process heating source term),
-//!        coupled to the transition EOS with a 7-species mass-fraction composition.
+//! \brief Definitions for the RHINE class (neural-network r-process composition source
+//!        term), coupled to the transition EOS with its 6-scalar composition.
 
 #include <string>
 
 #include "athena.hpp"
 #include "parameter_input.hpp"
 #include "tasklist/task_list.hpp"
+#include "eos/primitive-solver/ps_types.hpp"
 #include "rhine_net.hpp"
 
 // Forward declarations.
@@ -23,16 +24,15 @@ class Driver;
 namespace rhine {
 
 //----------------------------------------------------------------------------------------
-//! Passive-scalar layout: matches the transition EOS composition Y[SCYE..SCEB],
-//! offset by IYF into the MHD conserved/primitive arrays (r_0..r_6).
+//! Passive-scalar layout: matches the transition EOS composition Y[SCYE..SCAH],
+//! offset by IYF into the MHD conserved/primitive arrays (r_0..r_5).
 enum RhineScalar {
   I_YE = IYF,       // electron fraction              (SCYE)
   I_XN = IYF + 1,   // free-neutron mass fraction      (SCXN)
   I_XP = IYF + 2,   // free-proton mass fraction       (SCXP)
   I_XA = IYF + 3,   // alpha-particle mass fraction    (SCXA)
   I_XH = IYF + 4,   // heavy-nucleus mass fraction      (SCXH)
-  I_AH = IYF + 5,   // average heavy mass number        (SCAH)
-  I_EB = IYF + 6    // binding-energy factor E_B        (SCEB)
+  I_AH = IYF + 5    // average heavy mass number        (SCAH)
 };
 
 //----------------------------------------------------------------------------------------
@@ -51,19 +51,18 @@ enum RhineAux {
   A_DYH,        // network rate dYh/dt  [1/s]
   A_DAH,        // network rate dAh/dt  [1/s]
   A_DMA,        // network rate dma/dt  [MeV/baryon/s]
-  A_QPHYS,      // densitized heating from the reaction increments only
-                // (A_QDOT - A_QPHYS - A_QEXIT is the mixing release)
+  A_QPHYS,      // A_QDOT outside the first releases (A_QDOT - A_QPHYS = A_QEXIT)
   A_NSEST,      // NSE crossing state: 0 unknown (init/restart/regrid), 1 out of NSE and
                 // released, 2 resynced and not yet released, 3 first release this step
   A_QEXIT,      // densitized RHINE heating of cells making their first release since the
                 // last resync
-  A_QREENT,     // densitized heating by the NSE resync of cells that re-entered NSE after
-                // a release, -D W dE_B/dt
-  A_QNSE,       // same for EVERY resynced cell (binding-energy shifts inside NSE)
+  A_QREENT,     // densitized m(X) shift by the NSE resync of cells that re-entered NSE
+                // after a release, -D W dE_B/dt
+  A_QNSE,       // same for EVERY resynced cell
   N_RHINE_AUX
 };
 
-constexpr int N_RHINE_SCALARS = 7;
+constexpr int N_RHINE_SCALARS = SCNVAR;
 
 //----------------------------------------------------------------------------------------
 //! Which network pass to run. GR-Athena++ evaluates the network twice per step:
@@ -96,7 +95,6 @@ class RHINE {
   int  pmode;
   bool apply;        // back-react on the conserved variables (else diagnostics only)
   bool clamp_cold;   // evaluate at T9 = 0.1 below RHINE's cutoff while free n remain
-  bool fnu_physical; // apply the neutrino fraction to the reaction release only
   bool use_nqt;      // EOS LogPolicy selector (mirrors <mhd> use_NQT)
   bool post_after_integrator = false;
   bool diag_due = true;

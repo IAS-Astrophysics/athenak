@@ -396,11 +396,9 @@ void SetupSystem(ParameterInput *pin, Mesh* pmy_mesh_) {
       }
     }
 
-    // Transition-EOS composition seed (Xn, Xp, Xa, Xh, Ah, E_B):
+    // Transition-EOS composition seed (Xn, Xp, Xa, Xh, Ah):
     // mass fractions from the cold table as a function of rho,
-    // renormalized to sum(X) = 1, with E_B = 0 the most-bound
-    // (Fe-56) reference of the transition EOS's baryon mass,
-    // which the EOS then fills in at runtime. Outside the stars (rho zeroed
+    // renormalized to sum(X) = 1. Outside the stars (rho zeroed
     // above, including the BH interior for BHNS), or for tables without the
     // composition channels, fall back to free nucleons consistent with Ye.
     if (seed_comp) {
@@ -421,7 +419,6 @@ void SetupSystem(ParameterInput *pin, Mesh* pmy_mesh_) {
       host_w0(m, IYF + SCXA, k, j, i) = xa;
       host_w0(m, IYF + SCXH, k, j, i) = xh;
       host_w0(m, IYF + SCAH, k, j, i) = ah;
-      host_w0(m, IYF + SCEB, k, j, i) = 0.0;
     }
 
     // Before we store the velocity, we need to make sure it's physical

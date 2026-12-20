@@ -388,11 +388,10 @@ void SetupTOV(ParameterInput *pin, Mesh* pmy_mesh_) {
     if (use_ye && nscal >= 1) {
       w0_(m,nvars,k,j,i) = ye;
     }
-    // Transition-EOS composition seed (Xn, Xp, Xa, Xh, Ah, E_B), as GR-Athena++:
-    // from the cold table as a function of rho, renormalized to sum(X) = 1, with
-    // E_B = 0 (the most-bound reference of the transition EOS's baryon mass).
-    // Free nucleons consistent with Ye outside the star / for tables without it.
-    if (nscal >= 7) {
+    // Transition-EOS composition seed (Xn, Xp, Xa, Xh, Ah), as GR-Athena++: from the
+    // cold table as a function of rho, renormalized to sum(X) = 1. Free nucleons
+    // consistent with Ye outside the star / for tables without it.
+    if (nscal >= SCNVAR) {
       Real xn = 1.0 - ye, xp = ye, xa = 0.0, xh = 0.0, ah = 1.0;
       if constexpr (tov::UsesComposition<TOVEOS>) {
         Real cn, cp, ca, ch, cah;
@@ -409,7 +408,6 @@ void SetupTOV(ParameterInput *pin, Mesh* pmy_mesh_) {
       w0_(m,nvars+3,k,j,i) = xa;
       w0_(m,nvars+4,k,j,i) = xh;
       w0_(m,nvars+5,k,j,i) = ah;
-      w0_(m,nvars+6,k,j,i) = 0.0;
     }
 
     // Set ADM variables

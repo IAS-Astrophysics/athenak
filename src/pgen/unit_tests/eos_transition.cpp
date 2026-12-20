@@ -129,7 +129,6 @@ void PerformTransitionTests(Mesh *pmesh, ParameterInput *pin) {
     Y[SCXA] = 0.0;
     Y[SCXH] = 0.0;
     Y[SCAH] = 1.0;
-    Y[SCEB] = 0.0;
 
     Real P  = eos.GetPressure(n, T, Y);
     Real e  = eos.GetEnergy(n, T, Y);

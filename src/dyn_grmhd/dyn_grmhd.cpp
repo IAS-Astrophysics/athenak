@@ -560,7 +560,7 @@ void DynGRMHDPS<EOSPolicy, ErrorPolicy>::QueueDynGRMHDTasks() {
 
   // End task list
   // With M1 the poststep pass has to wait for the operator-split radiation step:
-  // the NSE resync rewrites the composition and E_B at the current Ye, so running
+  // the NSE resync rewrites the composition at the current Ye, so running
   // it before M1 updates Ye leaves the two inconsistent for a full step. It is
   // queued in Task_AfterTimeIntegrator below instead.
   constexpr bool nse_resync = std::is_base_of_v<SupportsTransition, EOSPolicy>;
