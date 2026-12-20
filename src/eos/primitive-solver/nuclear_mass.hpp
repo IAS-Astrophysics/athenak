@@ -12,14 +12,15 @@ namespace Primitive {
 constexpr Real kAtomicMassUnitMeV = 931.49410242;
 
 //! Atomic mass excess per baryon [MeV]; heavy nuclei (charge Ye - Xp - Xa/2) from a
-//! liquid drop in (x = Z/A, A).
+//! liquid drop in (x = Z/A, A). Default coefficients: fit to WinNet tracers and the
+//! DD2, HS_DD2, SRO hand-off with a small positive hand-off bias (EIR excitation on).
 struct NuclearMass {
-  Real vol  = -15.741809018;
-  Real surf =  19.799190027;
-  Real coul =  0.80036981190;
-  Real sym  =  25.808143912;
-  Real ssym = -27.524197787;
-  Real cdif = -3.8419953429;
+  Real vol  = -15.422066825;
+  Real surf =  17.844634882;
+  Real coul =  0.80056216464;
+  Real sym  =  20.585963612;
+  Real ssym = -6.0871565275;
+  Real cdif = -2.9417201072;
 
   KOKKOS_INLINE_FUNCTION Real operator()(Real ye, Real xn, Real xp, Real xa, Real xh,
                                          Real ah) const {
