@@ -62,6 +62,10 @@ ism_cooling       = true   # optically thin ISM cooling
 hrate             = 0.0    # no heating
 cool_density_norm = nH     # n_H^2 Lambda(T) (default)
 cool_xh           = 0.7    # hydrogen mass fraction
+cooling_subcycle  = false  # operator-split, sub-cycled cooling after the RK stages
+cool_nsub_max     = 100    # max cooling sub-steps per hydro step (subcycle only)
+cool_cfl          = 0.5    # dt_sub <= cool_cfl*t_cool,min (subcycle only)
+cool_table        = true   # tabulated Lambda(T) (subcycle only)
 
 <problem>
 pgen_name = shock_tube  # uniform state: identical left and right states

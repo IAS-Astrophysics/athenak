@@ -6,9 +6,17 @@
 //! \file srcterms_newdt.cpp
 //! \brief function to compute timestep for source terms across all MeshBlock(s) in a
 //! MeshBlockPack
+//!
+//! ISM cooling:
+//!  explicit (default):     dtnew = t_cool_min; Mesh::NewTimeStep() applies cfl_number.
+//!  sub-cycled (cooling_subcycle = true): cooling no longer needs dt < t_cool, only
+//!     n_sub <= cool_nsub_max. So dtnew is the cap
+//!         dt <= cool_nsub_max * cool_cfl * t_cool_min
+//!     divided by cfl_number, because Mesh::NewTimeStep() multiplies dtnew by it.
 
 #include <float.h>
 
+#include <algorithm>
 #include <limits>
 
 #include "athena.hpp"
@@ -32,7 +40,16 @@ void SourceTerms::NewTimeStep(const DvceArray5D<Real> &w0, const EOS_Data &eos_d
   const int nji  = nx2*nx1;
   dtnew = static_cast<Real>(std::numeric_limits<float>::max());
 
-  if (ism_cooling) {
+  if (ism_cooling && ism_cooling_subcycle) {
+    // reuse the post-cooling minimum computed inside the cooling kernel if available
+    // (every cycle after the first); only the initial call needs a separate reduction
+    Real tmin = have_tcool_min_post ? tcool_min_post : MinCoolingTime(w0, eos_data);
+    if (tmin < static_cast<Real>(std::numeric_limits<float>::max())) {
+      Real cap = static_cast<Real>(cool_nsub_max)*cool_cfl*tmin
+                 /(pmy_pack->pmesh->cfl_no);
+      dtnew = std::min(dtnew, cap);
+    }
+  } else if (ism_cooling) {
     Real gamma = eos_data.gamma;
     Real gm1 = gamma - 1.0;
     Real heating_rate = hrate;
