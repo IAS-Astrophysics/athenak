@@ -14,6 +14,8 @@
 //----------------------------------------------------------------------------------------
 //! \fn Real ISMCoolFn()
 //! \brief SPEX cooling curve, taken from Table 2 of Schure et al, A&A 508, 751 (2009)
+//! Returns Lambda(T) [erg cm^3 s^-1] normalised to n_H^2 (Lambda_hd of Schure et al.),
+//! i.e. the energy loss rate per volume is n_H^2 Lambda(T).
 
 KOKKOS_INLINE_FUNCTION
 Real ISMCoolFn(Real temp) {

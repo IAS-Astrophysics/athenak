@@ -42,6 +42,8 @@ SourceTerms::SourceTerms(std::string block, MeshBlockPack *pp, ParameterInput *p
   rel_cooling = pin->GetOrAddBoolean(block, "rel_cooling", false);
   rad_beam = pin->GetOrAddBoolean(block, "rad_beam", false);
   self_gravity = pin->GetOrAddBoolean(block, "self_gravity", false);
+  ism_cool_nh = true;
+  ism_xh = 0.7;
 
   // (1) read data for (constant) gravitational acceleration
   if (const_accel) {
@@ -57,6 +59,29 @@ SourceTerms::SourceTerms(std::string block, MeshBlockPack *pp, ParameterInput *p
   // (2) Optically thin ISM cooling
   if (ism_cooling) {
     hrate = pin->GetReal(block, "hrate");
+    // Density normalisation of the cooling rate. ISMCoolFn() returns the SPEX
+    // Lambda_hd of Schure et al. (2009) above 10^4.2 K and the Koyama & Inutsuka (2002)
+    // fit below, both normalised to n_H^2 (and the Koyama & Inutsuka heating rate is per
+    // H nucleus). The default "nH" therefore uses n_H = X_H rho/m_H. "n" restores the
+    // previous behaviour, n = rho/(mu m_u), which overestimates cooling by
+    // (1/(X_H mu))^2 (~5.7 for X_H = 0.7, mu = 0.6) and heating by 1/(X_H mu).
+    std::string norm = pin->GetOrAddString(block, "cool_density_norm", "nH");
+    if (norm.compare("nH") == 0) {
+      ism_cool_nh = true;
+    } else if (norm.compare("n") == 0) {
+      ism_cool_nh = false;
+    } else {
+      std::cout << "### FATAL ERROR in "<< __FILE__ <<" at line " << __LINE__ << std::endl
+                << "cool_density_norm = '" << norm << "' unknown (use 'nH' or 'n')"
+                << std::endl;
+      std::exit(EXIT_FAILURE);
+    }
+    ism_xh = pin->GetOrAddReal(block, "cool_xh", 0.7);
+    if (ism_xh <= 0.0 || ism_xh > 1.0) {
+      std::cout << "### FATAL ERROR in "<< __FILE__ <<" at line " << __LINE__ << std::endl
+                << "cool_xh must be in (0, 1]" << std::endl;
+      std::exit(EXIT_FAILURE);
+    }
   }
 
   // (3) optically thin relativistic cooling
@@ -147,8 +172,7 @@ void SourceTerms::ISMCooling(const DvceArray5D<Real> &w0, const EOS_Data &eos_da
   Real gm1 = gamma - 1.0;
   Real heating_rate = hrate;
   Real temp_unit = pmy_pack->punit->temperature_cgs();
-  Real n_unit = pmy_pack->punit->density_cgs()/pmy_pack->punit->mu()
-                /pmy_pack->punit->atomic_mass_unit_cgs;
+  Real n_unit = ISMNumberDensityUnit();
   Real cooling_unit = pmy_pack->punit->pressure_cgs()/pmy_pack->punit->time_cgs()
                       /n_unit/n_unit;
   Real heating_unit = pmy_pack->punit->pressure_cgs()/pmy_pack->punit->time_cgs()/n_unit;
@@ -165,6 +189,20 @@ void SourceTerms::ISMCooling(const DvceArray5D<Real> &w0, const EOS_Data &eos_da
   });
 
   return;
+}
+
+//----------------------------------------------------------------------------------------
+//! \fn Real SourceTerms::ISMNumberDensityUnit()
+//! \brief Number density [cm^-3] per code unit of density used to normalise the ISM
+//! cooling and heating rates: n_H = X_H rho/m_H (cool_density_norm = nH, default) or
+//! n = rho/(mu m_u) (cool_density_norm = n, legacy).
+
+Real SourceTerms::ISMNumberDensityUnit() const {
+  const units::Units *pu = pmy_pack->punit;
+  if (ism_cool_nh) {
+    return ism_xh*pu->density_cgs()/pu->hydrogen_mass_cgs;
+  }
+  return pu->density_cgs()/pu->mu()/pu->atomic_mass_unit_cgs;
 }
 
 //----------------------------------------------------------------------------------------

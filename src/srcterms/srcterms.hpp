@@ -44,7 +44,9 @@ class SourceTerms {
   int const_accel_dir;    // direction of accn
 
   // data for ISM cooling
-  Real hrate;
+  Real hrate;          // heating rate per hydrogen nucleus (per particle if norm = "n")
+  bool ism_cool_nh;    // true: rate = n_H^2 Lambda - n_H hrate (cool_density_norm = nH)
+  Real ism_xh;         // hydrogen mass fraction X_H, n_H = X_H rho/m_H (cool_xh)
 
   // data for relativistic cooling
   Real crate_rel;
@@ -73,6 +75,7 @@ class SourceTerms {
 
  private:
   MeshBlockPack *pmy_pack;
+  Real ISMNumberDensityUnit() const;  // number density [cm^-3] per code unit of density
 };
 
 #endif  // SRCTERMS_SRCTERMS_HPP_
