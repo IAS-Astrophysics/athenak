@@ -584,8 +584,9 @@ class EOSTransition : public EOSPolicyInterface, public LogPolicy,
     Real *Yn = GuardMassFractions(Y, Y_fb);
     T = BandT(n, T);
     Real w = TransitionFactor(n, T);
-    // EIR mean field U_n = C n_n, only when the table supplies dU (else 0 on both sides)
-    Real du_h = compose_eos.HasDU() ? helmholtz_eos.GetNucleonC()*n*Yn[SCXN] : 0.0;
+    // EIR dU only when the table supplies one (else 0 on both sides)
+    Real du_h = compose_eos.HasDU() ?
+                helmholtz_eos.InteractionPotentialDifference(n, T, Yn) : 0.0;
     if (w == 0.0) { return du_h; }
     return du_h*(1 - w) + w*compose_eos.InteractionPotentialDifference(n, T, Y);
   }
@@ -686,7 +687,7 @@ class EOSTransition : public EOSPolicyInterface, public LogPolicy,
   }
   //! k_a, d: excitation level density Ah/k_a [1/MeV] and gap d/sqrt(Ah) [MeV].
   void SetHelmholtzExcitation(bool use, Real k_a, Real d);
-  void SetHelmholtzNucleonC(Real C) { helmholtz_eos.SetNucleonC(C); }
+  void SetHelmholtzNucleonC(Real C, Real C_np) { helmholtz_eos.SetNucleonC(C, C_np); }
   void SetHelmholtzRampDecades(Real n_dec, Real T_dec) {
     m_helm_n_ramp_dec = n_dec; m_helm_T_ramp_dec = T_dec;
     if (m_initialized) update_bounds();

@@ -176,9 +176,11 @@ class PrimitiveSolverHydro {
           pin->GetOrAddBoolean(block, "eir_excitation", true),
           pin->GetOrAddReal(block, "eir_exc_k_a", 5.7),
           pin->GetOrAddReal(block, "eir_exc_d", 11.9));
-      // Free-neutron mean field C n_n^2/2 of the Helmholtz branch [MeV fm^3].
+      // Nucleon mean field C (n_n^2 + n_p^2)/2 + C_np n_n n_p of the Helmholtz branch
+      // [MeV fm^3].
       ps.GetEOSMutable().SetHelmholtzNucleonC(
-          pin->GetOrAddReal(block, "eir_nucleon_C", 0.0));
+          pin->GetOrAddReal(block, "eir_nucleon_C", 0.0),
+          pin->GetOrAddReal(block, "eir_nucleon_C_np", 0.0));
       // Heavy-nucleus liquid-drop coefficients of the mass excess m(X) [MeV].
       Primitive::NuclearMass nm;
       nm.vol  = pin->GetOrAddReal(block, "nuclear_mass_vol", nm.vol);

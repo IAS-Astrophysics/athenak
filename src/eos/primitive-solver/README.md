@@ -12,7 +12,7 @@ All keys go in the `<mhd>` block (`<hydro>` for pure hydro runs).
 | `eir_coulomb_thermal` | `false` | `false`: static Wigner-Seitz lattice energy, -0.9 Gamma T per ion, as in all tables we know. `true`: full OCP fit with its thermal part |
 | `eir_excitation` | `true` | heavy-nucleus excitation energy E* = (X_h/k_a) T (T + d/sqrt(A)) exp(-d/(sqrt(A) T)) per baryon |
 | `eir_exc_k_a`, `eir_exc_d` | `5.7`, `11.9` | excitation constants, calibrated to winvn partition functions in NSE |
-| `eir_nucleon_C` | `0` | free-neutron mean field, energy density C n_n^2/2 and U_n = C n_n [MeV fm^3] |
+| `eir_nucleon_C`, `eir_nucleon_C_np` | `0`, `0` | nucleon mean field, energy density C (n_n^2 + n_p^2)/2 + C_np n_n n_p, so U_n = C n_n + C_np n_p and U_p = C n_p + C_np n_n [MeV fm^3] |
 | `nuclear_mass_{vol,surf,coul,sym,ssym,cdif}` | see `nuclear_mass.hpp` | heavy-nucleus mass formula of m(X) |
 
 The mass-formula defaults are a joint fit to WinNet heavy-nucleus averages (winvn masses,
@@ -24,13 +24,15 @@ the table uses a different mass model.
 
 DD2 (CompOSE HS(DD2), or Hempel's DD2 table from stellarcollapse.org)
 
-    eir_excitation = false
-    eir_nucleon_C  = -569
+    eir_excitation   = false
+    eir_nucleon_C    = -579
+    eir_nucleon_C_np = -1593
 
 SFHo (CompOSE or stellarcollapse.org)
 
-    eir_excitation = false
-    eir_nucleon_C  = -683
+    eir_excitation   = false
+    eir_nucleon_C    = -699
+    eir_nucleon_C_np = -1300
 
 BLh (use the repaired export `BLh_mufix_compofix`, not the raw CompOSE #293 table)
 
@@ -39,6 +41,9 @@ BLh (use the repaired export `BLh_mufix_compofix`, not the raw CompOSE #293 tabl
 
 SRO tables (sroeos with its NSE stage) need no overrides. The NSE stage has the winvn
 excitation, Fermi-Dirac nucleons without a mean field, and its own dU field.
+
+The mean-field coefficients are fits of U_n and U_p to the tables' own chemical
+potentials at n_b < 3e-4 fm^-3.
 
 ## Residual hand-off mismatch
 
@@ -66,5 +71,25 @@ Ye 0.35), plus one property per table that no setting removes.
 - CompOSE BLh (#293) stores the average nucleus under quadruple index 1, has no cs2,
   and its neutron chemical potential is offset by -1.566 MeV. The repaired export fixes
   the chemical potentials and the composition.
-- The neutrino rates receive dU = U_n - U_p. The EIR adds its C n_n only when the table
-  has a `dU` field, so tables without one give dU = 0 on both sides of the hand-off.
+- Hempel's stellarcollapse.org tables have no dU and freeze the composition below
+  T = 0.102 MeV, where about 10% of the stored mu_p - mu_n do not follow the table's own
+  free energy (up to 50 MeV off). Convert them with the dU from the CompOSE micro file
+  and with the chemical potentials below 0.102 MeV rebuilt from the free energy.
+- The CompOSE HS(DD2) micro file leaves the Coulomb term out of U_p wherever the free
+  proton fraction is below about 1e-12. The DD2 chemical potentials contain it.
+- SRO tables built before the NSE Coulomb fix miss the same term in mu_p and dU in the
+  NSE region (n_b below about 1e-3 fm^-3).
+
+## Neutrino rates
+
+The rates receive dU = U_n - U_p, the non-relativistic potentials that include the
+Coulomb shift of mu_p from the extra electron a proton brings (L = -0.3 (e^2/a_e)
+sum_i Y_i Z_i^(5/3) / Ye, about -0.15 MeV at 1e11 g/cc). The EIR returns
+(C - C_np)(n_n - n_p) - L, and only when the table has a `dU` field, so tables without
+one give dU = 0 on both sides of the hand-off. Free protons carry no Coulomb energy of
+their own, in the EIR as in the tables.
+
+Keep `<bns_nurates>/use_dm_eff = false`. Its effective-mass difference pairs with a
+vector-only dU (Hempel 2015). The dU above already contains it, and m*_n - m*_p =
+m_n - m_p in DD2 and SFHo anyway. For Skyrme tables (SRO) the Landau mass is kinetic
+and must not enter there.
