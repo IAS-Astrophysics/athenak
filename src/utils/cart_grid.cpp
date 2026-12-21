@@ -176,23 +176,23 @@ void CartesianGrid::SetInterpolationIndices() {
           x3 = center_x3 + extent_x3*std::cos(nz*M_PI/(nx3-1));
         }
         // indices default to -1 if point does not reside in this MeshBlockPack
-        iindcs.h_view(nx,ny,nz,0) = -1;
-        iindcs.h_view(nx,ny,nz,1) = -1;
-        iindcs.h_view(nx,ny,nz,2) = -1;
-        iindcs.h_view(nx,ny,nz,3) = -1;
+        iindcs.view_host()(nx,ny,nz,0) = -1;
+        iindcs.view_host()(nx,ny,nz,1) = -1;
+        iindcs.view_host()(nx,ny,nz,2) = -1;
+        iindcs.view_host()(nx,ny,nz,3) = -1;
         for (int m=0; m<=nmb1; ++m) {
           // extract MeshBlock bounds
-          Real &x1min = size.h_view(m).x1min;
-          Real &x1max = size.h_view(m).x1max;
-          Real &x2min = size.h_view(m).x2min;
-          Real &x2max = size.h_view(m).x2max;
-          Real &x3min = size.h_view(m).x3min;
-          Real &x3max = size.h_view(m).x3max;
+          Real &x1min = size.view_host()(m).x1min;
+          Real &x1max = size.view_host()(m).x1max;
+          Real &x2min = size.view_host()(m).x2min;
+          Real &x2max = size.view_host()(m).x2max;
+          Real &x3min = size.view_host()(m).x3min;
+          Real &x3max = size.view_host()(m).x3max;
 
           // extract MeshBlock grid cell spacings
-          Real &dx1 = size.h_view(m).dx1;
-          Real &dx2 = size.h_view(m).dx2;
-          Real &dx3 = size.h_view(m).dx3;
+          Real &dx1 = size.view_host()(m).dx1;
+          Real &dx2 = size.view_host()(m).dx2;
+          Real &dx3 = size.view_host()(m).dx3;
 
           // Save MeshBlock and zone indicies for nearest position to spherical
           // patch center if this grid position resides in this MeshBlock. NOTE:
@@ -202,12 +202,12 @@ void CartesianGrid::SetInterpolationIndices() {
           if ((x1 >= x1min && x1 < x1max) &&
               (x2 >= x2min && x2 < x2max) &&
               (x3 >= x3min && x3 < x3max)) {
-              iindcs.h_view(nx,ny,nz,0) = m;
-              iindcs.h_view(nx,ny,nz,1) =
+              iindcs.view_host()(nx,ny,nz,0) = m;
+              iindcs.view_host()(nx,ny,nz,1) =
                   static_cast<int>(std::floor((x1-(x1min+dx1/2.0))/dx1));
-              iindcs.h_view(nx,ny,nz,2) =
+              iindcs.view_host()(nx,ny,nz,2) =
                   static_cast<int>(std::floor((x2-(x2min+dx2/2.0))/dx2));
-              iindcs.h_view(nx,ny,nz,3) =
+              iindcs.view_host()(nx,ny,nz,3) =
                   static_cast<int>(std::floor((x3-(x3min+dx3/2.0))/dx3));
               break;
           }
@@ -234,16 +234,16 @@ void CartesianGrid::SetInterpolationWeights() {
   for (int ny=0; ny<nx2; ++ny) {
   for (int nz=0; nz<nx3; ++nz) {
     // extract indices
-    int &ii0 = iindcs.h_view(nx,ny,nz,0);
-    int &ii1 = iindcs.h_view(nx,ny,nz,1);
-    int &ii2 = iindcs.h_view(nx,ny,nz,2);
-    int &ii3 = iindcs.h_view(nx,ny,nz,3);
+    int &ii0 = iindcs.view_host()(nx,ny,nz,0);
+    int &ii1 = iindcs.view_host()(nx,ny,nz,1);
+    int &ii2 = iindcs.view_host()(nx,ny,nz,2);
+    int &ii3 = iindcs.view_host()(nx,ny,nz,3);
 
     if (ii0==-1) {  // angle not on this rank
       for (int i=0; i<2*ng; ++i) {
-        iwghts.h_view(nx,ny,nz,i,0) = 0.0;
-        iwghts.h_view(nx,ny,nz,i,1) = 0.0;
-        iwghts.h_view(nx,ny,nz,i,2) = 0.0;
+        iwghts.view_host()(nx,ny,nz,i,0) = 0.0;
+        iwghts.view_host()(nx,ny,nz,i,1) = 0.0;
+        iwghts.view_host()(nx,ny,nz,i,2) = 0.0;
       }
     } else {
       // extract cartesian grid positions
@@ -256,29 +256,29 @@ void CartesianGrid::SetInterpolationWeights() {
         z0 = center_x3 + extent_x3*std::cos(nz*M_PI/(nx3-1));
       }
       // extract MeshBlock bounds
-      Real &x1min = size.h_view(ii0).x1min;
-      Real &x1max = size.h_view(ii0).x1max;
-      Real &x2min = size.h_view(ii0).x2min;
-      Real &x2max = size.h_view(ii0).x2max;
-      Real &x3min = size.h_view(ii0).x3min;
-      Real &x3max = size.h_view(ii0).x3max;
+      Real &x1min = size.view_host()(ii0).x1min;
+      Real &x1max = size.view_host()(ii0).x1max;
+      Real &x2min = size.view_host()(ii0).x2min;
+      Real &x2max = size.view_host()(ii0).x2max;
+      Real &x3min = size.view_host()(ii0).x3min;
+      Real &x3max = size.view_host()(ii0).x3max;
 
       // set interpolation weights
       for (int i=0; i<2*ng; ++i) {
-        iwghts.h_view(nx,ny,nz,i,0) = 1.;
-        iwghts.h_view(nx,ny,nz,i,1) = 1.;
-        iwghts.h_view(nx,ny,nz,i,2) = 1.;
+        iwghts.view_host()(nx,ny,nz,i,0) = 1.;
+        iwghts.view_host()(nx,ny,nz,i,1) = 1.;
+        iwghts.view_host()(nx,ny,nz,i,2) = 1.;
         for (int j=0; j<2*ng; ++j) {
           if (j != i) {
             Real x1vpi1 = CellCenterX(ii1-ng+i+1, indcs.nx1, x1min, x1max);
             Real x1vpj1 = CellCenterX(ii1-ng+j+1, indcs.nx1, x1min, x1max);
-            iwghts.h_view(nx,ny,nz,i,0) *= (x0-x1vpj1)/(x1vpi1-x1vpj1);
+            iwghts.view_host()(nx,ny,nz,i,0) *= (x0-x1vpj1)/(x1vpi1-x1vpj1);
             Real x2vpi1 = CellCenterX(ii2-ng+i+1, indcs.nx2, x2min, x2max);
             Real x2vpj1 = CellCenterX(ii2-ng+j+1, indcs.nx2, x2min, x2max);
-            iwghts.h_view(nx,ny,nz,i,1) *= (y0-x2vpj1)/(x2vpi1-x2vpj1);
+            iwghts.view_host()(nx,ny,nz,i,1) *= (y0-x2vpj1)/(x2vpi1-x2vpj1);
             Real x3vpi1 = CellCenterX(ii3-ng+i+1, indcs.nx3, x3min, x3max);
             Real x3vpj1 = CellCenterX(ii3-ng+j+1, indcs.nx3, x3min, x3max);
-            iwghts.h_view(nx,ny,nz,i,2) *= (z0-x3vpj1)/(x3vpi1-x3vpj1);
+            iwghts.view_host()(nx,ny,nz,i,2) *= (z0-x3vpj1)/(x3vpi1-x3vpj1);
           }
         }
       }
@@ -319,25 +319,25 @@ void CartesianGrid::InterpolateToGrid(int ind, DvceArray5D<Real> &val) {
   auto &ivals = interp_vals;
   par_for("int2cart",DevExeSpace(),0,n_x1,0,n_x2,0,n_x3,
   KOKKOS_LAMBDA(int nx, int ny, int nz) {
-    int ii0 = iindcs.d_view(nx,ny,nz,0);
-    int ii1 = iindcs.d_view(nx,ny,nz,1);
-    int ii2 = iindcs.d_view(nx,ny,nz,2);
-    int ii3 = iindcs.d_view(nx,ny,nz,3);
+    int ii0 = iindcs.view_device()(nx,ny,nz,0);
+    int ii1 = iindcs.view_device()(nx,ny,nz,1);
+    int ii2 = iindcs.view_device()(nx,ny,nz,2);
+    int ii3 = iindcs.view_device()(nx,ny,nz,3);
     if (ii0==-1) {  // point not on this rank
-      ivals.d_view(nx,ny,nz) = 0.0;
+      ivals.view_device()(nx,ny,nz) = 0.0;
     } else {
       Real int_value = 0.0;
       for (int i=0; i<2*ng; i++) {
         for (int j=0; j<2*ng; j++) {
           for (int k=0; k<2*ng; k++) {
-            Real iwght = iwghts.d_view(nx,ny,nz,i,0)*
-                  iwghts.d_view(nx,ny,nz,j,1)*iwghts.d_view(nx,ny,nz,k,2);
+            Real iwght = iwghts.view_device()(nx,ny,nz,i,0)*
+                  iwghts.view_device()(nx,ny,nz,j,1)*iwghts.view_device()(nx,ny,nz,k,2);
             int_value += iwght*val(ii0,index,ii3-(ng-k-ks)+1,
                                   ii2-(ng-j-js)+1,ii1-(ng-i-is)+1);
           }
         }
       }
-      ivals.d_view(nx,ny,nz) = int_value;
+      ivals.view_device()(nx,ny,nz) = int_value;
     }
   });
 

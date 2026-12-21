@@ -230,27 +230,27 @@ void ProblemGenerator::AlfvenWave(ParameterInput *pin, const bool restart) {
 
     par_for("pgen_alfwave", DevExeSpace(), 0,nmb-1,ks,ke+1,js,je+1,is,ie+1,
     KOKKOS_LAMBDA(int m, int k, int j, int i) {
-      Real &x1min = size.d_view(m).x1min;
-      Real &x1max = size.d_view(m).x1max;
+      Real &x1min = size.view_device()(m).x1min;
+      Real &x1max = size.view_device()(m).x1max;
       int nx1 = indcs.nx1;
       Real x1v = CellCenterX(i-is, nx1, x1min, x1max);
       Real x1f   = LeftEdgeX(i  -is, nx1, x1min, x1max);
 
-      Real &x2min = size.d_view(m).x2min;
-      Real &x2max = size.d_view(m).x2max;
+      Real &x2min = size.view_device()(m).x2min;
+      Real &x2max = size.view_device()(m).x2max;
       int nx2 = indcs.nx2;
       Real x2v = CellCenterX(j-js, nx2, x2min, x2max);
       Real x2f   = LeftEdgeX(j  -js, nx2, x2min, x2max);
 
-      Real &x3min = size.d_view(m).x3min;
-      Real &x3max = size.d_view(m).x3max;
+      Real &x3min = size.view_device()(m).x3min;
+      Real &x3max = size.view_device()(m).x3max;
       int nx3 = indcs.nx3;
       Real x3v = CellCenterX(k-ks, nx3, x3min, x3max);
       Real x3f   = LeftEdgeX(k  -ks, nx3, x3min, x3max);
 
-      Real dx1 = size.d_view(m).dx1;
-      Real dx2 = size.d_view(m).dx2;
-      Real dx3 = size.d_view(m).dx3;
+      Real dx1 = size.view_device()(m).dx1;
+      Real dx2 = size.view_device()(m).dx2;
+      Real dx3 = size.view_device()(m).dx3;
 
       a1(m,k,j,i) = A1(x1v, x2f, x3f, awv);
       a2(m,k,j,i) = A2(x1f, x2v, x3f, awv);
@@ -262,93 +262,99 @@ void ProblemGenerator::AlfvenWave(ParameterInput *pin, const bool restart) {
 
       // Correct A1 at x2-faces, x3-faces, and x2x3-edges
       if ((indcs.nx2 > 1 &&
-          ((nghbr.d_view(m,8 ).lev > mblev.d_view(m) && j==js) ||
-          (nghbr.d_view(m,9 ).lev > mblev.d_view(m) && j==js) ||
-          (nghbr.d_view(m,10).lev > mblev.d_view(m) && j==js) ||
-          (nghbr.d_view(m,11).lev > mblev.d_view(m) && j==js) ||
-          (nghbr.d_view(m,12).lev > mblev.d_view(m) && j==je+1) ||
-          (nghbr.d_view(m,13).lev > mblev.d_view(m) && j==je+1) ||
-          (nghbr.d_view(m,14).lev > mblev.d_view(m) && j==je+1) ||
-          (nghbr.d_view(m,15).lev > mblev.d_view(m) && j==je+1))) ||
+          ((nghbr.view_device()(m,8 ).lev > mblev.view_device()(m) && j==js) ||
+          (nghbr.view_device()(m,9 ).lev > mblev.view_device()(m) && j==js) ||
+          (nghbr.view_device()(m,10).lev > mblev.view_device()(m) && j==js) ||
+          (nghbr.view_device()(m,11).lev > mblev.view_device()(m) && j==js) ||
+          (nghbr.view_device()(m,12).lev > mblev.view_device()(m) && j==je+1) ||
+          (nghbr.view_device()(m,13).lev > mblev.view_device()(m) && j==je+1) ||
+          (nghbr.view_device()(m,14).lev > mblev.view_device()(m) && j==je+1) ||
+          (nghbr.view_device()(m,15).lev > mblev.view_device()(m) && j==je+1))) ||
           (indcs.nx3 > 1 &&
-          ((nghbr.d_view(m,24).lev > mblev.d_view(m) && k==ks) ||
-          (nghbr.d_view(m,25).lev > mblev.d_view(m) && k==ks) ||
-          (nghbr.d_view(m,26).lev > mblev.d_view(m) && k==ks) ||
-          (nghbr.d_view(m,27).lev > mblev.d_view(m) && k==ks) ||
-          (nghbr.d_view(m,28).lev > mblev.d_view(m) && k==ke+1) ||
-          (nghbr.d_view(m,29).lev > mblev.d_view(m) && k==ke+1) ||
-          (nghbr.d_view(m,30).lev > mblev.d_view(m) && k==ke+1) ||
-          (nghbr.d_view(m,31).lev > mblev.d_view(m) && k==ke+1) ||
-          (nghbr.d_view(m,40).lev > mblev.d_view(m) && j==js && k==ks) ||
-          (nghbr.d_view(m,41).lev > mblev.d_view(m) && j==js && k==ks) ||
-          (nghbr.d_view(m,42).lev > mblev.d_view(m) && j==je+1 && k==ks) ||
-          (nghbr.d_view(m,43).lev > mblev.d_view(m) && j==je+1 && k==ks) ||
-          (nghbr.d_view(m,44).lev > mblev.d_view(m) && j==js && k==ke+1) ||
-          (nghbr.d_view(m,45).lev > mblev.d_view(m) && j==js && k==ke+1) ||
-          (nghbr.d_view(m,46).lev > mblev.d_view(m) && j==je+1 && k==ke+1) ||
-          (nghbr.d_view(m,47).lev > mblev.d_view(m) && j==je+1 && k==ke+1)))) {
+          ((nghbr.view_device()(m,24).lev > mblev.view_device()(m) && k==ks) ||
+          (nghbr.view_device()(m,25).lev > mblev.view_device()(m) && k==ks) ||
+          (nghbr.view_device()(m,26).lev > mblev.view_device()(m) && k==ks) ||
+          (nghbr.view_device()(m,27).lev > mblev.view_device()(m) && k==ks) ||
+          (nghbr.view_device()(m,28).lev > mblev.view_device()(m) && k==ke+1) ||
+          (nghbr.view_device()(m,29).lev > mblev.view_device()(m) && k==ke+1) ||
+          (nghbr.view_device()(m,30).lev > mblev.view_device()(m) && k==ke+1) ||
+          (nghbr.view_device()(m,31).lev > mblev.view_device()(m) && k==ke+1) ||
+          (nghbr.view_device()(m,40).lev > mblev.view_device()(m) && j==js && k==ks) ||
+          (nghbr.view_device()(m,41).lev > mblev.view_device()(m) && j==js && k==ks) ||
+          (nghbr.view_device()(m,42).lev > mblev.view_device()(m) && j==je+1 && k==ks) ||
+          (nghbr.view_device()(m,43).lev > mblev.view_device()(m) && j==je+1 && k==ks) ||
+          (nghbr.view_device()(m,44).lev > mblev.view_device()(m) && j==js && k==ke+1) ||
+          (nghbr.view_device()(m,45).lev > mblev.view_device()(m) && j==js && k==ke+1) ||
+          (nghbr.view_device()(m,46).lev > mblev.view_device()(m) && j==je+1 &&
+           k==ke+1) ||
+          (nghbr.view_device()(m,47).lev > mblev.view_device()(m) && j==je+1 &&
+           k==ke+1)))) {
         Real xl = x1v + 0.25*dx1;
         Real xr = x1v - 0.25*dx1;
         a1(m,k,j,i) = 0.5*(A1(xl,x2f,x3f,awv) + A1(xr,x2f,x3f,awv));
       }
 
       // Correct A2 at x1-faces, x3-faces, and x1x3-edges
-      if ((nghbr.d_view(m,0 ).lev > mblev.d_view(m) && i==is) ||
-          (nghbr.d_view(m,1 ).lev > mblev.d_view(m) && i==is) ||
-          (nghbr.d_view(m,2 ).lev > mblev.d_view(m) && i==is) ||
-          (nghbr.d_view(m,3 ).lev > mblev.d_view(m) && i==is) ||
-          (nghbr.d_view(m,4 ).lev > mblev.d_view(m) && i==ie+1) ||
-          (nghbr.d_view(m,5 ).lev > mblev.d_view(m) && i==ie+1) ||
-          (nghbr.d_view(m,6 ).lev > mblev.d_view(m) && i==ie+1) ||
-          (nghbr.d_view(m,7 ).lev > mblev.d_view(m) && i==ie+1) ||
+      if ((nghbr.view_device()(m,0 ).lev > mblev.view_device()(m) && i==is) ||
+          (nghbr.view_device()(m,1 ).lev > mblev.view_device()(m) && i==is) ||
+          (nghbr.view_device()(m,2 ).lev > mblev.view_device()(m) && i==is) ||
+          (nghbr.view_device()(m,3 ).lev > mblev.view_device()(m) && i==is) ||
+          (nghbr.view_device()(m,4 ).lev > mblev.view_device()(m) && i==ie+1) ||
+          (nghbr.view_device()(m,5 ).lev > mblev.view_device()(m) && i==ie+1) ||
+          (nghbr.view_device()(m,6 ).lev > mblev.view_device()(m) && i==ie+1) ||
+          (nghbr.view_device()(m,7 ).lev > mblev.view_device()(m) && i==ie+1) ||
           (indcs.nx3 > 1 &&
-          ((nghbr.d_view(m,24).lev > mblev.d_view(m) && k==ks) ||
-          (nghbr.d_view(m,25).lev > mblev.d_view(m) && k==ks) ||
-          (nghbr.d_view(m,26).lev > mblev.d_view(m) && k==ks) ||
-          (nghbr.d_view(m,27).lev > mblev.d_view(m) && k==ks) ||
-          (nghbr.d_view(m,28).lev > mblev.d_view(m) && k==ke+1) ||
-          (nghbr.d_view(m,29).lev > mblev.d_view(m) && k==ke+1) ||
-          (nghbr.d_view(m,30).lev > mblev.d_view(m) && k==ke+1) ||
-          (nghbr.d_view(m,31).lev > mblev.d_view(m) && k==ke+1) ||
-          (nghbr.d_view(m,32).lev > mblev.d_view(m) && i==is && k==ks) ||
-          (nghbr.d_view(m,33).lev > mblev.d_view(m) && i==is && k==ks) ||
-          (nghbr.d_view(m,34).lev > mblev.d_view(m) && i==ie+1 && k==ks) ||
-          (nghbr.d_view(m,35).lev > mblev.d_view(m) && i==ie+1 && k==ks) ||
-          (nghbr.d_view(m,36).lev > mblev.d_view(m) && i==is && k==ke+1) ||
-          (nghbr.d_view(m,37).lev > mblev.d_view(m) && i==is && k==ke+1) ||
-          (nghbr.d_view(m,38).lev > mblev.d_view(m) && i==ie+1 && k==ke+1) ||
-          (nghbr.d_view(m,39).lev > mblev.d_view(m) && i==ie+1 && k==ke+1)))) {
+          ((nghbr.view_device()(m,24).lev > mblev.view_device()(m) && k==ks) ||
+          (nghbr.view_device()(m,25).lev > mblev.view_device()(m) && k==ks) ||
+          (nghbr.view_device()(m,26).lev > mblev.view_device()(m) && k==ks) ||
+          (nghbr.view_device()(m,27).lev > mblev.view_device()(m) && k==ks) ||
+          (nghbr.view_device()(m,28).lev > mblev.view_device()(m) && k==ke+1) ||
+          (nghbr.view_device()(m,29).lev > mblev.view_device()(m) && k==ke+1) ||
+          (nghbr.view_device()(m,30).lev > mblev.view_device()(m) && k==ke+1) ||
+          (nghbr.view_device()(m,31).lev > mblev.view_device()(m) && k==ke+1) ||
+          (nghbr.view_device()(m,32).lev > mblev.view_device()(m) && i==is && k==ks) ||
+          (nghbr.view_device()(m,33).lev > mblev.view_device()(m) && i==is && k==ks) ||
+          (nghbr.view_device()(m,34).lev > mblev.view_device()(m) && i==ie+1 && k==ks) ||
+          (nghbr.view_device()(m,35).lev > mblev.view_device()(m) && i==ie+1 && k==ks) ||
+          (nghbr.view_device()(m,36).lev > mblev.view_device()(m) && i==is && k==ke+1) ||
+          (nghbr.view_device()(m,37).lev > mblev.view_device()(m) && i==is && k==ke+1) ||
+          (nghbr.view_device()(m,38).lev > mblev.view_device()(m) && i==ie+1 &&
+           k==ke+1) ||
+          (nghbr.view_device()(m,39).lev > mblev.view_device()(m) && i==ie+1 &&
+           k==ke+1)))) {
         Real xl = x2v + 0.25*dx2;
         Real xr = x2v - 0.25*dx2;
         a2(m,k,j,i) = 0.5*(A2(x1f,xl,x3f,awv) + A2(x1f,xr,x3f,awv));
       }
 
       // Correct A3 at x1-faces, x2-faces, and x1x2-edges
-      if ((nghbr.d_view(m,0 ).lev > mblev.d_view(m) && i==is) ||
-          (nghbr.d_view(m,1 ).lev > mblev.d_view(m) && i==is) ||
-          (nghbr.d_view(m,2 ).lev > mblev.d_view(m) && i==is) ||
-          (nghbr.d_view(m,3 ).lev > mblev.d_view(m) && i==is) ||
-          (nghbr.d_view(m,4 ).lev > mblev.d_view(m) && i==ie+1) ||
-          (nghbr.d_view(m,5 ).lev > mblev.d_view(m) && i==ie+1) ||
-          (nghbr.d_view(m,6 ).lev > mblev.d_view(m) && i==ie+1) ||
-          (nghbr.d_view(m,7 ).lev > mblev.d_view(m) && i==ie+1) ||
+      if ((nghbr.view_device()(m,0 ).lev > mblev.view_device()(m) && i==is) ||
+          (nghbr.view_device()(m,1 ).lev > mblev.view_device()(m) && i==is) ||
+          (nghbr.view_device()(m,2 ).lev > mblev.view_device()(m) && i==is) ||
+          (nghbr.view_device()(m,3 ).lev > mblev.view_device()(m) && i==is) ||
+          (nghbr.view_device()(m,4 ).lev > mblev.view_device()(m) && i==ie+1) ||
+          (nghbr.view_device()(m,5 ).lev > mblev.view_device()(m) && i==ie+1) ||
+          (nghbr.view_device()(m,6 ).lev > mblev.view_device()(m) && i==ie+1) ||
+          (nghbr.view_device()(m,7 ).lev > mblev.view_device()(m) && i==ie+1) ||
           (indcs.nx2 > 1 &&
-          ((nghbr.d_view(m,8 ).lev > mblev.d_view(m) && j==js) ||
-          (nghbr.d_view(m,9 ).lev > mblev.d_view(m) && j==js) ||
-          (nghbr.d_view(m,10).lev > mblev.d_view(m) && j==js) ||
-          (nghbr.d_view(m,11).lev > mblev.d_view(m) && j==js) ||
-          (nghbr.d_view(m,12).lev > mblev.d_view(m) && j==je+1) ||
-          (nghbr.d_view(m,13).lev > mblev.d_view(m) && j==je+1) ||
-          (nghbr.d_view(m,14).lev > mblev.d_view(m) && j==je+1) ||
-          (nghbr.d_view(m,15).lev > mblev.d_view(m) && j==je+1) ||
-          (nghbr.d_view(m,16).lev > mblev.d_view(m) && i==is && j==js) ||
-          (nghbr.d_view(m,17).lev > mblev.d_view(m) && i==is && j==js) ||
-          (nghbr.d_view(m,18).lev > mblev.d_view(m) && i==ie+1 && j==js) ||
-          (nghbr.d_view(m,19).lev > mblev.d_view(m) && i==ie+1 && j==js) ||
-          (nghbr.d_view(m,20).lev > mblev.d_view(m) && i==is && j==je+1) ||
-          (nghbr.d_view(m,21).lev > mblev.d_view(m) && i==is && j==je+1) ||
-          (nghbr.d_view(m,22).lev > mblev.d_view(m) && i==ie+1 && j==je+1) ||
-          (nghbr.d_view(m,23).lev > mblev.d_view(m) && i==ie+1 && j==je+1)))) {
+          ((nghbr.view_device()(m,8 ).lev > mblev.view_device()(m) && j==js) ||
+          (nghbr.view_device()(m,9 ).lev > mblev.view_device()(m) && j==js) ||
+          (nghbr.view_device()(m,10).lev > mblev.view_device()(m) && j==js) ||
+          (nghbr.view_device()(m,11).lev > mblev.view_device()(m) && j==js) ||
+          (nghbr.view_device()(m,12).lev > mblev.view_device()(m) && j==je+1) ||
+          (nghbr.view_device()(m,13).lev > mblev.view_device()(m) && j==je+1) ||
+          (nghbr.view_device()(m,14).lev > mblev.view_device()(m) && j==je+1) ||
+          (nghbr.view_device()(m,15).lev > mblev.view_device()(m) && j==je+1) ||
+          (nghbr.view_device()(m,16).lev > mblev.view_device()(m) && i==is && j==js) ||
+          (nghbr.view_device()(m,17).lev > mblev.view_device()(m) && i==is && j==js) ||
+          (nghbr.view_device()(m,18).lev > mblev.view_device()(m) && i==ie+1 && j==js) ||
+          (nghbr.view_device()(m,19).lev > mblev.view_device()(m) && i==ie+1 && j==js) ||
+          (nghbr.view_device()(m,20).lev > mblev.view_device()(m) && i==is && j==je+1) ||
+          (nghbr.view_device()(m,21).lev > mblev.view_device()(m) && i==is && j==je+1) ||
+          (nghbr.view_device()(m,22).lev > mblev.view_device()(m) && i==ie+1 &&
+           j==je+1) ||
+          (nghbr.view_device()(m,23).lev > mblev.view_device()(m) && i==ie+1 &&
+           j==je+1)))) {
         Real xl = x3v + 0.25*dx3;
         Real xr = x3v - 0.25*dx3;
         a3(m,k,j,i) = 0.5*(A3(x1f,x2f,xl,awv) + A3(x1f,x2f,xr,awv));
@@ -358,18 +364,18 @@ void ProblemGenerator::AlfvenWave(ParameterInput *pin, const bool restart) {
     // now compute conserved quantities, as well as face-centered fields
     par_for("pgen_alfwave2", DevExeSpace(), 0,nmb-1,ks,ke,js,je,is,ie,
     KOKKOS_LAMBDA(int m, int k, int j, int i) {
-      Real &x1min = size.d_view(m).x1min;
-      Real &x1max = size.d_view(m).x1max;
+      Real &x1min = size.view_device()(m).x1min;
+      Real &x1max = size.view_device()(m).x1max;
       int nx1 = indcs.nx1;
       Real x1v = CellCenterX(i-is, nx1, x1min, x1max);
 
-      Real &x2min = size.d_view(m).x2min;
-      Real &x2max = size.d_view(m).x2max;
+      Real &x2min = size.view_device()(m).x2min;
+      Real &x2max = size.view_device()(m).x2max;
       int nx2 = indcs.nx2;
       Real x2v = CellCenterX(j-js, nx2, x2min, x2max);
 
-      Real &x3min = size.d_view(m).x3min;
-      Real &x3max = size.d_view(m).x3max;
+      Real &x3min = size.view_device()(m).x3min;
+      Real &x3max = size.view_device()(m).x3max;
       int nx3 = indcs.nx3;
       Real x3v = CellCenterX(k-ks, nx3, x3min, x3max);
 
@@ -393,9 +399,9 @@ void ProblemGenerator::AlfvenWave(ParameterInput *pin, const bool restart) {
 
 
       // Compute face-centered fields from curl(A).
-      Real dx1 = size.d_view(m).dx1;
-      Real dx2 = size.d_view(m).dx2;
-      Real dx3 = size.d_view(m).dx3;
+      Real dx1 = size.view_device()(m).dx1;
+      Real dx2 = size.view_device()(m).dx2;
+      Real dx3 = size.view_device()(m).dx3;
 
       b1.x1f(m,k,j,i) = (a3(m,k,j+1,i) - a3(m,k,j,i))/dx2 -
                         (a2(m,k+1,j,i) - a2(m,k,j,i))/dx3;
@@ -487,7 +493,8 @@ void AlfvenWaveErrors(ParameterInput *pin, Mesh *pm) {
       k += ks;
       j += js;
 
-      Real vol = size.d_view(m).dx1*size.d_view(m).dx2*size.d_view(m).dx3;
+      Real vol =
+          size.view_device()(m).dx1*size.view_device()(m).dx2*size.view_device()(m).dx3;
 
       // conserved variables:
       array_sum::GlobalSum evars;

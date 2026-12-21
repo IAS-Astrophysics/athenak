@@ -74,7 +74,7 @@ SphericalSurface::SphericalSurface(MeshBlockPack *pmy_pack, int ntheta,
   // radii.
   Kokkos::realloc(radii, nradii);
   for (int r = 0; r < nradii; ++r) {
-    radii.h_view(r) = rad[r];
+    radii.view_host()(r) = rad[r];
   }
 
   // Sync to GPU.
@@ -139,9 +139,9 @@ void SphericalSurface::InitializeAngleAndWeights() {
         theta = acos(fmin(fmax(mu, -1.0), 1.0));
         dcos = fmin(mu + 0.5 * dmu, 1.0) - fmax(mu - 0.5 * dmu, -1.0);
       }
-      int_weights.h_view(n) = dphi * dcos;
-      polar_pos.h_view(n, 0) = theta;
-      polar_pos.h_view(n, 1) = phi;
+      int_weights.view_host()(n) = dphi * dcos;
+      polar_pos.view_host()(n, 0) = theta;
+      polar_pos.view_host()(n, 1) = phi;
       n++;
     }
   }
@@ -156,14 +156,14 @@ void SphericalSurface::InitializeAngleAndWeights() {
 
 void SphericalSurface::InitializeRadius() {
   for (int r = 0; r < nradii; ++r) {
-    Real &rad = radii.h_view(r);
+    Real &rad = radii.view_host()(r);
     for (int n = 0; n < nangles; ++n) {
-      Real &theta = polar_pos.h_view(n, 0);
-      Real &phi = polar_pos.h_view(n, 1);
+      Real &theta = polar_pos.view_host()(n, 0);
+      Real &phi = polar_pos.view_host()(n, 1);
       int p = r * nangles + n;
-      cart_pos.h_view(p, 0) = rad * cos(phi) * sin(theta) + xc;
-      cart_pos.h_view(p, 1) = rad * sin(phi) * sin(theta) + yc;
-      cart_pos.h_view(p, 2) = rad * cos(theta) + zc;
+      cart_pos.view_host()(p, 0) = rad * cos(phi) * sin(theta) + xc;
+      cart_pos.view_host()(p, 1) = rad * sin(phi) * sin(theta) + yc;
+      cart_pos.view_host()(p, 2) = rad * cos(theta) + zc;
     }
   }
   cart_pos.template modify<HostMemSpace>();
@@ -206,28 +206,31 @@ void SphericalSurface::SetInterpolationIndices() {
   auto &rcoord = cart_pos;
   auto &iindcs = interp_indcs;
   par_for("sph_indcs", DevExeSpace(), 0, npoints - 1, KOKKOS_LAMBDA(int n) {
-    Real x = rcoord.d_view(n, 0);
-    Real y = rcoord.d_view(n, 1);
-    Real z = rcoord.d_view(n, 2);
-    iindcs.d_view(n, 0) = -1;
-    iindcs.d_view(n, 1) = -1;
-    iindcs.d_view(n, 2) = -1;
-    iindcs.d_view(n, 3) = -1;
+    Real x = rcoord.view_device()(n, 0);
+    Real y = rcoord.view_device()(n, 1);
+    Real z = rcoord.view_device()(n, 2);
+    iindcs.view_device()(n, 0) = -1;
+    iindcs.view_device()(n, 1) = -1;
+    iindcs.view_device()(n, 2) = -1;
+    iindcs.view_device()(n, 3) = -1;
     for (int m = 0; m < nmb; ++m) {
-      Real x1min = size.d_view(m).x1min, x1max = size.d_view(m).x1max;
-      Real x2min = size.d_view(m).x2min, x2max = size.d_view(m).x2max;
-      Real x3min = size.d_view(m).x3min, x3max = size.d_view(m).x3max;
+      Real x1min = size.view_device()(m).x1min, x1max = size.view_device()(m).x1max;
+      Real x2min = size.view_device()(m).x2min, x2max = size.view_device()(m).x2max;
+      Real x3min = size.view_device()(m).x3min, x3max = size.view_device()(m).x3max;
       // MeshBlock upper bounds are exclusive so that a point landing exactly on a
       // MeshBlock face is owned by exactly one block; the search stops at first match.
       if (x >= x1min && x < x1max && y >= x2min && y < x2max &&
           z >= x3min && z < x3max) {
-        Real dx1 = size.d_view(m).dx1;
-        Real dx2 = size.d_view(m).dx2;
-        Real dx3 = size.d_view(m).dx3;
-        iindcs.d_view(n, 0) = m;
-        iindcs.d_view(n, 1) = static_cast<int>(floor((x - (x1min + dx1 / 2.0)) / dx1));
-        iindcs.d_view(n, 2) = static_cast<int>(floor((y - (x2min + dx2 / 2.0)) / dx2));
-        iindcs.d_view(n, 3) = static_cast<int>(floor((z - (x3min + dx3 / 2.0)) / dx3));
+        Real dx1 = size.view_device()(m).dx1;
+        Real dx2 = size.view_device()(m).dx2;
+        Real dx3 = size.view_device()(m).dx3;
+        iindcs.view_device()(n, 0) = m;
+        iindcs.view_device()(n, 1) =
+            static_cast<int>(floor((x - (x1min + dx1 / 2.0)) / dx1));
+        iindcs.view_device()(n, 2) =
+            static_cast<int>(floor((y - (x2min + dx2 / 2.0)) / dx2));
+        iindcs.view_device()(n, 3) =
+            static_cast<int>(floor((z - (x3min + dx3 / 2.0)) / dx3));
         break;
       }
     }
@@ -274,24 +277,24 @@ void SphericalSurface::SetInterpolationWeights() {
   auto &iindcs = interp_indcs;
   auto &iwghts = interp_wghts;
   par_for("sph_wghts", DevExeSpace(), 0, npoints - 1, KOKKOS_LAMBDA(int n) {
-    int ii0 = iindcs.d_view(n, 0);
+    int ii0 = iindcs.view_device()(n, 0);
     if (ii0 == -1) {
       for (int i = 0; i < 2 * ng; ++i) {
-        iwghts.d_view(n, i, 0) = 0.0;
-        iwghts.d_view(n, i, 1) = 0.0;
-        iwghts.d_view(n, i, 2) = 0.0;
+        iwghts.view_device()(n, i, 0) = 0.0;
+        iwghts.view_device()(n, i, 1) = 0.0;
+        iwghts.view_device()(n, i, 2) = 0.0;
       }
       return;
     }
-    int ii1 = iindcs.d_view(n, 1);
-    int ii2 = iindcs.d_view(n, 2);
-    int ii3 = iindcs.d_view(n, 3);
-    Real x0 = rcoord.d_view(n, 0);
-    Real y0 = rcoord.d_view(n, 1);
-    Real z0 = rcoord.d_view(n, 2);
-    Real x1min = size.d_view(ii0).x1min, x1max = size.d_view(ii0).x1max;
-    Real x2min = size.d_view(ii0).x2min, x2max = size.d_view(ii0).x2max;
-    Real x3min = size.d_view(ii0).x3min, x3max = size.d_view(ii0).x3max;
+    int ii1 = iindcs.view_device()(n, 1);
+    int ii2 = iindcs.view_device()(n, 2);
+    int ii3 = iindcs.view_device()(n, 3);
+    Real x0 = rcoord.view_device()(n, 0);
+    Real y0 = rcoord.view_device()(n, 1);
+    Real z0 = rcoord.view_device()(n, 2);
+    Real x1min = size.view_device()(ii0).x1min, x1max = size.view_device()(ii0).x1max;
+    Real x2min = size.view_device()(ii0).x2min, x2max = size.view_device()(ii0).x2max;
+    Real x3min = size.view_device()(ii0).x3min, x3max = size.view_device()(ii0).x3max;
     for (int i = 0; i < 2 * ng; ++i) {
       Real w1 = 1.0, w2 = 1.0, w3 = 1.0;
       for (int j = 0; j < 2 * ng; ++j) {
@@ -307,9 +310,9 @@ void SphericalSurface::SetInterpolationWeights() {
           w3 *= (z0 - x3j) / (x3i - x3j);
         }
       }
-      iwghts.d_view(n, i, 0) = w1;
-      iwghts.d_view(n, i, 1) = w2;
-      iwghts.d_view(n, i, 2) = w3;
+      iwghts.view_device()(n, i, 0) = w1;
+      iwghts.view_device()(n, i, 1) = w2;
+      iwghts.view_device()(n, i, 2) = w3;
     }
   });
 
@@ -339,27 +342,28 @@ void SphericalSurface::InterpolateToSphere(int var_ind,
   auto &ivals = interp_vals;
   par_for(
       "int2sph", DevExeSpace(), 0, nang1, KOKKOS_LAMBDA(int n) {
-        int &ii0 = iindcs.d_view(n, 0);
-        int &ii1 = iindcs.d_view(n, 1);
-        int &ii2 = iindcs.d_view(n, 2);
-        int &ii3 = iindcs.d_view(n, 3);
+        int &ii0 = iindcs.view_device()(n, 0);
+        int &ii1 = iindcs.view_device()(n, 1);
+        int &ii2 = iindcs.view_device()(n, 2);
+        int &ii3 = iindcs.view_device()(n, 3);
 
         if (ii0 == -1) {  // angle not on this rank
-          ivals.d_view(n) = 0.0;
+          ivals.view_device()(n) = 0.0;
         } else {
           Real int_value = 0.0;
           for (int i = 0; i < 2 * ng; i++) {
             for (int j = 0; j < 2 * ng; j++) {
               for (int k = 0; k < 2 * ng; k++) {
-                Real iwght = iwghts.d_view(n, i, 0) * iwghts.d_view(n, j, 1) *
-                             iwghts.d_view(n, k, 2);
+                Real iwght =
+                    iwghts.view_device()(n, i, 0) * iwghts.view_device()(n, j, 1) *
+                             iwghts.view_device()(n, k, 2);
                 int_value += iwght * val(ii0, v, ii3 - (ng - k - ks) + 1,
                                          ii2 - (ng - j - js) + 1,
                                          ii1 - (ng - i - is) + 1);
               }
             }
           }
-          ivals.d_view(n) = int_value;
+          ivals.view_device()(n) = int_value;
         }
       });
 

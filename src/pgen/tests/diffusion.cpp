@@ -198,16 +198,16 @@ void ProblemGenerator::Diffusion(ParameterInput *pin, const bool restart) {
 
     par_for("pgen_diff", DevExeSpace(),0,(pmbp->nmb_thispack-1),ks,ke,js,je,is,ie,
     KOKKOS_LAMBDA(int m,int k, int j, int i) {
-      Real &x1min = size.d_view(m).x1min;
-      Real &x1max = size.d_view(m).x1max;
+      Real &x1min = size.view_device()(m).x1min;
+      Real &x1max = size.view_device()(m).x1max;
       Real x1v = CellCenterX(i-is, indcs.nx1, x1min, x1max);
 
-      Real &x2min = size.d_view(m).x2min;
-      Real &x2max = size.d_view(m).x2max;
+      Real &x2min = size.view_device()(m).x2min;
+      Real &x2max = size.view_device()(m).x2max;
       Real x2v = CellCenterX(j-js, indcs.nx2, x2min, x2max);
 
-      Real &x3min = size.d_view(m).x3min;
-      Real &x3max = size.d_view(m).x3max;
+      Real &x3min = size.view_device()(m).x3min;
+      Real &x3max = size.view_device()(m).x3max;
       Real x3v = CellCenterX(k-ks, indcs.nx3, x3min, x3max);
 
       Real cons[5];
@@ -256,16 +256,16 @@ void ProblemGenerator::Diffusion(ParameterInput *pin, const bool restart) {
     // Gaussian evaluated at the cell-centered spread coordinates and div(B)=0.
     par_for("pgen_resist_b", DevExeSpace(),0,(pmbp->nmb_thispack-1),ks,ke,js,je,is,ie,
     KOKKOS_LAMBDA(int m,int k, int j, int i) {
-      Real &x1min = size.d_view(m).x1min;
-      Real &x1max = size.d_view(m).x1max;
+      Real &x1min = size.view_device()(m).x1min;
+      Real &x1max = size.view_device()(m).x1max;
       Real x1v = CellCenterX(i-is, indcs.nx1, x1min, x1max);
 
-      Real &x2min = size.d_view(m).x2min;
-      Real &x2max = size.d_view(m).x2max;
+      Real &x2min = size.view_device()(m).x2min;
+      Real &x2max = size.view_device()(m).x2max;
       Real x2v = CellCenterX(j-js, indcs.nx2, x2min, x2max);
 
-      Real &x3min = size.d_view(m).x3min;
-      Real &x3max = size.d_view(m).x3max;
+      Real &x3min = size.view_device()(m).x3min;
+      Real &x3max = size.view_device()(m).x3max;
       Real x3v = CellCenterX(k-ks, indcs.nx3, x3min, x3max);
 
       Real g = DiffusionGaussian(dv, coef, time, x1v, x2v, x3v);
@@ -354,18 +354,18 @@ void GaussianProfileBCs(Mesh *pm) {
   // X1 boundaries
   par_for("diffbc_x1", DevExeSpace(),0,(nmb-1),0,(n3-1),0,(n2-1),0,(ng-1),
   KOKKOS_LAMBDA(int m, int k, int j, int i) {
-    Real &x1min = size.d_view(m).x1min;
-    Real &x1max = size.d_view(m).x1max;
-    Real &x2min = size.d_view(m).x2min;
-    Real &x2max = size.d_view(m).x2max;
-    Real &x3min = size.d_view(m).x3min;
-    Real &x3max = size.d_view(m).x3max;
+    Real &x1min = size.view_device()(m).x1min;
+    Real &x1max = size.view_device()(m).x1max;
+    Real &x2min = size.view_device()(m).x2min;
+    Real &x2max = size.view_device()(m).x2max;
+    Real &x3min = size.view_device()(m).x3min;
+    Real &x3max = size.view_device()(m).x3max;
     Real x2v = CellCenterX(j-js, indcs.nx2, x2min, x2max);
     Real x3v = CellCenterX(k-ks, indcs.nx3, x3min, x3max);
     Real cons[5];
 
     // inner x1
-    if (mb_bcs.d_view(m,BoundaryFace::inner_x1) == BoundaryFlag::user) {
+    if (mb_bcs.view_device()(m,BoundaryFace::inner_x1) == BoundaryFlag::user) {
       Real x1v = CellCenterX(i-is, indcs.nx1, x1min, x1max);
       DiffusionConsState(dv, coef, gamma, time, x1v, x2v, x3v, cons);
       u0(m,IDN,k,j,i) = cons[IDN];
@@ -375,7 +375,7 @@ void GaussianProfileBCs(Mesh *pm) {
       u0(m,IEN,k,j,i) = cons[IEN];
     }
     // outer x1
-    if (mb_bcs.d_view(m,BoundaryFace::outer_x1) == BoundaryFlag::user) {
+    if (mb_bcs.view_device()(m,BoundaryFace::outer_x1) == BoundaryFlag::user) {
       Real x1v = CellCenterX((ie+i+1)-is, indcs.nx1, x1min, x1max);
       DiffusionConsState(dv, coef, gamma, time, x1v, x2v, x3v, cons);
       u0(m,IDN,k,j,(ie+i+1)) = cons[IDN];
@@ -390,18 +390,18 @@ void GaussianProfileBCs(Mesh *pm) {
   // X2 boundaries
   par_for("diffbc_x2", DevExeSpace(),0,(nmb-1),0,(n3-1),0,(ng-1),0,(n1-1),
   KOKKOS_LAMBDA(int m, int k, int j, int i) {
-    Real &x1min = size.d_view(m).x1min;
-    Real &x1max = size.d_view(m).x1max;
-    Real &x2min = size.d_view(m).x2min;
-    Real &x2max = size.d_view(m).x2max;
-    Real &x3min = size.d_view(m).x3min;
-    Real &x3max = size.d_view(m).x3max;
+    Real &x1min = size.view_device()(m).x1min;
+    Real &x1max = size.view_device()(m).x1max;
+    Real &x2min = size.view_device()(m).x2min;
+    Real &x2max = size.view_device()(m).x2max;
+    Real &x3min = size.view_device()(m).x3min;
+    Real &x3max = size.view_device()(m).x3max;
     Real x1v = CellCenterX(i-is, indcs.nx1, x1min, x1max);
     Real x3v = CellCenterX(k-ks, indcs.nx3, x3min, x3max);
     Real cons[5];
 
     // inner x2
-    if (mb_bcs.d_view(m,BoundaryFace::inner_x2) == BoundaryFlag::user) {
+    if (mb_bcs.view_device()(m,BoundaryFace::inner_x2) == BoundaryFlag::user) {
       Real x2v = CellCenterX(j-js, indcs.nx2, x2min, x2max);
       DiffusionConsState(dv, coef, gamma, time, x1v, x2v, x3v, cons);
       u0(m,IDN,k,j,i) = cons[IDN];
@@ -411,7 +411,7 @@ void GaussianProfileBCs(Mesh *pm) {
       u0(m,IEN,k,j,i) = cons[IEN];
     }
     // outer x2
-    if (mb_bcs.d_view(m,BoundaryFace::outer_x2) == BoundaryFlag::user) {
+    if (mb_bcs.view_device()(m,BoundaryFace::outer_x2) == BoundaryFlag::user) {
       Real x2v = CellCenterX((je+j+1)-js, indcs.nx2, x2min, x2max);
       DiffusionConsState(dv, coef, gamma, time, x1v, x2v, x3v, cons);
       u0(m,IDN,k,(je+j+1),i) = cons[IDN];
@@ -426,18 +426,18 @@ void GaussianProfileBCs(Mesh *pm) {
   // X3 boundaries
   par_for("diffbc_x3", DevExeSpace(),0,(nmb-1),0,(ng-1),0,(n2-1),0,(n1-1),
   KOKKOS_LAMBDA(int m, int k, int j, int i) {
-    Real &x1min = size.d_view(m).x1min;
-    Real &x1max = size.d_view(m).x1max;
-    Real &x2min = size.d_view(m).x2min;
-    Real &x2max = size.d_view(m).x2max;
-    Real &x3min = size.d_view(m).x3min;
-    Real &x3max = size.d_view(m).x3max;
+    Real &x1min = size.view_device()(m).x1min;
+    Real &x1max = size.view_device()(m).x1max;
+    Real &x2min = size.view_device()(m).x2min;
+    Real &x2max = size.view_device()(m).x2max;
+    Real &x3min = size.view_device()(m).x3min;
+    Real &x3max = size.view_device()(m).x3max;
     Real x1v = CellCenterX(i-is, indcs.nx1, x1min, x1max);
     Real x2v = CellCenterX(j-js, indcs.nx2, x2min, x2max);
     Real cons[5];
 
     // inner x3
-    if (mb_bcs.d_view(m,BoundaryFace::inner_x3) == BoundaryFlag::user) {
+    if (mb_bcs.view_device()(m,BoundaryFace::inner_x3) == BoundaryFlag::user) {
       Real x3v = CellCenterX(k-ks, indcs.nx3, x3min, x3max);
       DiffusionConsState(dv, coef, gamma, time, x1v, x2v, x3v, cons);
       u0(m,IDN,k,j,i) = cons[IDN];
@@ -447,7 +447,7 @@ void GaussianProfileBCs(Mesh *pm) {
       u0(m,IEN,k,j,i) = cons[IEN];
     }
     // outer x3
-    if (mb_bcs.d_view(m,BoundaryFace::outer_x3) == BoundaryFlag::user) {
+    if (mb_bcs.view_device()(m,BoundaryFace::outer_x3) == BoundaryFlag::user) {
       Real x3v = CellCenterX((ke+k+1)-ks, indcs.nx3, x3min, x3max);
       DiffusionConsState(dv, coef, gamma, time, x1v, x2v, x3v, cons);
       u0(m,IDN,(ke+k+1),j,i) = cons[IDN];

@@ -119,18 +119,20 @@ void Viscosity::AddViscousFluxIso(const DvceArray5D<Real> &w0, const EOS_Data &e
 
     // Add [2(dVx/dx)-(2/3)dVx/dx, dVy/dx, dVz/dx]
     par_for_inner(member, is, ie+1, [&](const int i) {
-      fvx(i) = 4.0*(w0(m,IVX,k,j,i) - w0(m,IVX,k,j,i-1))/(3.0*size.d_view(m).dx1);
-      fvy(i) =     (w0(m,IVY,k,j,i) - w0(m,IVY,k,j,i-1))/size.d_view(m).dx1;
-      fvz(i) =     (w0(m,IVZ,k,j,i) - w0(m,IVZ,k,j,i-1))/size.d_view(m).dx1;
+      fvx(i) = 4.0*(w0(m,IVX,k,j,i) - w0(m,IVX,k,j,i-1))/(3.0*size.view_device()(m).dx1);
+      fvy(i) =     (w0(m,IVY,k,j,i) - w0(m,IVY,k,j,i-1))/size.view_device()(m).dx1;
+      fvz(i) =     (w0(m,IVZ,k,j,i) - w0(m,IVZ,k,j,i-1))/size.view_device()(m).dx1;
     });
 
     // In 2D/3D Add [(-2/3)dVy/dy, dVx/dy, 0]
     if (multi_d) {
       par_for_inner(member, is, ie+1, [&](const int i) {
         fvx(i) -= ((w0(m,IVY,k,j+1,i) + w0(m,IVY,k,j+1,i-1)) -
-                   (w0(m,IVY,k,j-1,i) + w0(m,IVY,k,j-1,i-1)))/(6.0*size.d_view(m).dx2);
+                   (w0(m,IVY,k,j-1,i) +
+                    w0(m,IVY,k,j-1,i-1)))/(6.0*size.view_device()(m).dx2);
         fvy(i) += ((w0(m,IVX,k,j+1,i) + w0(m,IVX,k,j+1,i-1)) -
-                   (w0(m,IVX,k,j-1,i) + w0(m,IVX,k,j-1,i-1)))/(4.0*size.d_view(m).dx2);
+                   (w0(m,IVX,k,j-1,i) +
+                    w0(m,IVX,k,j-1,i-1)))/(4.0*size.view_device()(m).dx2);
       });
     }
 
@@ -138,9 +140,11 @@ void Viscosity::AddViscousFluxIso(const DvceArray5D<Real> &w0, const EOS_Data &e
     if (three_d) {
       par_for_inner(member, is, ie+1, [&](const int i) {
         fvx(i) -= ((w0(m,IVZ,k+1,j,i) + w0(m,IVZ,k+1,j,i-1)) -
-                   (w0(m,IVZ,k-1,j,i) + w0(m,IVZ,k-1,j,i-1)))/(6.0*size.d_view(m).dx3);
+                   (w0(m,IVZ,k-1,j,i) +
+                    w0(m,IVZ,k-1,j,i-1)))/(6.0*size.view_device()(m).dx3);
         fvz(i) += ((w0(m,IVX,k+1,j,i) + w0(m,IVX,k+1,j,i-1)) -
-                   (w0(m,IVX,k-1,j,i) + w0(m,IVX,k-1,j,i-1)))/(4.0*size.d_view(m).dx3);
+                   (w0(m,IVX,k-1,j,i) +
+                    w0(m,IVX,k-1,j,i-1)))/(4.0*size.view_device()(m).dx3);
       });
     }
 
@@ -170,22 +174,24 @@ void Viscosity::AddViscousFluxIso(const DvceArray5D<Real> &w0, const EOS_Data &e
 
     // Add [(dVx/dy+dVy/dx), 2(dVy/dy)-(2/3)(dVx/dx+dVy/dy), dVz/dy]
     par_for_inner(member, is, ie, [&](const int i) {
-      fvx(i) = (w0(m,IVX,k,j,i  ) - w0(m,IVX,k,j-1,i  ))/size.d_view(m).dx2 +
+      fvx(i) = (w0(m,IVX,k,j,i  ) - w0(m,IVX,k,j-1,i  ))/size.view_device()(m).dx2 +
               ((w0(m,IVY,k,j,i+1) + w0(m,IVY,k,j-1,i+1)) -
-               (w0(m,IVY,k,j,i-1) + w0(m,IVY,k,j-1,i-1)))/(4.0*size.d_view(m).dx1);
-      fvy(i) = (w0(m,IVY,k,j,i) - w0(m,IVY,k,j-1,i))*4.0/(3.0*size.d_view(m).dx2) -
+               (w0(m,IVY,k,j,i-1) + w0(m,IVY,k,j-1,i-1)))/(4.0*size.view_device()(m).dx1);
+      fvy(i) = (w0(m,IVY,k,j,i) - w0(m,IVY,k,j-1,i))*4.0/(3.0*size.view_device()(m).dx2) -
               ((w0(m,IVX,k,j,i+1) + w0(m,IVX,k,j-1,i+1)) -
-               (w0(m,IVX,k,j,i-1) + w0(m,IVX,k,j-1,i-1)))/(6.0*size.d_view(m).dx1);
-      fvz(i) = (w0(m,IVZ,k,j,i  ) - w0(m,IVZ,k,j-1,i  ))/size.d_view(m).dx2;
+               (w0(m,IVX,k,j,i-1) + w0(m,IVX,k,j-1,i-1)))/(6.0*size.view_device()(m).dx1);
+      fvz(i) = (w0(m,IVZ,k,j,i  ) - w0(m,IVZ,k,j-1,i  ))/size.view_device()(m).dx2;
     });
 
     // In 3D Add [0, (-2/3)dVz/dz, dVy/dz]
     if (three_d) {
       par_for_inner(member, is, ie, [&](const int i) {
         fvy(i) -= ((w0(m,IVZ,k+1,j,i) + w0(m,IVZ,k+1,j-1,i)) -
-                   (w0(m,IVZ,k-1,j,i) + w0(m,IVZ,k-1,j-1,i)))/(6.0*size.d_view(m).dx3);
+                   (w0(m,IVZ,k-1,j,i) +
+                    w0(m,IVZ,k-1,j-1,i)))/(6.0*size.view_device()(m).dx3);
         fvz(i) += ((w0(m,IVY,k+1,j,i) + w0(m,IVY,k+1,j-1,i)) -
-                   (w0(m,IVY,k-1,j,i) + w0(m,IVY,k-1,j-1,i)))/(4.0*size.d_view(m).dx3);
+                   (w0(m,IVY,k-1,j,i) +
+                    w0(m,IVY,k-1,j-1,i)))/(4.0*size.view_device()(m).dx3);
       });
     }
 
@@ -215,17 +221,18 @@ void Viscosity::AddViscousFluxIso(const DvceArray5D<Real> &w0, const EOS_Data &e
 
     // Add [(dVx/dz+dVz/dx), (dVy/dz+dVz/dy), 2(dVz/dz)-(2/3)(dVx/dx+dVy/dy+dVz/dz)]
     par_for_inner(member, is, ie, [&](const int i) {
-      fvx(i) = (w0(m,IVX,k,j,i  ) - w0(m,IVX,k-1,j,i  ))/size.d_view(m).dx3 +
+      fvx(i) = (w0(m,IVX,k,j,i  ) - w0(m,IVX,k-1,j,i  ))/size.view_device()(m).dx3 +
               ((w0(m,IVZ,k,j,i+1) + w0(m,IVZ,k-1,j,i+1)) -
-               (w0(m,IVZ,k,j,i-1) + w0(m,IVZ,k-1,j,i-1)))/(4.0*size.d_view(m).dx1);
-      fvy(i) = (w0(m,IVY,k,j,i  ) - w0(m,IVY,k-1,j,i  ))/size.d_view(m).dx3 +
+               (w0(m,IVZ,k,j,i-1) + w0(m,IVZ,k-1,j,i-1)))/(4.0*size.view_device()(m).dx1);
+      fvy(i) = (w0(m,IVY,k,j,i  ) - w0(m,IVY,k-1,j,i  ))/size.view_device()(m).dx3 +
               ((w0(m,IVZ,k,j+1,i) + w0(m,IVZ,k-1,j+1,i)) -
-               (w0(m,IVZ,k,j-1,i) + w0(m,IVZ,k-1,j-1,i)))/(4.0*size.d_view(m).dx2);
-      fvz(i) = (w0(m,IVZ,k,j,i) - w0(m,IVZ,k-1,j,i))*4.0/(3.0*size.d_view(m).dx3) -
+               (w0(m,IVZ,k,j-1,i) + w0(m,IVZ,k-1,j-1,i)))/(4.0*size.view_device()(m).dx2);
+      fvz(i) = (w0(m,IVZ,k,j,i) - w0(m,IVZ,k-1,j,i))*4.0/(3.0*size.view_device()(m).dx3) -
               ((w0(m,IVX,k,j,i+1) + w0(m,IVX,k-1,j,i+1)) -
-               (w0(m,IVX,k,j,i-1) + w0(m,IVX,k-1,j,i-1)))/(6.0*size.d_view(m).dx1) -
+               (w0(m,IVX,k,j,i-1) +
+                w0(m,IVX,k-1,j,i-1)))/(6.0*size.view_device()(m).dx1) -
               ((w0(m,IVY,k,j+1,i) + w0(m,IVY,k-1,j+1,i)) -
-               (w0(m,IVY,k,j-1,i) + w0(m,IVY,k-1,j-1,i)))/(6.0*size.d_view(m).dx2);
+               (w0(m,IVY,k,j-1,i) + w0(m,IVY,k-1,j-1,i)))/(6.0*size.view_device()(m).dx2);
     });
 
     // Sum viscous fluxes into fluxes of conserved variables; including energy fluxes
@@ -264,15 +271,15 @@ void Viscosity::NewTimeStep(const DvceArray5D<Real> &w0, const EOS_Data &eos_dat
   if (nu_iso <= 0.0) return;
   auto size = pmy_pack->pmb->mb_size;
   for (int m=0; m<(pmy_pack->nmb_thispack); ++m) {
-    Real inv_dx2_sum = 1.0/SQR(size.h_view(m).dx1);
+    Real inv_dx2_sum = 1.0/SQR(size.view_host()(m).dx1);
     Real inv_dx2_max = inv_dx2_sum;
     if (pmy_pack->pmesh->multi_d) {
-      Real inv_dx2 = 1.0/SQR(size.h_view(m).dx2);
+      Real inv_dx2 = 1.0/SQR(size.view_host()(m).dx2);
       inv_dx2_sum += inv_dx2;
       inv_dx2_max = std::max(inv_dx2_max, inv_dx2);
     }
     if (pmy_pack->pmesh->three_d) {
-      Real inv_dx2 = 1.0/SQR(size.h_view(m).dx3);
+      Real inv_dx2 = 1.0/SQR(size.view_host()(m).dx3);
       inv_dx2_sum += inv_dx2;
       inv_dx2_max = std::max(inv_dx2_max, inv_dx2);
     }
