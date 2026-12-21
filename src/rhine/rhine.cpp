@@ -6,7 +6,7 @@
 //! \file rhine.cpp
 //! \brief RHINE r-process heating + composition source term coupled to the transition EOS.
 //!
-//! The composition is the transition EOS's 6 scalars (Ye, Xn, Xp, Xa, Xh, Ah).
+//! The composition is the transition EOS's 6 scalars (Ye, Xn, Xp, Xa, Xh, Yh = Xh/Ah).
 //! Where the EOS is in full NSE (transition weight w >= 1) the composition is
 //! re-synchronized with the table; elsewhere the RHINE network is evaluated and (in
 //! apply mode) back-reacts. Heating is implicit: the EOS derives E_B = m(X) from the
@@ -92,7 +92,7 @@ RHINE::RHINE(MeshBlockPack *ppack, ParameterInput *pin) :
   if (pmy_pack->pmhd->nscalars != N_RHINE_SCALARS) {
     std::cout << "### FATAL ERROR in " <<__FILE__ << " at line " << __LINE__ << std::endl
               << "RHINE needs nscalars = " << N_RHINE_SCALARS
-              << " (Ye,Xn,Xp,Xa,Xh,Ah), got " << pmy_pack->pmhd->nscalars << "!"
+              << " (Ye,Xn,Xp,Xa,Xh,Yh), got " << pmy_pack->pmhd->nscalars << "!"
               << std::endl;
     std::exit(EXIT_FAILURE);
   }
@@ -386,7 +386,7 @@ TaskStatus RHINE::NetworkStepEOS(Real dt_apply_code, Real wa, Real wr) {
     Y[SCXP] = w0(m, I_XP, k, j, i);
     Y[SCXA] = w0(m, I_XA, k, j, i);
     Y[SCXH] = w0(m, I_XH, k, j, i);
-    Y[SCAH] = w0(m, I_AH, k, j, i);
+    Y[SCYH] = w0(m, I_YH, k, j, i);
 
     // Always-on diagnostics.
     const Real w = eos.GetTransitionFactor(n_fm3, T);
@@ -415,12 +415,12 @@ TaskStatus RHINE::NetworkStepEOS(Real dt_apply_code, Real wa, Real wr) {
     Real Y_s[MAX_SPECIES];
     eos.GetSanitizedMassFractions(Y, Y_s);
     const Real ye = Y_s[SCYE];
-    const Real ah = Y_s[SCAH];
+    const Real ah = Primitive::heavy_a(Y_s[SCXH], Y_s[SCYH]);
     // Outside the network's trained domain [4,300]: floored/seeded composition.
     // if (ah < 4.0) { return; }
     Real yn = Y_s[SCXN];
     Real ya = 0.25 * Y_s[SCXA];
-    Real yh = (ah > 0.0) ? Y_s[SCXH] / ah : 0.0;
+    Real yh = (Y_s[SCXH] > 0.0) ? Y_s[SCYH] : 0.0;
     const Real s_max = 1.0 - 1e-12;
     const Real s_b   = yn + 4.0*ya + ah*yh;
     if (s_b > s_max) {
@@ -476,7 +476,7 @@ TaskStatus RHINE::NetworkStepEOS(Real dt_apply_code, Real wa, Real wr) {
       Ym[SCXP] = 1.0 - yn_ - 4.0*ya_ - ah_*yh_;
       Ym[SCXA] = 4.0*ya_;
       Ym[SCXH] = ah_*yh_;
-      Ym[SCAH] = ah_;
+      Ym[SCYH] = yh_;
       return eos.GetMassExcess(Ym);
     };
     Real ye0 = ye, yn0 = yn, ya0 = ya, yh0 = yh, ah0 = ah;
@@ -486,14 +486,15 @@ TaskStatus RHINE::NetworkStepEOS(Real dt_apply_code, Real wa, Real wr) {
       Real Y0_s[MAX_SPECIES];
       for (int l = 0; l < N_RHINE_SCALARS; ++l) { Y0[SCYE + l] = r0_(m, l, k, j, i); }
       eos.GetSanitizedMassFractions(Y0, Y0_s);
-      // Floored atmosphere at step start carries Ah=1, outside the network's [4,300]:
-      // keep the current-state reference for those cells.
-      if (Y0_s[SCAH] >= 4.0) {
+      // Step-start states without heavy nuclei (A_h = 1, the atmosphere) lie outside
+      // the network's [4,300]: keep the current-state reference for those cells.
+      const Real ah0_s = Primitive::heavy_a(Y0_s[SCXH], Y0_s[SCYH]);
+      if (ah0_s >= 4.0) {
         ye0 = Y0_s[SCYE];
-        ah0 = Y0_s[SCAH];
+        ah0 = ah0_s;
         yn0 = Y0_s[SCXN];
         ya0 = 0.25 * Y0_s[SCXA];
-        yh0 = (ah0 > 0.0) ? Y0_s[SCXH] / ah0 : 0.0;
+        yh0 = Y0_s[SCYH];
         const Real s_b0 = yn0 + 4.0*ya0 + ah0*yh0;
         if (s_b0 > s_max) {
           const Real f0 = s_max / s_b0;
@@ -572,7 +573,7 @@ TaskStatus RHINE::NetworkStepEOS(Real dt_apply_code, Real wa, Real wr) {
     u0(m, I_XA, k, j, i) += D * 4.0 * dya * dt_ap;
     u0(m, I_XH, k, j, i) += D * dxh * dt_ap;
     u0(m, I_YE, k, j, i) += D * dye * dt_ap;
-    u0(m, I_AH, k, j, i) += D * dah * dt_ap;
+    u0(m, I_YH, k, j, i) += D * dyh * dt_ap;
 
     // Neutrino energy sink (no 1/W; four-force tau projection).
     u0(m, IEN, k, j, i) += D * fnu * (dma / mb_MeV) * (dt_apply_code * alpha * time_cgs);

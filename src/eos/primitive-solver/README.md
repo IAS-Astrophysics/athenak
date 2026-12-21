@@ -3,7 +3,15 @@
 Below the hand-off density the transition EOS replaces the NSE table by the EIR
 (electrons, ions, radiation, with E_B carried by RHINE). For a smooth hand-off the EIR
 should contain the same physics as the table it joins. Terms the table lacks are switches.
-All keys go in the `<mhd>` block (`<hydro>` for pure hydro runs).
+All keys go in the `<mhd>` block.
+
+## Composition scalars
+
+`nscalars = 6`: s0..s5 = Ye, Xn, Xp, Xa, Xh and Y_h = Xh/Ah, the heavy nuclei per
+baryon. Y_h is advected instead of Ah, so mixing keeps the number-weighted Ah = Xh/Y_h
+of the heavy nuclei. Ah is derived where needed and clamped to [1, 300]. The atmosphere
+defaults are free nucleons with Ye = 0.5 and Y_h = 0. Old parfiles with
+`s5_atmosphere = 1` (Ah) fail the atmosphere check: delete that line.
 
 ## Defaults
 
@@ -15,8 +23,10 @@ All keys go in the `<mhd>` block (`<hydro>` for pure hydro runs).
 | `eir_nucleon_C`, `eir_nucleon_C_np` | `0`, `0` | nucleon mean field, energy density C (n_n^2 + n_p^2)/2 + C_np n_n n_p, so U_n = C n_n + C_np n_p and U_p = C n_p + C_np n_n [MeV fm^3] |
 | `nuclear_mass_{vol,surf,coul,sym,ssym,cdif}` | see `nuclear_mass.hpp` | heavy-nucleus mass formula of m(X) |
 
-The mass-formula defaults are a joint fit to WinNet heavy-nucleus averages (winvn masses,
-AME + FRDM) and the DD2 hand-off with the DD2 settings below. DD2, SFHo and SFHx use the
+The mass-formula defaults are an unbiased joint fit to WinNet heavy-nucleus averages
+(winvn masses, AME + FRDM) and the DD2 hand-off, made with excitation off and a
+neutron-only mean field C = -569. The n-p mean field below moves the hand-off energy by
+less than 1e-4 MeV per baryon, so the fit still holds. DD2, SFHo and SFHx use the
 same FRDM masses, so the defaults hold for all three. Do not change them per table unless
 the table uses a different mass model.
 
@@ -38,6 +48,9 @@ BLh (use the repaired export `BLh_mufix_compofix`, not the raw CompOSE #293 tabl
 
     eir_excitation = false
     eir_nucleon_C  = -680
+
+The BLh value was fitted to a neutron-only mean field. It now also acts on free protons
+(U_p = C n_p); C_np has not been fitted for BLh.
 
 SRO tables (sroeos with its NSE stage) need no overrides. The NSE stage has the winvn
 excitation, Fermi-Dirac nucleons without a mean field, and its own dU field.

@@ -285,11 +285,11 @@ void EOSCompOSE<LogPolicy>::ReadTableFromFile(std::string fname) {
     } else {
       std::cout << "CompOSE table " << fname << ": composition channels absent ("
                 << missing << "); NSE composition unavailable." << std::endl;
-      for (int v : {ECXA, ECXH, ECAN, ECZN}) {
+      for (int v : {ECXA, ECXH, ECYH, ECZN}) {
         for (size_t in=0; in<m_nn; ++in) {
           for (size_t iy=0; iy<m_ny; ++iy) {
             for (size_t it=0; it<m_nt; ++it) {
-              host_table(v,in,iy,it) = (v == ECAN) ? 1.0 : 0.0;
+              host_table(v,in,iy,it) = 0.0;
             }
           }
         }
@@ -346,13 +346,13 @@ void EOSCompOSE<LogPolicy>::ReadTableFromFile(std::string fname) {
       }
     }
 
-    if (m_has_composition) { // A[N] -> ECAN
+    if (m_has_composition) { // A[N] -> ECYH (A for now, Y_h below)
       Real * d = table["A[N]"];
       for (size_t in=0; in<m_nn; ++in) {
         for (size_t iy=0; iy<m_ny; ++iy) {
           for (size_t it=0; it<m_nt; ++it) {
             size_t iflat = it + m_nt*(iy + m_ny*in);
-            host_table(ECAN,in,iy,it) = fmax(1.0, d[iflat]);
+            host_table(ECYH,in,iy,it) = fmax(1.0, d[iflat]);
           }
         }
       }
@@ -395,13 +395,15 @@ void EOSCompOSE<LogPolicy>::ReadTableFromFile(std::string fname) {
       m_has_dU = false;
     }
 
-    if (m_has_composition) { // Y[N] with A[N] -> ECXH = A_N * Y_N
+    if (m_has_composition) { // Y[N] with A[N] -> ECXH = A_N * Y_N, ECYH = ECXH/A_N
       Real * d = table["Y[N]"];
       for (size_t in=0; in<m_nn; ++in) {
         for (size_t iy=0; iy<m_ny; ++iy) {
           for (size_t it=0; it<m_nt; ++it) {
             size_t iflat = it + m_nt*(iy + m_ny*in);
-            host_table(ECXH,in,iy,it) = clamp01(host_table(ECAN,in,iy,it)*d[iflat]);
+            const Real a = host_table(ECYH,in,iy,it);
+            host_table(ECXH,in,iy,it) = clamp01(a*d[iflat]);
+            host_table(ECYH,in,iy,it) = host_table(ECXH,in,iy,it)/a;
           }
         }
       }

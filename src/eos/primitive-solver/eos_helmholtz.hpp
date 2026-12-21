@@ -26,6 +26,7 @@
 #include "ps_types.hpp"
 #include "eos_policy_interface.hpp"
 #include "fermi_dirac.hpp"
+#include "nuclear_mass.hpp"
 #include "unit_system.hpp"
 
 namespace Primitive {
@@ -65,9 +66,9 @@ class EOSHelmholtz : public EOSPolicyInterface {
     SetNucleonMasses(mn_codata, mp_codata);
 
     min_Y[SCYE] = 0.0;  min_Y[SCXN] = 0.0;  min_Y[SCXP] = 0.0;
-    min_Y[SCXA] = 0.0;  min_Y[SCXH] = 0.0;  min_Y[SCAH] = 1.0;
+    min_Y[SCXA] = 0.0;  min_Y[SCXH] = 0.0;  min_Y[SCYH] = 0.0;
     max_Y[SCYE] = 1.0;  max_Y[SCXN] = 1.0;  max_Y[SCXP] = 1.0;
-    max_Y[SCXA] = 1.0;  max_Y[SCXH] = 1.0;  max_Y[SCAH] = 500.0;
+    max_Y[SCXA] = 1.0;  max_Y[SCXH] = 1.0;  max_Y[SCYH] = 1.0;
   }
 
   /// Reads the table file (host only). Ye range comes from the compose table.
@@ -255,8 +256,7 @@ class EOSHelmholtz : public EOSPolicyInterface {
 
  private:
   KOKKOS_INLINE_FUNCTION Real inverse_abar(const Real *Y) const {
-    Real abar = Y[SCXN] + Y[SCXP] + Y[SCXA]/4 +
-                ((Y[SCXH] > 0.0) ? Y[SCXH]/Y[SCAH] : 0.0);
+    Real abar = Y[SCXN] + Y[SCXP] + Y[SCXA]/4 + ((Y[SCXH] > 0.0) ? Y[SCYH] : 0.0);
     if (abar <= 0.0) {
       return 1.0;
     }
@@ -295,7 +295,7 @@ class EOSHelmholtz : public EOSPolicyInterface {
   };
   KOKKOS_INLINE_FUNCTION CoulombPrep coulomb_prep(Real n, const Real *Y) const {
     CoulombPrep cp;
-    cp.inv_abar = Y[SCXA]/4 + ((Y[SCXH] > 0.0) ? Y[SCXH]/Y[SCAH] : 0.0);
+    cp.inv_abar = Y[SCXA]/4 + ((Y[SCXH] > 0.0) ? Y[SCYH] : 0.0);
     if (Y[SCXN] + Y[SCXP] + cp.inv_abar <= 0.0) { cp.inv_abar = 1.0; }
     for (int i = 0; i < 2; ++i) {
       cp.y_nuc[i] = Y[SCXN + i];
@@ -307,7 +307,7 @@ class EOSHelmholtz : public EOSPolicyInterface {
       cp.ln_gamma_T[j] = 0.0;
     }
     cp.ex_a = (use_excitation && Y[SCXH] > 0.0) ? Y[SCXH]/exc_k_a : 0.0;
-    cp.ex_d = (cp.ex_a > 0.0) ? exc_d/Kokkos::sqrt(Kokkos::fmax(Y[SCAH], 1.0)) : 0.0;
+    cp.ex_d = (cp.ex_a > 0.0) ? exc_d/Kokkos::sqrt(heavy_a(Y[SCXH], Y[SCYH])) : 0.0;
     const Real nn = n*Y[SCXN], np = n*Y[SCXP];
     cp.p_int = 0.5*nucleon_C*(nn*nn + np*np) + nucleon_C_np*nn*np;
     cp.gT_ws = 0.0;
@@ -319,15 +319,25 @@ class EOSHelmholtz : public EOSPolicyInterface {
       cp.ln_gamma_T[0] = Kokkos::log(cp.gamma_T[0]);
     }
     // Heavy charge from neutrality, capped to [0, A]
-    const Real y_h = (Y[SCXH] > 0.0) ? Y[SCXH]/Y[SCAH] : 0.0;
+    const Real y_h = (Y[SCXH] > 0.0) ? Y[SCYH] : 0.0;
     const Real z_h = (y_h > 0.0) ? Kokkos::fmin(Kokkos::fmax(
-                       (Y[SCYE] - Y[SCXP] - Y[SCXA]/2)/y_h, 0.0), Y[SCAH]) : 0.0;
+                       (Y[SCYE] - Y[SCXP] - Y[SCXA]/2)/y_h, 0.0), heavy_a(Y[SCXH], y_h)) : 0.0;
     if (z_h > 0.0) {
       cp.y_ion[1] = y_h;
       cp.gamma_T[1] = esqu*Kokkos::cbrt(ne*z_h*z_h*z_h*z_h*z_h);
       cp.ln_gamma_T[1] = Kokkos::log(cp.gamma_T[1]);
     }
     cp.gT_ws = cp.y_ion[0]*cp.gamma_T[0] + cp.y_ion[1]*cp.gamma_T[1];
+    // Static lattice: P_C does not depend on T, so drop it once per (n, Y) where cold
+    // electrons cannot carry it. Every channel and temperature then agrees.
+    if (!coulomb_thermal) {
+      const Real pcoul = -ws_lattice*n*cp.gT_ws/3.0;
+      if (cp.p_int + pcoul <= 0.0 && cp.p_int + pcoul +
+          Kokkos::exp(eval_at_lnty(ECLOGP, Kokkos::log(n*Y[SCYE]), m_log_t(0))) <= 0.0) {
+        cp.y_ion[0] = cp.y_ion[1] = 0.0;
+        cp.gT_ws = 0.0;
+      }
+    }
     return cp;
   }
   //! One-component-plasma fit at gamma (lng = log gamma): u = E/(N T),
@@ -384,11 +394,11 @@ class EOSHelmholtz : public EOSPolicyInterface {
       return CoulombTerms{0.0, 0.0, 0.0};
     }
     CoulombTerms c = {0.0, 0.0, 0.0};
-    if (coulomb_thermal) {
-      c = ocp_terms(cp, T, lT);
-    } else {
+    if (!coulomb_thermal) {   // positivity is settled in coulomb_prep
       c.u = c.gdu = -ws_lattice*cp.gT_ws/T;
+      return c;
     }
+    c = ocp_terms(cp, T, lT);
     const Real pcoul = n*T*c.u/3.0;
     const Real p_ir  = asol/3.0*T*T*T*T + n*cp.inv_abar*T + p_nuc + cp.p_int;
     if (p_ir + pcoul <= 0.0) {
@@ -478,7 +488,7 @@ class EOSHelmholtz : public EOSPolicyInterface {
         Real Yn = Y[SCXN];
         Real Yp = Y[SCXP];
         Real Ya = Y[SCXA]/4;
-        Real Yh = Y[SCXH]/Y[SCAH];
+        Real Yh = (Y[SCXH] > 0.0) ? Y[SCYH] : 0.0;
         Real sa = (Ya > 0.0) ?
           Ya*(2.5 - Kokkos::log(n*Ya/g_a*Kokkos::pow(sac_const/(ma*T), 1.5))) : 0.0;
         Real sh = 0.0;
@@ -506,8 +516,7 @@ class EOSHelmholtz : public EOSPolicyInterface {
         Real etot  = eps_fac*Kokkos::exp(var) + erad + eion + ebind + eexc + eint;
         if (use_coulomb) {
           const CoulombTerms c = coulomb_terms(cp, n, T, lT, Y, nt.p);
-          Real ecoul = T*c.u/mb;
-          if (etot + ecoul > 0.0) { etot += ecoul; }
+          etot += T*c.u/mb;
         }
         return etot;
       }

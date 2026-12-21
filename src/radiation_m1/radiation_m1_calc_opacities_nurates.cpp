@@ -224,7 +224,7 @@ TaskStatus RadiationM1::CalcOpacityNurates_(Driver *pdrive, int stage) {
           }
 
           // fluid quantities. Y must carry every species the EOS indexes: the
-          // transition EOS reads Y[SCYE..SCAH], so a one-element array would
+          // transition EOS reads Y[SCYE..SCYH], so a one-element array would
           // read out of bounds. w0 is (m, var, k, j, i), so the species are not
           // contiguous and have to be gathered.
           Real nb = w0_(m, IDN, k, j, i) / mb;
@@ -460,7 +460,7 @@ TaskStatus RadiationM1::CalcOpacityNurates_(Driver *pdrive, int stage) {
 
             if (w_finite && w_max >= nurates_params_.peq_w_floor && in_nse) {
               // Every EOS call below needs the full composition (the
-              // transition EOS reads Y[SCYE..SCAH]); the solve itself only
+              // transition EOS reads Y[SCYE..SCYH]); the solve itself only
               // reads and writes the Y_e slot.
               Real Y_part[MAX_SPECIES];
               for (int s = 0; s < MAX_SPECIES; ++s) { Y_part[s] = Y[s]; }

@@ -99,7 +99,7 @@ void ShareMassFractionWeight(Real *wthe, const int imf, const int nmf) {
 //!        fluxes agree to roundoff of the mass flux.
 //!
 //! Blending two equal fluxes changes nothing, so such a weight carries no constraint.
-//! It can still come out as zero for a species sitting at its bound (X = 0, Ah = 1)
+//! It can still come out as zero for a species sitting at its bound (X = 0, Y_h = 0)
 //! and undershooting it by roundoff, and the shared mass-fraction weight would then
 //! take the whole block to first order.
 

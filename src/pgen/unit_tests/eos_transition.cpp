@@ -132,12 +132,12 @@ void PerformTransitionTests(Mesh *pmesh, ParameterInput *pin) {
       Y[SCXN] = 1.0 - Ye;
       Y[SCXP] = Ye;
       Y[SCXH] = 0.0;
-      Y[SCAH] = 1.0;
+      Y[SCYH] = 0.0;
     } else {
       Y[SCXH] = (Ye < 0.4) ? Ye/0.4 : (1.0 - Ye)/0.6;
       Y[SCXN] = (Ye < 0.4) ? 1.0 - Y[SCXH] : 0.0;
       Y[SCXP] = (Ye < 0.4) ? 0.0 : 1.0 - Y[SCXH];
-      Y[SCAH] = 100.0;
+      Y[SCYH] = Y[SCXH]/100.0;
     }
     Y[SCXA] = 0.0;
 

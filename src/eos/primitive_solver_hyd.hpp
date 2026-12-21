@@ -131,7 +131,7 @@ class PrimitiveSolverHydro {
       if (nscal > SCNVAR) {
         std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
                   << std::endl << "The transition EOS takes at most " << SCNVAR
-                  << " scalars (Ye, Xn, Xp, Xa, Xh, Ah), got nscalars = " << nscal
+                  << " scalars (Ye, Xn, Xp, Xa, Xh, Yh), got nscalars = " << nscal
                   << ". E_B is no longer a scalar." << std::endl;
         std::exit(EXIT_FAILURE);
       }
@@ -267,8 +267,6 @@ class PrimitiveSolverHydro {
           def = 1.0 - Y_atm[SCYE];
         } else if (n == SCXP) {
           def = Y_atm[SCYE];
-        } else if (n == SCAH) {
-          def = 1.0;
         }
       }
       ps.GetEOSMutable().SetSpeciesAtmosphere(pin->GetOrAddReal(
@@ -280,7 +278,9 @@ class PrimitiveSolverHydro {
         const Real tol  = 1e-5;
         const Real sumX = Y_atm[SCXN] + Y_atm[SCXP] + Y_atm[SCXA] + Y_atm[SCXH];
         const Real q_h  = Y_atm[SCYE] - Y_atm[SCXP] - 0.5*Y_atm[SCXA];
-        if (fabs(sumX - 1.0) > tol || q_h < -tol || q_h > 0.5*Y_atm[SCXH] + tol) {
+        const bool bad_yh = Y_atm[SCYH] > Y_atm[SCXH] + tol ||
+                            Y_atm[SCYH] < Y_atm[SCXH]/300.0 - tol;
+        if (fabs(sumX - 1.0) > tol || q_h < -tol || q_h > 0.5*Y_atm[SCXH] + tol || bad_yh) {
           std::cout.precision(10);
           std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
                     << std::endl << "Inconsistent atmosphere composition (" << block
@@ -288,7 +288,9 @@ class PrimitiveSolverHydro {
                     << "  Xn + Xp + Xa + Xh = " << sumX << " (must be 1)" << std::endl
                     << "  charge of heavy nuclei Ye - Xp - Xa/2 = " << q_h
                     << " (must be in [0, Xh/2] = [0, " << 0.5*Y_atm[SCXH] << "])"
-                    << std::endl;
+                    << std::endl << "  heavy nuclei per baryon Y_h = s" << SCYH << " = "
+                    << Y_atm[SCYH] << " (must be in [Xh/300, Xh] = [" << Y_atm[SCXH]/300.0
+                    << ", " << Y_atm[SCXH] << "])" << std::endl;
           std::exit(EXIT_FAILURE);
         }
       }
@@ -623,7 +625,7 @@ class PrimitiveSolverHydro {
           Real &x3max = size.d_view(m).x3max;
           Real x3v = CellCenterX(k-ks, indcs.nx3, x3min, x3max);
 
-          // mass fractions of all scalars (the transition EOS also needs Xn..Ah to
+          // mass fractions of all scalars (the transition EOS also needs Xn..Yh to
           // replay the state; unused slots print as 0)
           Real Yp[MAX_SPECIES];
           for (int n = 0; n < MAX_SPECIES; n++) {
@@ -641,7 +643,7 @@ class PrimitiveSolverHydro {
                  "    Sz  = %.17g\n"
                  "    tau = %.17g\n"
                  "    Dye = %.17g\n"
-                 "    Y   = {%.17g, %.17g, %.17g, %.17g, %.17g, %.17g, %.17g}\n"
+                 "    Y   = {%.17g, %.17g, %.17g, %.17g, %.17g, %.17g}\n"
                  "    Bx  = %.17g\n"
                  "    By  = %.17g\n"
                  "    Bz  = %.17g\n"
@@ -657,7 +659,7 @@ class PrimitiveSolverHydro {
                  x1v, x2v, x3v,
                  cons_pt_old[CDN], cons_pt_old[CSX], cons_pt_old[CSY], cons_pt_old[CSZ],
                  cons_pt_old[CTA], cons_pt_old[CYD],
-                 Yp[0], Yp[1], Yp[2], Yp[3], Yp[4], Yp[5], Yp[6],
+                 Yp[0], Yp[1], Yp[2], Yp[3], Yp[4], Yp[5],
                  b3u[IBX], b3u[IBY], b3u[IBZ], detg,
                  g3d[S11], g3d[S12], g3d[S13], g3d[S22], g3d[S23], g3d[S33],
                  adm.alpha(m, k, j, i),

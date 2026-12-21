@@ -210,9 +210,10 @@ void EOSTransition<LogPolicy>::InitializeTables(std::string fname,
 
 template<typename LogPolicy>
 void EOSTransition<LogPolicy>::SetHelmholtzExcitation(bool use, Real k_a, Real d) {
-  if (!(k_a > 0.0)) {
+  if (!(k_a > 0.0) || !(d >= 0.0)) {
     std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__ << std::endl
-              << "EOSTransition: eir_exc_k_a must be positive, got " << k_a << std::endl;
+              << "EOSTransition: need eir_exc_k_a > 0 and eir_exc_d >= 0, got " << k_a
+              << ", " << d << std::endl;
     std::exit(EXIT_FAILURE);
   }
   helmholtz_eos.SetExcitation(use);

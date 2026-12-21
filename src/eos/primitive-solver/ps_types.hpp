@@ -24,7 +24,7 @@ enum ScalarVariables {
   SCXP   = 2,  //! mass fraction of free protons
   SCXA   = 3,  //! mass fraction of alpha particles
   SCXH   = 4,  //! mass fraction of heavy nuclei
-  SCAH   = 5,  //! average atomic mass of heavy nuclei
+  SCYH   = 5,  //! heavy nuclei per baryon Y_h = X_h/A_h
   SCNVAR = 6   //! number of scalar variables
 };
 

@@ -263,7 +263,7 @@ void SetupBNS(ParameterInput *pin, Mesh* pmy_mesh_) {
       }
     }
 
-    // Transition-EOS composition seed (Xn, Xp, Xa, Xh, Ah):
+    // Transition-EOS composition seed (Xn, Xp, Xa, Xh, Yh = Xh/Ah):
     // mass fractions from the cold table as a function of rho,
     // renormalized to sum(X) = 1. Outside the stars (rho zeroed
     // above, including the BH interior for BHNS), or for tables without the
@@ -285,7 +285,7 @@ void SetupBNS(ParameterInput *pin, Mesh* pmy_mesh_) {
       host_w0(m, IYF + SCXP, k, j, i) = xp;
       host_w0(m, IYF + SCXA, k, j, i) = xa;
       host_w0(m, IYF + SCXH, k, j, i) = xh;
-      host_w0(m, IYF + SCAH, k, j, i) = ah;
+      host_w0(m, IYF + SCYH, k, j, i) = (xh > 0.0 && ah > 0.0) ? xh/ah : 0.0;
     }
 
     // Before we store the velocity, we need to make sure it's physical and

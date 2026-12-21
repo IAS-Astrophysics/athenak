@@ -388,7 +388,7 @@ void SetupTOV(ParameterInput *pin, Mesh* pmy_mesh_) {
     if (use_ye && nscal >= 1) {
       w0_(m,nvars,k,j,i) = ye;
     }
-    // Transition-EOS composition seed (Xn, Xp, Xa, Xh, Ah), as GR-Athena++: from the
+    // Transition-EOS composition seed (Xn, Xp, Xa, Xh, Yh = Xh/Ah), as GR-Athena++: from the
     // cold table as a function of rho, renormalized to sum(X) = 1. Free nucleons
     // consistent with Ye outside the star / for tables without it.
     if (nscal >= SCNVAR) {
@@ -407,7 +407,7 @@ void SetupTOV(ParameterInput *pin, Mesh* pmy_mesh_) {
       w0_(m,nvars+2,k,j,i) = xp;
       w0_(m,nvars+3,k,j,i) = xa;
       w0_(m,nvars+4,k,j,i) = xh;
-      w0_(m,nvars+5,k,j,i) = ah;
+      w0_(m,nvars+5,k,j,i) = (xh > 0.0 && ah > 0.0) ? xh/ah : 0.0;
     }
 
     // Set ADM variables

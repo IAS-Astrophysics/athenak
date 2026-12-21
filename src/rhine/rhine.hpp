@@ -24,7 +24,7 @@ class Driver;
 namespace rhine {
 
 //----------------------------------------------------------------------------------------
-//! Passive-scalar layout: matches the transition EOS composition Y[SCYE..SCAH],
+//! Passive-scalar layout: matches the transition EOS composition Y[SCYE..SCYH],
 //! offset by IYF into the MHD conserved/primitive arrays (r_0..r_5).
 enum RhineScalar {
   I_YE = IYF,       // electron fraction              (SCYE)
@@ -32,7 +32,7 @@ enum RhineScalar {
   I_XP = IYF + 2,   // free-proton mass fraction       (SCXP)
   I_XA = IYF + 3,   // alpha-particle mass fraction    (SCXA)
   I_XH = IYF + 4,   // heavy-nucleus mass fraction      (SCXH)
-  I_AH = IYF + 5    // average heavy mass number        (SCAH)
+  I_YH = IYF + 5    // heavy nuclei per baryon X_h/A_h  (SCYH)
 };
 
 //----------------------------------------------------------------------------------------
