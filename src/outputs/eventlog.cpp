@@ -81,10 +81,10 @@ void EventLogOutput::LoadOutputData(Mesh *pm) {
 //! \brief writes event counter data to log file
 
 void EventLogOutput::WriteOutputFile(Mesh *pm, ParameterInput *pin) {
-  if (header_written && no_output) return;
-
-  // only the master rank writes the file
-  if (global_variable::my_rank == 0) {
+  // only the master rank writes the file, and only if there is data. Every rank must
+  // still reset the counters and advance last_time below, otherwise ranks disagree on
+  // when the next output (and its MPI_Allreduce) is due and the run deadlocks.
+  if (global_variable::my_rank == 0 && !(header_written && no_output)) {
     // create filename: "file_basename" + ".log"
     // There is no file number or id in event log output filenames.
     std::string fname;
