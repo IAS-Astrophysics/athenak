@@ -67,15 +67,16 @@ MeV per baryon, with the settings above. Negative H cools matter crossing the ha
 |---|---|---|---|---|
 | DD2, SFHo | -0.008 | -0.017 | -0.028 | -0.035 |
 | BLh | -0.022 | -0.043 | -0.031 | -0.008 |
-| SRO | -0.012 | -0.024 | -0.036 | -0.040 |
+| SRO | -0.008 | -0.017 | -0.027 | -0.041 |
 
 What is left is shell structure that the smooth mass formula cannot follow (the dip near
 Ye 0.35), plus one property per table that no setting removes.
 
 - BLh below 0.05 fm^-3 is HS(TM1), whose nuclei have Geng et al. RMF masses. Its
   neutron-rich nuclei are about 0.05 MeV per nucleon more bound than FRDM.
-- The SRO NSE species list stops early on the neutron-rich side (Kr up to A = 108,
-  Se up to 103), so at Ye 0.1-0.3 it cannot form the N = 82 nuclei of the other tables.
+- SRO tables built before 2026-12-21 have an NSE species list that stops early on the
+  neutron-rich side (Kr up to A = 108). Their hand-off is 0.003-0.009 MeV per baryon
+  more negative at Ye 0.1-0.3. The SRO row above is for the rebuilt tables (7851 nuclides).
 
 ## Table conversion notes
 
@@ -90,8 +91,9 @@ Ye 0.35), plus one property per table that no setting removes.
   and with the chemical potentials below 0.102 MeV rebuilt from the free energy.
 - The CompOSE HS(DD2) micro file leaves the Coulomb term out of U_p wherever the free
   proton fraction is below about 1e-12. The DD2 chemical potentials contain it.
-- SRO tables built before the NSE Coulomb fix miss the same term in mu_p and dU in the
-  NSE region (n_b below about 1e-3 fm^-3).
+- SRO tables built before the NSE Coulomb fix (2026-12-21) miss the same term in mu_p and
+  dU in the NSE region (n_b below about 1e-3 fm^-3). In the rebuilt tables the EIR dU
+  matches the table dU to 0.016 MeV up to the hand-off.
 
 ## Neutrino rates
 
