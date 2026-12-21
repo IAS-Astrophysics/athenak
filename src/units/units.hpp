@@ -32,6 +32,7 @@ class Units {
   static constexpr Real g_cgs = 1.0;                            // g
   static constexpr Real msun_cgs = 1.98841586e+33;              // g
   static constexpr Real atomic_mass_unit_cgs = 1.660538921e-24; // g
+  static constexpr Real hydrogen_mass_cgs = 1.6735575e-24;      // g
   static constexpr Real s_cgs = 1.0;                            // s
   static constexpr Real yr_cgs = 3.15576e+7;                    // s
   static constexpr Real myr_cgs = 3.15576e+13;                  // s

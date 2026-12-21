@@ -10,10 +10,16 @@
 
 #include "srcterms.hpp"
 
+#include <float.h>
+
+#include <algorithm>
+#include <cmath>
 #include <iostream>
+#include <limits>
 #include <string> // string
 
 #include "athena.hpp"
+#include "globals.hpp"
 #include "coordinates/cartesian_ks.hpp"
 #include "coordinates/cell_locations.hpp"
 #include "eos/eos.hpp"
@@ -42,6 +48,21 @@ SourceTerms::SourceTerms(std::string block, MeshBlockPack *pp, ParameterInput *p
   rel_cooling = pin->GetOrAddBoolean(block, "rel_cooling", false);
   rad_beam = pin->GetOrAddBoolean(block, "rad_beam", false);
   self_gravity = pin->GetOrAddBoolean(block, "self_gravity", false);
+  ism_cool_nh = true;
+  ism_xh = 0.7;
+  // defaults for sub-cycled cooling (only read from input when ism_cooling = true)
+  ism_cooling_subcycle = false;
+  cool_nsub_max = 1;
+  cool_cfl = 1.0;
+  last_nsub = 1;
+  cool_de_max = 0.3;
+  cool_nsplit_max = 200;
+  cool_table = false;
+  cool_tab_logt0 = 0.0f;
+  cool_tab_dinv = 1.0f;
+  cool_tab_n = 0;
+  tcool_min_post = static_cast<Real>(std::numeric_limits<float>::max());
+  have_tcool_min_post = false;
 
   // (1) read data for (constant) gravitational acceleration
   if (const_accel) {
@@ -57,6 +78,90 @@ SourceTerms::SourceTerms(std::string block, MeshBlockPack *pp, ParameterInput *p
   // (2) Optically thin ISM cooling
   if (ism_cooling) {
     hrate = pin->GetReal(block, "hrate");
+    // Density normalisation of the cooling rate. ISMCoolFn() returns the SPEX
+    // Lambda_hd of Schure et al. (2009) above 10^4.2 K and the Koyama & Inutsuka (2002)
+    // fit below, both normalised to n_H^2 (and the Koyama & Inutsuka heating rate is per
+    // H nucleus). The default "nH" therefore uses n_H = X_H rho/m_H. "n" restores the
+    // previous behaviour, n = rho/(mu m_u), which overestimates cooling by
+    // (1/(X_H mu))^2 (~5.7 for X_H = 0.7, mu = 0.6) and heating by 1/(X_H mu).
+    std::string norm = pin->GetOrAddString(block, "cool_density_norm", "nH");
+    if (norm.compare("nH") == 0) {
+      ism_cool_nh = true;
+    } else if (norm.compare("n") == 0) {
+      ism_cool_nh = false;
+    } else {
+      std::cout << "### FATAL ERROR in "<< __FILE__ <<" at line " << __LINE__ << std::endl
+                << "cool_density_norm = '" << norm << "' unknown (use 'nH' or 'n')"
+                << std::endl;
+      std::exit(EXIT_FAILURE);
+    }
+    ism_xh = pin->GetOrAddReal(block, "cool_xh", 0.7);
+    if (ism_xh <= 0.0 || ism_xh > 1.0) {
+      std::cout << "### FATAL ERROR in "<< __FILE__ <<" at line " << __LINE__ << std::endl
+                << "cool_xh must be in (0, 1]" << std::endl;
+      std::exit(EXIT_FAILURE);
+    }
+
+    // Optional operator-split, sub-cycled cooling (see SubcycleISMCooling())
+    ism_cooling_subcycle = pin->GetOrAddBoolean(block, "cooling_subcycle", false);
+    if (ism_cooling_subcycle) {
+      cool_nsub_max   = pin->GetOrAddInteger(block, "cool_nsub_max", 100);
+      cool_cfl        = pin->GetOrAddReal(block, "cool_cfl", 0.5);
+      cool_de_max     = pin->GetOrAddReal(block, "cool_de_max", 0.3);
+      cool_nsplit_max = pin->GetOrAddInteger(block, "cool_nsplit_max", 200);
+      if (cool_nsub_max < 1 || cool_cfl <= 0.0) {
+        std::cout << "### FATAL ERROR in "<< __FILE__ <<" at line " << __LINE__
+                  << std::endl << "cool_nsub_max must be >= 1 and cool_cfl > 0"
+                  << std::endl;
+        std::exit(EXIT_FAILURE);
+      }
+      if (cool_de_max <= 0.0 || cool_nsplit_max < 1) {
+        std::cout << "### FATAL ERROR in "<< __FILE__ <<" at line " << __LINE__
+                  << std::endl << "cool_de_max must be > 0 and cool_nsplit_max >= 1"
+                  << std::endl;
+        std::exit(EXIT_FAILURE);
+      }
+      if (global_variable::my_rank == 0) {
+        std::cout << "ISM cooling: operator-split sub-cycling, cool_nsub_max="
+                  << cool_nsub_max << " cool_cfl=" << cool_cfl << " cool_de_max="
+                  << cool_de_max << " cool_nsplit_max=" << cool_nsplit_max << std::endl;
+      }
+
+      // Lambda(T) tabulated in float on a uniform grid in log10 T from 10 K to 10^9 K
+      // (end values outside). On GPUs with slow FP64 this replaces the double-precision
+      // log10/pow/exp of ISMCoolFn() by one log10f and two cached loads.
+      cool_table = pin->GetOrAddBoolean(block, "cool_table", true);
+      if (cool_table) {
+        const double lt0 = 1.0, lt1 = 9.0, dlt = 0.002;
+        cool_tab_n     = static_cast<int>(std::lround((lt1 - lt0)/dlt)) + 1;
+        cool_tab_logt0 = static_cast<float>(lt0);
+        cool_tab_dinv  = static_cast<float>(1.0/dlt);
+        cool_tab = DvceArray1D<float>("cool_tab", cool_tab_n);
+        auto htab = Kokkos::create_mirror_view(cool_tab);
+        for (int n = 0; n < cool_tab_n; ++n) {
+          htab(n) = static_cast<float>(ISMCoolFn(std::pow(10.0, lt0 + n*dlt)));
+        }
+        Kokkos::deep_copy(cool_tab, htab);
+        // report interpolation accuracy at interval midpoints, skipping the intervals
+        // that straddle the (discontinuous) branch boundaries of ISMCoolFn at 4.2, 8.15
+        double maxerr = 0.0;
+        for (int n = 0; n < cool_tab_n - 1; ++n) {
+          double a = lt0 + n*dlt, b = a + dlt;
+          const double tol = 1.0e-9;
+          if ((a <= 4.2 + tol && b >= 4.2 - tol) ||
+              (a <= 8.15 + tol && b >= 8.15 - tol)) continue;
+          double exact = ISMCoolFn(std::pow(10.0, a + 0.5*dlt));
+          double interp = 0.5*(static_cast<double>(htab(n)) +
+                               static_cast<double>(htab(n+1)));
+          if (exact > 0.0) maxerr = std::max(maxerr, std::fabs(interp/exact - 1.0));
+        }
+        if (global_variable::my_rank == 0) {
+          std::cout << "ISM cooling: tabulated Lambda(T), " << cool_tab_n
+                    << " entries, max rel. interpolation error = " << maxerr
+                    << std::endl;
+        }
+      }
+    }
   }
 
   // (3) optically thin relativistic cooling
@@ -94,7 +199,9 @@ void SourceTerms::ApplySrcTerms(const DvceArray5D<Real> &w0, const EOS_Data &eos
                                 const Real bdt, DvceArray5D<Real> &u0) {
   // NOTE source terms must be computed using primitive (w0) and NOT conserved (u0) vars
   if (const_accel) ConstantAccel(w0, eos_data,  bdt, u0);
-  if (ism_cooling) ISMCooling(w0, eos_data, bdt, u0);
+  // with sub-cycling, cooling is NOT applied in the RK stages; the Driver applies it
+  // once per cycle after the RK stages (see SubcycleISMCooling())
+  if (ism_cooling && !ism_cooling_subcycle) ISMCooling(w0, eos_data, bdt, u0);
   if (rel_cooling) RelCooling(w0, eos_data, bdt, u0);
   if (self_gravity) SelfGravity(w0, eos_data, bdt, u0);
   return;
@@ -147,8 +254,7 @@ void SourceTerms::ISMCooling(const DvceArray5D<Real> &w0, const EOS_Data &eos_da
   Real gm1 = gamma - 1.0;
   Real heating_rate = hrate;
   Real temp_unit = pmy_pack->punit->temperature_cgs();
-  Real n_unit = pmy_pack->punit->density_cgs()/pmy_pack->punit->mu()
-                /pmy_pack->punit->atomic_mass_unit_cgs;
+  Real n_unit = ISMNumberDensityUnit();
   Real cooling_unit = pmy_pack->punit->pressure_cgs()/pmy_pack->punit->time_cgs()
                       /n_unit/n_unit;
   Real heating_unit = pmy_pack->punit->pressure_cgs()/pmy_pack->punit->time_cgs()/n_unit;
@@ -165,6 +271,43 @@ void SourceTerms::ISMCooling(const DvceArray5D<Real> &w0, const EOS_Data &eos_da
   });
 
   return;
+}
+
+//----------------------------------------------------------------------------------------
+//! \fn Real SourceTerms::ISMNumberDensityUnit()
+//! \brief Number density [cm^-3] per code unit of density used to normalise the ISM
+//! cooling and heating rates: n_H = X_H rho/m_H (cool_density_norm = nH, default) or
+//! n = rho/(mu m_u) (cool_density_norm = n, legacy).
+
+Real SourceTerms::ISMNumberDensityUnit() const {
+  const units::Units *pu = pmy_pack->punit;
+  if (ism_cool_nh) {
+    return ism_xh*pu->density_cgs()/pu->hydrogen_mass_cgs;
+  }
+  return pu->density_cgs()/pu->mu()/pu->atomic_mass_unit_cgs;
+}
+
+//----------------------------------------------------------------------------------------
+//! \fn ISMCoolRate SourceTerms::MakeISMCoolRate()
+//! \brief Packs the units, heating rate and (optional) Lambda(T) table into a
+//! device-copyable functor for the sub-cycled cooling kernels. Same units as
+//! ISMCooling(); computed in double since P_unit/t_unit/n_unit^2 can leave float range.
+
+ISMCoolRate SourceTerms::MakeISMCoolRate() const {
+  const units::Units *pu = pmy_pack->punit;
+  const double nd = static_cast<double>(ISMNumberDensityUnit());
+  const double pt = static_cast<double>(pu->pressure_cgs())/
+                    static_cast<double>(pu->time_cgs());
+  ISMCoolRate c;
+  c.temp_unit    = pu->temperature_cgs();
+  c.cooling_unit = static_cast<Real>(pt/nd/nd);
+  c.heat         = static_cast<Real>(static_cast<double>(hrate)/(pt/nd));
+  c.use_tab = cool_table;
+  c.tab  = cool_tab;
+  c.lt0  = cool_tab_logt0;
+  c.dinv = cool_tab_dinv;
+  c.ntab = cool_tab_n;
+  return c;
 }
 
 //----------------------------------------------------------------------------------------
@@ -398,6 +541,170 @@ void SourceTerms::BeamSource(DvceArray5D<Real> &i0, const Real bdt) {
       }
     }
   });
+
+  return;
+}
+
+//----------------------------------------------------------------------------------------
+//! \fn Real SourceTerms::MinCoolingTime()
+//! \brief Rank-local minimum of t_cool = e_int/|n^2 Lambda(T) - n Gamma| over active
+//! cells. Cells at (or within 1% of) the energy floor max(pfloor, rho*tfloor)/(gamma-1)
+//! are excluded: they are clamped by the floor and cannot cool further, so they must not
+//! drive the number of sub-steps. Testing only P/rho against tfloor is not enough: when
+//! pfloor dominates, a floored cell has t_cool ~ pfloor/(rho^2 Lambda) and would
+//! collapse the dt cap. Returns FLT_MAX if no cell contributes. The caller performs any
+//! MPI reduction.
+
+Real SourceTerms::MinCoolingTime(const DvceArray5D<Real> &w0, const EOS_Data &eos_data) {
+  auto &indcs = pmy_pack->pmesh->mb_indcs;
+  int is = indcs.is, nx1 = indcs.nx1;
+  int js = indcs.js, nx2 = indcs.nx2;
+  int ks = indcs.ks, nx3 = indcs.nx3;
+  const int nmkji = (pmy_pack->nmb_thispack)*nx3*nx2*nx1;
+  const int nkji  = nx3*nx2*nx1;
+  const int nji   = nx2*nx1;
+
+  Real gm1    = eos_data.gamma - 1.0;
+  Real pfloor = eos_data.pfloor;
+  Real tfloor = eos_data.tfloor;     // floor on P/rho, code units
+  const ISMCoolRate rate = MakeISMCoolRate();
+
+  Real tmin = static_cast<Real>(std::numeric_limits<float>::max());
+  Kokkos::parallel_reduce("srcterms_min_tcool",
+                          Kokkos::RangePolicy<>(DevExeSpace(), 0, nmkji),
+  KOKKOS_LAMBDA(const int &idx, Real &min_t) {
+    int m = (idx)/nkji;
+    int k = (idx - m*nkji)/nji;
+    int j = (idx - m*nkji - k*nji)/nx1;
+    int i = (idx - m*nkji - k*nji - j*nx1) + is;
+    k += ks;
+    j += js;
+
+    Real rho  = w0(m,IDN,k,j,i);
+    Real eint = w0(m,IEN,k,j,i);
+    Real efl  = fmax(pfloor, rho*tfloor)/gm1;    // same floors as ConsToPrim
+    if (eint > 1.01*efl) {
+      const Real net = FLT_MIN + fabs(rate(rho, gm1*eint/rho));
+      min_t = fmin(eint/net, min_t);
+    }
+  }, Kokkos::Min<Real>(tmin));
+
+  return tmin;
+}
+
+//----------------------------------------------------------------------------------------
+//! \fn void SourceTerms::SubcycleISMCooling()
+//! \brief Operator-split explicit ISM cooling over the full hydro step dt.
+//!
+//! (1) t_min = global minimum cooling time of the post-hydro state (one MPI_Allreduce)
+//! (2) n_sub = min(ceil(dt/(cool_cfl*t_min)), cool_nsub_max), identical on every rank
+//! (3) one kernel: every cell performs exactly n_sub explicit sub-steps of dt/n_sub.
+//!     The loop count is uniform, so there is little warp divergence, and e_int stays
+//!     in a register (one global read + one write per cell regardless of n_sub).
+//!     Within a sub-step a cell whose energy would change by more than a fraction
+//!     cool_de_max splits the sub-step into smaller pieces (at most cool_nsplit_max),
+//!     so cells that run away within one hydro step (t_cool drops by orders of magnitude
+//!     through the 10^5 K peak) stay accurate. A piece that crosses the heating/cooling
+//!     equilibrium is cut back to the linearly interpolated root, so cells relax onto
+//!     equilibrium instead of oscillating about it.
+//!
+//! The kernel runs over active AND ghost cells. After the final ConToPrim of the RK
+//! step, ghost cells hold copies of neighbouring active cells; since n_sub and dt_sub
+//! are global, cooling a ghost reproduces the neighbour's result, so no extra boundary
+//! exchange is needed before the next cycle (exact on uniform grids; approximate at
+//! fine/coarse boundaries with mesh refinement).
+//!
+//! Must be called when u0 and w0 are consistent (after the RK stages). Both are updated:
+//! only the internal energy changes, so w0(IEN) = e_new and u0(IEN) += (e_new - e_old).
+
+void SourceTerms::SubcycleISMCooling(DvceArray5D<Real> &w0, DvceArray5D<Real> &u0,
+                                     const EOS_Data &eos_data, const Real dt) {
+  auto &indcs = pmy_pack->pmesh->mb_indcs;
+  int n1m1 = indcs.nx1 + 2*(indcs.ng) - 1;
+  int n2m1 = (indcs.nx2 > 1)? (indcs.nx2 + 2*(indcs.ng) - 1) : 0;
+  int n3m1 = (indcs.nx3 > 1)? (indcs.nx3 + 2*(indcs.ng) - 1) : 0;
+  int nmb1 = pmy_pack->nmb_thispack - 1;
+
+  // (1) global minimum cooling time
+  Real tmin = MinCoolingTime(w0, eos_data);
+#if MPI_PARALLEL_ENABLED
+  MPI_Allreduce(MPI_IN_PLACE, &tmin, 1, MPI_ATHENA_REAL, MPI_MIN, MPI_COMM_WORLD);
+#endif
+
+  // (2) number of sub-steps, same for every cell
+  int nsub = 1;
+  if (tmin < static_cast<Real>(std::numeric_limits<float>::max())) {
+    Real ratio = dt/(cool_cfl*tmin);
+    // guard the floating point -> int conversion against overflow before clamping
+    nsub = (ratio >= static_cast<Real>(cool_nsub_max)) ? cool_nsub_max :
+           static_cast<int>(std::ceil(ratio));
+  }
+  nsub = std::max(1, std::min(nsub, cool_nsub_max));
+  last_nsub = nsub;
+  const Real dts = dt/static_cast<Real>(nsub);
+
+  // (3) constants captured by value in the kernel
+  Real gm1    = eos_data.gamma - 1.0;
+  Real pfloor = eos_data.pfloor;
+  Real tfloor = eos_data.tfloor;
+  const ISMCoolRate rate = MakeISMCoolRate();
+  const Real demax = cool_de_max;
+  const int nsplit = cool_nsplit_max;
+
+  // flattened loop over ALL cells (active + ghost), fused with the reduction that gives
+  // the post-cooling t_cool,min for the next timestep (saves a separate pass)
+  const int nc1 = n1m1 + 1, nc2 = n2m1 + 1, nc3 = n3m1 + 1;
+  const int nji = nc2*nc1, nkji = nc3*nji, nmkji = (nmb1 + 1)*nkji;
+  Real tpost = static_cast<Real>(std::numeric_limits<float>::max());
+
+  Kokkos::parallel_reduce("srcterms_cool_subcycle",
+                          Kokkos::RangePolicy<>(DevExeSpace(), 0, nmkji),
+  KOKKOS_LAMBDA(const int &idx, Real &min_t) {
+    int m = idx/nkji;
+    int k = (idx - m*nkji)/nji;
+    int j = (idx - m*nkji - k*nji)/nc1;
+    int i = (idx - m*nkji - k*nji - j*nc1);
+
+    Real rho = w0(m,IDN,k,j,i);
+    Real e0  = w0(m,IEN,k,j,i);                 // internal energy density (post C2P)
+    Real efl = fmax(pfloor, rho*tfloor)/gm1;    // same floors as ConsToPrim
+    Real e   = e0;
+
+    // explicit sub-steps; the rate at the end of a piece is reused at the start of the
+    // next (one evaluation per piece)
+    Real net = rate(rho, gm1*e/rho);
+    for (int s = 0; s < nsub; ++s) {
+      Real trem = dts;
+      for (int p = 0; p < nsplit && trem > 0.0; ++p) {
+        if (net > 0.0 && e <= efl) {   // floored, cannot cool further
+          trem = 0.0;
+          break;
+        }
+        Real h = trem;
+        if (h*fabs(net) > demax*e && p < nsplit - 1) h = demax*e/fabs(net);
+        Real e1   = fmax(e - h*net, efl);
+        Real net1 = rate(rho, gm1*e1/rho);
+        if (net*net1 < 0.0) {                    // crossed equilibrium: cut to the root
+          e1   = e + (e1 - e)*net/(net - net1);
+          net1 = rate(rho, gm1*e1/rho);
+        }
+        e = e1;
+        net = net1;
+        trem -= h;
+      }
+    }
+
+    w0(m,IEN,k,j,i)  = e;             // primitives stay consistent, no extra C2P needed
+    u0(m,IEN,k,j,i) += (e - e0);      // total energy changes by the same amount
+
+    // post-cooling cooling time of this cell (same definition as MinCoolingTime)
+    if (e > 1.01*efl) {
+      min_t = fmin(e/(FLT_MIN + fabs(net)), min_t);
+    }
+  }, Kokkos::Min<Real>(tpost));
+
+  tcool_min_post = tpost;              // rank-local; Mesh::NewTimeStep reduces over ranks
+  have_tcool_min_post = true;
 
   return;
 }

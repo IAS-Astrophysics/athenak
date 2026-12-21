@@ -8,12 +8,16 @@
 //! \file ismcooling.hpp
 //! \brief function to implement ISM cooling
 
+#include <cfloat>
+
 // Athena++ headers
 #include "athena.hpp"
 
 //----------------------------------------------------------------------------------------
 //! \fn Real ISMCoolFn()
 //! \brief SPEX cooling curve, taken from Table 2 of Schure et al, A&A 508, 751 (2009)
+//! Returns Lambda(T) [erg cm^3 s^-1] normalised to n_H^2 (Lambda_hd of Schure et al.),
+//! i.e. the energy loss rate per volume is n_H^2 Lambda(T).
 
 KOKKOS_INLINE_FUNCTION
 Real ISMCoolFn(Real temp) {
@@ -55,4 +59,46 @@ Real ISMCoolFn(Real temp) {
   Real logcool = (lhd[ipps+1]*dx - lhd[ipps]*(dx - 0.04))*25.0;
   return pow(10.0,logcool);
 }
+
+//----------------------------------------------------------------------------------------
+//! \fn Real ISMCoolLambda()
+//! \brief Lambda(T) [erg cm^3/s] from a float table uniform in log10 T (linear
+//! interpolation, end values outside the range) built by SourceTerms when cool_table =
+//! true, or from the analytic ISMCoolFn() otherwise.
+
+KOKKOS_INLINE_FUNCTION
+Real ISMCoolLambda(const Real temp, const bool use_tab, const DvceArray1D<float> &tab,
+                   const float lt0, const float dinv, const int ntab) {
+  if (!use_tab) return ISMCoolFn(temp);
+  float x = (log10f(static_cast<float>(temp)) - lt0)*dinv;
+  x = fminf(fmaxf(x, 0.0f), static_cast<float>(ntab - 1) - 1.0e-3f);
+  int   i0 = static_cast<int>(x);
+  float f  = x - static_cast<float>(i0);
+  return static_cast<Real>(tab(i0) + f*(tab(i0+1) - tab(i0)));
+}
+
+//----------------------------------------------------------------------------------------
+//! \struct ISMCoolRate
+//! \brief Device-copyable net ISM cooling rate used by the sub-cycled cooling kernels.
+//! operator()(rho, P/rho) returns the net energy loss rate per volume in code units,
+//! rho*(rho*Lambda(T)/cooling_unit - heat): > 0 cooling, < 0 heating. Built by
+//! SourceTerms::MakeISMCoolRate(), with the same units as SourceTerms::ISMCooling().
+
+struct ISMCoolRate {
+  Real temp_unit = 1.0;      // T [K] = temp_unit * P/rho
+  Real cooling_unit = 1.0;   // Lambda_cgs/cooling_unit = Lambda in code units per rho^2
+  Real heat = 0.0;           // hrate in code units per rho
+  bool use_tab = false;
+  DvceArray1D<float> tab;
+  float lt0 = 0.0f, dinv = 1.0f;
+  int ntab = 0;
+
+  KOKKOS_INLINE_FUNCTION
+  Real operator()(const Real rho, const Real por) const {
+    const Real lam = ISMCoolLambda(temp_unit*por, use_tab, tab, lt0, dinv, ntab)
+                     /cooling_unit;
+    return rho*(rho*lam - heat);
+  }
+};
+
 #endif // SRCTERMS_ISMCOOLING_HPP_

@@ -1,0 +1,89 @@
+# AthenaXXX input file for a single-zone test of the ISM cooling source term
+# A uniform, static medium cools without heating. In the regime T > 10^8.15 K
+# ISMCoolFn() is the power law Lambda = 10^-26.065 T^0.45 erg cm^3/s, so with a loss rate
+# n_H^2 Lambda(T) the temperature obeys T^0.55(t) = T0^0.55 - 0.55 n_H^2 C t/(1.5 n k_B),
+# which tst/test_suite/srcterms/test_ism_cooling_cpu.py compares against.
+# Units: length = 1 kpc, time = 1 Myr, density = 1 atomic mass unit per cm^3, mu = 0.6.
+# n_H = 1 cm^-3 for X_H = 0.7: rho = n_H m_H/(X_H m_u) = 1.43977; T0 = 1e9 K.
+
+<comment>
+problem   = single-zone ISM cooling test
+
+<job>
+basename  = ism_cooling   # problem ID: basename of output filenames
+
+<mesh>
+nghost    = 2         # Number of ghost cells
+nx1       = 8         # Number of zones in X1-direction
+x1min     = -50.0     # minimum value of X1
+x1max     = 50.0      # maximum value of X1
+ix1_bc    = periodic  # Inner-X1 boundary condition flag
+ox1_bc    = periodic  # Outer-X1 boundary condition flag
+
+nx2       = 1         # Number of zones in X2-direction
+x2min     = -0.5      # minimum value of X2
+x2max     = 0.5       # maximum value of X2
+ix2_bc    = periodic  # Inner-X2 boundary condition flag
+ox2_bc    = periodic  # Outer-X2 boundary condition flag
+
+nx3       = 1         # Number of zones in X3-direction
+x3min     = -0.5      # minimum value of X3
+x3max     = 0.5       # maximum value of X3
+ix3_bc    = periodic  # Inner-X3 boundary condition flag
+ox3_bc    = periodic  # Outer-X3 boundary condition flag
+
+<meshblock>
+nx1       = 8         # Number of cells in each MeshBlock, X1-dir
+nx2       = 1         # Number of cells in each MeshBlock, X2-dir
+nx3       = 1         # Number of cells in each MeshBlock, X3-dir
+
+<time>
+evolution  = dynamic   # dynamic/kinematic/static
+integrator = rk2       # time integration algorithm
+cfl_number = 0.3       # The Courant, Friedrichs, & Lewy (CFL) Number
+nlim       = -1        # cycle limit
+tlim       = 100.0     # time limit [Myr]
+ndiag      = 100       # cycles between diagostic output
+
+<units>
+length_cgs = 3.0856775809623245e+21  # 1 kpc
+time_cgs   = 3.15576e+13             # 1 Myr
+mass_cgs   = 4.87866159734061e+40  # m_u kpc^3, so density unit = m_u/cm^3
+mu         = 0.6                     # mean molecular weight
+
+<hydro>
+eos         = ideal    # EOS type
+reconstruct = plm      # spatial reconstruction method
+rsolver     = hllc     # Riemann-solver to be used
+gamma       = 1.6666666666666667  # gamma = C_p/C_v
+
+<hydro_srcterms>
+ism_cooling       = true   # optically thin ISM cooling
+hrate             = 0.0    # no heating
+cool_density_norm = nH     # n_H^2 Lambda(T) (default)
+cool_xh           = 0.7    # hydrogen mass fraction
+cooling_subcycle  = false  # operator-split, sub-cycled cooling after the RK stages
+cool_nsub_max     = 100    # max cooling sub-steps per hydro step (subcycle only)
+cool_cfl          = 0.5    # dt_sub <= cool_cfl*t_cool,min (subcycle only)
+cool_table        = true   # tabulated Lambda(T) (subcycle only)
+
+<problem>
+pgen_name = shock_tube  # uniform state: identical left and right states
+shock_dir  = 1          # Shock Direction -- (1,2,3) = (x1,x2,x3)
+xshock     = 0.0        # position of initial interface
+
+dl = 1.4397713888763641   # density
+pl = 20.868118436786013   # pressure (T = 1e9 K)
+ul = 0.0                  # X-velocity
+vl = 0.0                  # Y-velocity
+wl = 0.0                  # Z-velocity
+
+dr = 1.4397713888763641   # density
+pr = 20.868118436786013   # pressure (T = 1e9 K)
+ur = 0.0                  # X-velocity
+vr = 0.0                  # Y-velocity
+wr = 0.0                  # Z-velocity
+
+<output1>
+file_type   = hst       # History data dump
+dt          = 1.0       # time increment between outputs
