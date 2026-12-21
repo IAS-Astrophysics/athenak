@@ -166,12 +166,28 @@ class PrimitiveSolverHydro {
             pin->GetOrAddReal(block, "helm_T_ramp_dec", 0.5));
       }
 
-      // Ion Coulomb (OCP) correction of the Helmholtz branch.
+      // Ion Coulomb correction of the Helmholtz branch: OCP fit (thermal) or the static
+      // Wigner-Seitz lattice term.
       ps.GetEOSMutable().SetHelmholtzCoulomb(
-          pin->GetOrAddBoolean(block, "helm_coulomb", true));
+          pin->GetOrAddBoolean(block, "helm_coulomb", true),
+          pin->GetOrAddBoolean(block, "eir_coulomb_thermal", false));
       // Heavy-nucleus excitation energy of the Helmholtz branch.
       ps.GetEOSMutable().SetHelmholtzExcitation(
-          pin->GetOrAddBoolean(block, "eir_excitation", true));
+          pin->GetOrAddBoolean(block, "eir_excitation", true),
+          pin->GetOrAddReal(block, "eir_exc_k_a", 5.7),
+          pin->GetOrAddReal(block, "eir_exc_d", 11.9));
+      // Free-neutron mean field C n_n^2/2 of the Helmholtz branch [MeV fm^3].
+      ps.GetEOSMutable().SetHelmholtzNucleonC(
+          pin->GetOrAddReal(block, "eir_nucleon_C", 0.0));
+      // Heavy-nucleus liquid-drop coefficients of the mass excess m(X) [MeV].
+      Primitive::NuclearMass nm;
+      nm.vol  = pin->GetOrAddReal(block, "nuclear_mass_vol", nm.vol);
+      nm.surf = pin->GetOrAddReal(block, "nuclear_mass_surf", nm.surf);
+      nm.coul = pin->GetOrAddReal(block, "nuclear_mass_coul", nm.coul);
+      nm.sym  = pin->GetOrAddReal(block, "nuclear_mass_sym", nm.sym);
+      nm.ssym = pin->GetOrAddReal(block, "nuclear_mass_ssym", nm.ssym);
+      nm.cdif = pin->GetOrAddReal(block, "nuclear_mass_cdif", nm.cdif);
+      ps.GetEOSMutable().SetNuclearMass(nm);
 
       // Optional explicit transition strip (else defaults are used).
       if (pin->DoesParameterExist(block, "transition_n_start")) {
@@ -189,10 +205,6 @@ class PrimitiveSolverHydro {
       // E_B = 0 is the most bound state (GR-Athena++ hydro/bmass).
       Real bmass = pin->GetOrAddReal(block, "bmass", 930.4117);
       ps.GetEOSMutable().InitializeTables(fname, helm_fname, bmass);
-      if (pin->DoesParameterExist(block, "nuclear_mass_file")) {
-        ps.GetEOSMutable().ReadNuclearCoefficients(
-            pin->GetString(block, "nuclear_mass_file"));
-      }
 
       assert(ps.GetEOSMutable().IsInitialized());
 

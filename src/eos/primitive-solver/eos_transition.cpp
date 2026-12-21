@@ -11,11 +11,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
-#include <fstream>
 #include <iostream>
 #include <limits>
-#include <map>
-#include <sstream>
 #include <string>
 
 #include "athena.hpp"
@@ -212,40 +209,15 @@ void EOSTransition<LogPolicy>::InitializeTables(std::string fname,
 }
 
 template<typename LogPolicy>
-void EOSTransition<LogPolicy>::ReadNuclearCoefficients(std::string fname) {
-  std::ifstream in(fname);
-  if (!in) {
+void EOSTransition<LogPolicy>::SetHelmholtzExcitation(bool use, Real k_a, Real d) {
+  if (!(k_a > 0.0)) {
     std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__ << std::endl
-              << "EOSTransition: cannot open nuclear_mass_file " << fname << std::endl;
+              << "EOSTransition: eir_exc_k_a must be positive, got " << k_a << std::endl;
     std::exit(EXIT_FAILURE);
   }
-  std::map<std::string, Real*> keys = {
-    {"vol", &nuclear_mass.vol}, {"surf", &nuclear_mass.surf},
-    {"coul", &nuclear_mass.coul}, {"sym", &nuclear_mass.sym},
-    {"ssym", &nuclear_mass.ssym}, {"cdif", &nuclear_mass.cdif},
-    {"k_a", &helmholtz_eos.exc_k_a}, {"d", &helmholtz_eos.exc_d}};
-  std::string line;
-  while (std::getline(in, line)) {
-    line = line.substr(0, line.find('#'));
-    const size_t eq = line.find('=');
-    if (eq == std::string::npos) { continue; }
-    std::istringstream k(line.substr(0, eq)), v(line.substr(eq + 1));
-    std::string key;
-    Real val;
-    k >> key;
-    if (!(v >> val) || keys.count(key) == 0) {
-      std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
-                << std::endl << "EOSTransition: bad line in " << fname << ": " << line
-                << std::endl;
-      std::exit(EXIT_FAILURE);
-    }
-    *keys[key] = val;
-  }
-  if (!(helmholtz_eos.exc_k_a > 0.0)) {
-    std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__ << std::endl
-              << "EOSTransition: k_a must be positive in " << fname << std::endl;
-    std::exit(EXIT_FAILURE);
-  }
+  helmholtz_eos.SetExcitation(use);
+  helmholtz_eos.exc_k_a = k_a;
+  helmholtz_eos.exc_d = d;
 }
 
 template class EOSTransition<NormalLogs>;

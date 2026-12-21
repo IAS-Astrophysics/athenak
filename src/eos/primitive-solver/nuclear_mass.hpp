@@ -15,12 +15,12 @@ constexpr Real kAtomicMassUnitMeV = 931.49410242;
 //! liquid drop in (x = Z/A, A). Default coefficients: fit to WinNet tracers and the
 //! DD2, HS_DD2, SRO hand-off with a small positive hand-off bias (EIR excitation on).
 struct NuclearMass {
-  Real vol  = -15.422066825;
-  Real surf =  17.844634882;
-  Real coul =  0.80056216464;
-  Real sym  =  20.585963612;
-  Real ssym = -6.0871565275;
-  Real cdif = -2.9417201072;
+  Real vol  = -16.29559274;
+  Real surf = 21.65470206;
+  Real coul = 0.847527306;
+  Real sym  = 27.6181787;
+  Real ssym = -32.65653071;
+  Real cdif = -4.113354218;
 
   KOKKOS_INLINE_FUNCTION Real operator()(Real ye, Real xn, Real xp, Real xa, Real xh,
                                          Real ah) const {

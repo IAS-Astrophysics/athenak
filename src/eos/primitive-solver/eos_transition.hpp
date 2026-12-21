@@ -580,10 +580,14 @@ class EOSTransition : public EOSPolicyInterface, public LogPolicy,
   }
   KOKKOS_INLINE_FUNCTION Real InteractionPotentialDifference(Real n, Real T,
                                                              Real *Y) const {
+    Real Y_fb[EOSHelmholtz::nY];
+    Real *Yn = GuardMassFractions(Y, Y_fb);
     T = BandT(n, T);
     Real w = TransitionFactor(n, T);
-    if (w == 0.0) { return 0.0; }
-    return w*compose_eos.InteractionPotentialDifference(n, T, Y);
+    // EIR mean field U_n = C n_n, only when the table supplies dU (else 0 on both sides)
+    Real du_h = compose_eos.HasDU() ? helmholtz_eos.GetNucleonC()*n*Yn[SCXN] : 0.0;
+    if (w == 0.0) { return du_h; }
+    return du_h*(1 - w) + w*compose_eos.InteractionPotentialDifference(n, T, Y);
   }
 
   //! E_B that matches the Helmholtz energy to the table at the NSE composition
@@ -673,13 +677,16 @@ class EOSTransition : public EOSPolicyInterface, public LogPolicy,
   // Host-side setup (defined in eos_transition.cpp).
   //--------------------------------------------------------------------------
   void InitializeTables(std::string fname, std::string helm_fname, Real baryon_mass);
-  //! key = value file of NuclearMass coefficients and the EIR excitation k_a, d.
-  void ReadNuclearCoefficients(std::string fname);
+  void SetNuclearMass(const NuclearMass &m) { nuclear_mass = m; }
   void SetTransition(Real n_start, Real n_end, Real T_start, Real T_end);
   void SetHelmholtzTMax(Real T_max) { m_helm_T_max = T_max; if (m_initialized) update_bounds(); }
   void SetHelmholtzNMax(Real n_max) { m_helm_n_max = n_max; if (m_initialized) update_bounds(); }
-  void SetHelmholtzCoulomb(bool use) { helmholtz_eos.SetCoulomb(use); }
-  void SetHelmholtzExcitation(bool use) { helmholtz_eos.SetExcitation(use); }
+  void SetHelmholtzCoulomb(bool use, bool thermal) {
+    helmholtz_eos.SetCoulomb(use, thermal);
+  }
+  //! k_a, d: excitation level density Ah/k_a [1/MeV] and gap d/sqrt(Ah) [MeV].
+  void SetHelmholtzExcitation(bool use, Real k_a, Real d);
+  void SetHelmholtzNucleonC(Real C) { helmholtz_eos.SetNucleonC(C); }
   void SetHelmholtzRampDecades(Real n_dec, Real T_dec) {
     m_helm_n_ramp_dec = n_dec; m_helm_T_ramp_dec = T_dec;
     if (m_initialized) update_bounds();

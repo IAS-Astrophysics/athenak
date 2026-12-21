@@ -269,6 +269,8 @@ class EOSCompOSE : public EOSPolicyInterface, public LogPolicy, public SupportsE
     return eval_at_nty(ECDU, n, T, Y[0]);
   }
 
+  KOKKOS_INLINE_FUNCTION bool HasDU() const { return m_has_dU; }
+
   /// Calculate the proton fraction
   KOKKOS_INLINE_FUNCTION Real ProtonFraction(Real n, Real T, Real *Y) const {
     assert (m_initialized);
