@@ -10,7 +10,10 @@
 
 namespace Primitive {
 
-KOKKOS_INLINE_FUNCTION Real FermiMinusOneHalf(Real x) {
+// The rational approximations stay out of line: inlined at every EOS call site they
+// make the GPU kernels spill.
+
+KOKKOS_INLINE_FUNCTION __attribute__((noinline)) Real FermiMinusOneHalf(Real x) {
   Real ex, t, w, s, fd;
   if (x < -2.0) {
     ex = Kokkos::exp(x);
@@ -73,7 +76,7 @@ KOKKOS_INLINE_FUNCTION Real FermiMinusOneHalf(Real x) {
   return fd;
 }
 
-KOKKOS_INLINE_FUNCTION Real FermiThreeHalves(Real x) {
+KOKKOS_INLINE_FUNCTION __attribute__((noinline)) Real FermiThreeHalves(Real x) {
   Real ex, t, w, s, fd;
   if (x < -2.0) {
     ex = Kokkos::exp(x);
@@ -139,7 +142,7 @@ KOKKOS_INLINE_FUNCTION Real FermiThreeHalves(Real x) {
 }
 
 //! eta such that F_{1/2}(eta) = u.
-KOKKOS_INLINE_FUNCTION Real InverseFermiOneHalf(Real u) {
+KOKKOS_INLINE_FUNCTION __attribute__((noinline)) Real InverseFermiOneHalf(Real u) {
   Real s, t, v, w, y, z;
   if (u < 1.17683303804380831) {
     t = u*0.849738210666018375;

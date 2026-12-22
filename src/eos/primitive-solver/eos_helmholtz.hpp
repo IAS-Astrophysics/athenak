@@ -164,6 +164,18 @@ class EOSHelmholtz : public EOSPolicyInterface {
     return eval_lin_at_nty(ECLOGP, n, T, Y);
   }
 
+  //! Specific internal energy and pressure from one Coulomb prep and nucleon evaluation.
+  KOKKOS_INLINE_FUNCTION void EpsAndPressure(Real n, Real T, const Real *Y, Real &eps,
+                                             Real &p) const {
+    const Real lT = Kokkos::log(T);
+    const Real ln_ne = Kokkos::log(n*Y[SCYE]);
+    const CoulombPrep cp = coulomb_prep(n, Y);
+    const NucleonTerms nt = nucleon_terms(cp, n, T, false, false);
+    eps = add_rad_ion_lin(ECLOGEPS, eval_at_lnty(ECLOGEPS, ln_ne, lT), n, T, lT, Y, cp,
+                          nt);
+    p = add_rad_ion_lin(ECLOGP, eval_at_lnty(ECLOGP, ln_ne, lT), n, T, lT, Y, cp, nt);
+  }
+
   KOKKOS_INLINE_FUNCTION Real Abar(Real n, Real T, Real *Y) const {
     return 1.0/inverse_abar(Y);
   }
@@ -330,7 +342,7 @@ class EOSHelmholtz : public EOSPolicyInterface {
     cp.gT_ws = cp.y_ion[0]*cp.gamma_T[0] + cp.y_ion[1]*cp.gamma_T[1];
     // Static lattice: P_C does not depend on T, so drop it once per (n, Y) where cold
     // electrons cannot carry it. Every channel and temperature then agrees.
-    if (!coulomb_thermal) {
+    if (!coulomb_thermal && cp.gT_ws > 0.0) {
       const Real pcoul = -ws_lattice*n*cp.gT_ws/3.0;
       if (cp.p_int + pcoul <= 0.0 && cp.p_int + pcoul +
           Kokkos::exp(eval_at_lnty(ECLOGP, Kokkos::log(n*Y[SCYE]), m_log_t(0))) <= 0.0) {

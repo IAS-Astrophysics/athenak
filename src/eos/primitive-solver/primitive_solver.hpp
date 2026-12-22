@@ -133,8 +133,8 @@ class PrimitiveSolver {
       // enthalpy.
       Real That = peos->GetTemperatureFromE(nhat, ehat, Y, t_guess);
       peos->ApplyTemperatureLimits(That);
-      ehat = peos->GetEnergy(nhat, That, Y);
-      Real Phat = peos->GetPressure(nhat, That, Y);
+      Real Phat;
+      peos->GetEnergyAndPressure(nhat, That, Y, ehat, Phat);
       Real hhat = (ehat + Phat)/(mb*nhat);
 
       // Now we can get two different estimates for nu = h/W.

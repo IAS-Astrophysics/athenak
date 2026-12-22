@@ -255,6 +255,32 @@ class EOSTransition : public EOSPolicyInterface, public LogPolicy,
     return (SpecificInternalEnergy(n, T, Y) + 1.0)*mb*n;
   }
 
+  //! Energy density and pressure at one (n, T, Y), guarding the composition once.
+  KOKKOS_INLINE_FUNCTION void EnergyAndPressure(Real n, Real T, Real *Y, Real &e,
+                                                Real &p) const {
+    Real yq, eps;
+    if (InteriorYq(n, Y, yq)) {
+      eps = compose_eos.SpecificInternalEnergy(n, T, &yq);
+      p = compose_eos.Pressure(n, T, &yq);
+    } else {
+      Real Y_fb[EOSHelmholtz::nY];
+      Real *Yn = GuardMassFractions(Y, Y_fb);
+      T = BandT(n, T);
+      const Real w = TransitionFactor(n, T);
+      if (w == 1.0) {
+        eps = compose_eos.SpecificInternalEnergy(n, T, Yn);
+        p = compose_eos.Pressure(n, T, Yn);
+      } else {
+        helmholtz_eos.EpsAndPressure(n, T, Yn, eps, p);
+        if (w != 0.0) {
+          eps = eps*(1 - w) + compose_eos.SpecificInternalEnergy(n, T, Yn)*w;
+          p = p*(1 - w) + compose_eos.Pressure(n, T, Yn)*w;
+        }
+      }
+    }
+    e = (eps + 1.0)*mb*n;
+  }
+
   KOKKOS_INLINE_FUNCTION Real Enthalpy(Real n, Real T, Real *Y) const {
     return (Pressure(n, T, Y) + Energy(n, T, Y))/n;
   }

@@ -211,6 +211,20 @@ class EOS : public EOSPolicy, public ErrorPolicy {
            eos_units.PressureConversion(code_units);
   }
 
+  //! \fn void GetEnergyAndPressure(Real n, Real T, Real *Y, Real &e, Real &p)
+  //  \brief Energy density and pressure at one state; the transition EOS shares the
+  //         composition guard and the Helmholtz prep between the two.
+  KOKKOS_INLINE_FUNCTION void GetEnergyAndPressure(Real n, Real T, Real *Y, Real &e,
+                                                   Real &p) const {
+    if constexpr (supports_transition) {
+      this->EnergyAndPressure(n, T*code_units.TemperatureConversion(eos_units), Y, e, p);
+      e *= eos_units.PressureConversion(code_units);
+      p *= eos_units.PressureConversion(code_units);
+    } else {
+      e = GetEnergy(n, T, Y);
+      p = GetPressure(n, T, Y);
+    }
+  }
   //! \fn Real GetPressure(Real n, Real T, Real *Y)
   //  \brief Get the pressure from the number density, temperature, and
   //         particle fractions.
