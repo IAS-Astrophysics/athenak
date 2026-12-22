@@ -26,7 +26,7 @@
 
 SphericalShellsOutput::SphericalShellsOutput(ParameterInput *pin, Mesh *pm,
                                              OutputParameters op)
-    : BaseTypeOutput(pin, pm, op) {
+    : OutputType(pin, pm, op) {
   mkdir("sphshell", 0755);
 
   // Read parameters for shell configuration
@@ -99,7 +99,7 @@ void SphericalShellsOutput::LoadOutputData(Mesh *pm) {
 
   // Calculate derived variables, if required
   if (out_params.contains_derived) {
-    ComputeDerivedVariable(out_params.variable, pm);
+    ComputeDerivedOutputs(pm);
   }
 
   // For each radius, interpolate and integrate over the shell

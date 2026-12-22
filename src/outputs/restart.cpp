@@ -32,10 +32,10 @@
 //#include "outputs.hpp"
 
 //----------------------------------------------------------------------------------------
-// constructor: also calls BaseTypeOutput base class constructor
+// constructor: also calls OutputType base class constructor
 
 RestartOutput::RestartOutput(ParameterInput *pin, Mesh *pm, OutputParameters op) :
-  BaseTypeOutput(pin, pm, op) {
+  OutputType(pin, pm, op) {
   // create directories for outputs. Comments in binary.cpp constructor explain why
   mkdir("rst",0775);
   bool single_file_per_rank = op.single_file_per_rank;
@@ -621,6 +621,14 @@ void RestartOutput::WriteOutputFile(Mesh *pm, ParameterInput *pin) {
     }
     offset_myrank += nout1*nout2*nout3*nadm*sizeof(Real); // adm u_adm
     myoffset = offset_myrank;
+  }
+
+  //--- STEP 5.  Write cyclic zoom restart data if enabled
+  if (pm->pzoom != nullptr && pm->pzoom->write_rst) {
+    // calculate offset of zoom data, i.e. after all previous data
+    IOWrapperSizeT offset_zoom = step1size + step2size + step3size
+                                 + sizeof(IOWrapperSizeT) + data_size*(pm->nmb_total);
+    pm->pzoom->WriteRestartFile(resfile, offset_zoom, single_file_per_rank);
   }
 
   // close file, clean up

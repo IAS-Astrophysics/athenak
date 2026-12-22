@@ -24,7 +24,7 @@
 
 GeodesicSurfaceOutput::GeodesicSurfaceOutput(ParameterInput *pin, Mesh *pm,
                                              OutputParameters op)
-    : BaseTypeOutput(pin, pm, op) {
+    : OutputType(pin, pm, op) {
   mkdir("geosph", 0755);
 
   Real rad  = pin->GetReal(op.block_name, "radius");
@@ -45,7 +45,7 @@ void GeodesicSurfaceOutput::LoadOutputData(Mesh *pm) {
   Kokkos::realloc(outarray, nout_vars, 1, 1, 1, pgrid->nangles);
 
   if (out_params.contains_derived) {
-    ComputeDerivedVariable(out_params.variable, pm);
+    ComputeDerivedOutputs(pm);
   }
 
   for (int n = 0; n < nout_vars; ++n) {

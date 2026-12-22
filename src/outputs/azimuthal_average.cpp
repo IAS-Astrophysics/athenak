@@ -27,7 +27,7 @@
 
 AzimuthalAverageOutput::AzimuthalAverageOutput(ParameterInput *pin, Mesh *pm,
                                                OutputParameters op)
-    : BaseTypeOutput(pin, pm, op),
+    : OutputType(pin, pm, op),
       fused_indcs("fused_indcs", 1, 4),
       fused_wghts("fused_wghts", 1, 1, 3) {
   mkdir("azavg", 0755);
@@ -71,12 +71,16 @@ AzimuthalAverageOutput::AzimuthalAverageOutput(ParameterInput *pin, Mesh *pm,
   // Create one SphericalSurface per radius to build interpolation tables.
   // The SphericalSurface constructor validates ninterp (max 2*ng+1) and builds
   // indices and weights for the requested stencil.
+  SphericalSurface::AngleOptions aopt;
+  aopt.nphi = nphi;
+  aopt.theta_spacing = uniform_theta_ ? SphThetaSpacing::uniform_theta
+                                      : SphThetaSpacing::uniform_costheta;
+  aopt.ninterp = ninterp_;
   surfaces.reserve(nr);
   for (int i = 0; i < nr; ++i) {
     surfaces.push_back(
         std::make_unique<SphericalSurface>(pm->pmb_pack, ntheta, radii[i],
-                                           0.0, 0.0, 0.0, nphi, uniform_theta_,
-                                           ninterp_));
+                                           0.0, 0.0, 0.0, aopt));
   }
 
   // Extract theta grid from the first surface (identical for all radii).
@@ -107,6 +111,12 @@ AzimuthalAverageOutput::~AzimuthalAverageOutput() {
 void AzimuthalAverageOutput::BuildFusedArrays() {
   int nang_per_r   = nphi * ntheta;
   int total_angles = nr * nang_per_r;
+
+  // SphericalSurface builds its tables on the device; bring them to the host first
+  for (auto &surf : surfaces) {
+    surf->interp_indcs.template sync<HostMemSpace>();
+    if (ninterp_ > 1) surf->interp_wghts.template sync<HostMemSpace>();
+  }
 
   Kokkos::realloc(fused_indcs, total_angles, 4);
 
@@ -160,7 +170,7 @@ void AzimuthalAverageOutput::LoadOutputData(Mesh *pm) {
   Kokkos::realloc(outarray, nout_vars, 1, 1, nr, ntheta);
 
   if (out_params.contains_derived)
-    ComputeDerivedVariable(out_params.variable, pm);
+    ComputeDerivedOutputs(pm);
 
   // Temporary buffer for one variable across all angles.
   DualArray1D<Real> fused_vals("fused_vals", total_angles);
