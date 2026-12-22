@@ -6,14 +6,14 @@
 //         minimax rational approximations (Appl. Math. Comput. 259, 698 and 708), ported
 //         from the SRO_EOS Fermi_Integrals_Mod.
 
+#include <cmath>
+
+#include "../../athena.hpp"
 #include "ps_types.hpp"
 
 namespace Primitive {
 
-// The rational approximations stay out of line: inlined at every EOS call site they
-// make the GPU kernels spill.
-
-KOKKOS_INLINE_FUNCTION __attribute__((noinline)) Real FermiMinusOneHalf(Real x) {
+KOKKOS_INLINE_FUNCTION Real FermiMinusOneHalf(Real x) {
   Real ex, t, w, s, fd;
   if (x < -2.0) {
     ex = Kokkos::exp(x);
@@ -76,7 +76,7 @@ KOKKOS_INLINE_FUNCTION __attribute__((noinline)) Real FermiMinusOneHalf(Real x) 
   return fd;
 }
 
-KOKKOS_INLINE_FUNCTION __attribute__((noinline)) Real FermiThreeHalves(Real x) {
+KOKKOS_INLINE_FUNCTION Real FermiThreeHalves(Real x) {
   Real ex, t, w, s, fd;
   if (x < -2.0) {
     ex = Kokkos::exp(x);
@@ -142,7 +142,7 @@ KOKKOS_INLINE_FUNCTION __attribute__((noinline)) Real FermiThreeHalves(Real x) {
 }
 
 //! eta such that F_{1/2}(eta) = u.
-KOKKOS_INLINE_FUNCTION __attribute__((noinline)) Real InverseFermiOneHalf(Real u) {
+KOKKOS_INLINE_FUNCTION Real InverseFermiOneHalf(Real u) {
   Real s, t, v, w, y, z;
   if (u < 1.17683303804380831) {
     t = u*0.849738210666018375;
@@ -200,30 +200,101 @@ struct FDGas {
 //! Below fd_x_series the small-x expansions truncated after x^4 are exact to < 1e-16.
 constexpr Real fd_x_series = 1.0e-2;
 
-//! eta from x = calF_{1/2}(eta) = n lambda^3/g; lnx = log(x).
-KOKKOS_INLINE_FUNCTION Real FDEtaFromX(Real x, Real lnx) {
-  if (x < fd_x_series) {
-    return lnx + x*(3.53553390593273786e-01 + x*(-4.95008972987525525e-03 +
-                 x*(1.48385771288723329e-04 - x*4.42563011899670686e-06)));
-  }
-  return InverseFermiOneHalf(0.886226925452758014*x);
-}
+//! For x >= fd_x_series the free energy per nucleon g = eta - r32 (in units of T) is
+//! tabulated with g' = r32 and g'' = r12 - r32 on a uniform grid in y = log(x) and
+//! interpolated by quintic Hermite polynomials, so eta = g + g', r32 = g' and
+//! r12 = g' + g'' are thermodynamically consistent. The rational approximations,
+//! inlined at every EOS call site, make the GPU kernels spill.
+class FDTable {
+ public:
+  static constexpr int nx = 2000;
+  static constexpr Real dy = 0.02;
 
-//! r12 = false skips calF_{1/2}/calF_{-1/2} (returned as 1), needed only for derivatives.
-KOKKOS_INLINE_FUNCTION FDGas FDGasFromX(Real x, Real lnx, bool r12 = true) {
-  FDGas g;
-  g.eta = FDEtaFromX(x, lnx);
-  if (x < fd_x_series) {
-    g.r32 = 1.0 + x*(1.76776695296636893e-01 + x*(-3.30005981991683640e-03 +
-                  x*(1.11289328466542510e-04 - x*3.54050409519736540e-06)));
-    g.r12 = 1.0 + x*(3.53553390593273786e-01 + x*(-9.90017945975051050e-03 +
-                  x*(4.45157313866170040e-04 - x*1.77025204759868274e-05)));
-  } else {
-    g.r32 = FermiThreeHalves(g.eta)/(1.32934038817913702*x);
-    g.r12 = r12 ? 1.77245385090551603*x/FermiMinusOneHalf(g.eta) : 1.0;
+  FDTable() : m_f("fd table", 1, 3) {}
+
+  //! Fill the table from the rational approximations (host).
+  void Build() {
+    m_y0 = std::log(fd_x_series);
+    Kokkos::realloc(m_f, nx, 3);
+    auto h = Kokkos::create_mirror_view(m_f);
+    for (int j = 0; j < nx; ++j) {
+      const Real x = std::exp(m_y0 + j*dy);
+      const Real eta = InverseFermiOneHalf(0.886226925452758014*x);
+      const Real r32 = FermiThreeHalves(eta)/(1.32934038817913702*x);
+      const Real r12 = 1.77245385090551603*x/FermiMinusOneHalf(eta);
+      h(j, 0) = eta - r32;
+      h(j, 1) = dy*r32;
+      h(j, 2) = dy*dy*(r12 - r32);
+    }
+    Kokkos::deep_copy(m_f, h);
   }
-  return g;
-}
+
+  //! eta from x = calF_{1/2}(eta) = n lambda^3/g; lnx = log(x).
+  KOKKOS_INLINE_FUNCTION Real EtaFromX(Real x, Real lnx) const {
+    if (x < fd_x_series) {
+      return lnx + x*(3.53553390593273786e-01 + x*(-4.95008972987525525e-03 +
+                   x*(1.48385771288723329e-04 - x*4.42563011899670686e-06)));
+    }
+    int j;
+    Real u;
+    Locate(lnx, j, u);
+    return Interp(0, j, u) + Interp(1, j, u)*(1.0/dy);
+  }
+
+  //! eta = false skips eta (returned as 0), r12 = false skips r12 (returned as 1).
+  KOKKOS_INLINE_FUNCTION FDGas GasFromX(Real x, bool eta, bool r12) const {
+    FDGas g;
+    if (x < fd_x_series) {
+      g.eta = eta ? EtaFromX(x, Kokkos::log(x)) : 0.0;
+      g.r32 = 1.0 + x*(1.76776695296636893e-01 + x*(-3.30005981991683640e-03 +
+                    x*(1.11289328466542510e-04 - x*3.54050409519736540e-06)));
+      g.r12 = r12 ? 1.0 + x*(3.53553390593273786e-01 + x*(-9.90017945975051050e-03 +
+                    x*(4.45157313866170040e-04 - x*1.77025204759868274e-05))) : 1.0;
+      return g;
+    }
+    int j;
+    Real u;
+    Locate(Kokkos::log(x), j, u);
+    g.r32 = Interp(1, j, u)*(1.0/dy);
+    g.eta = eta ? Interp(0, j, u) + g.r32 : 0.0;
+    g.r12 = r12 ? g.r32 + Interp(2, j, u)*(1.0/(dy*dy)) : 1.0;
+    return g;
+  }
+
+ private:
+  KOKKOS_INLINE_FUNCTION void Locate(Real lnx, int &j, Real &u) const {
+    const Real t = (lnx - m_y0)*(1.0/dy);
+    j = Kokkos::min(static_cast<int>(t), nx - 2);
+    u = t - j;
+  }
+  //! d^k g/dy^k of the quintic Hermite interpolant at u in cell j (Timmes & Swesty 2000
+  //! basis), times dy^k.
+  KOKKOS_INLINE_FUNCTION Real Interp(int k, int j, Real u) const {
+    Real v = 0.0;
+    for (int i = 0; i < 2; ++i) {
+      const Real z = i ? 1.0 - u : u, sg = i ? -1.0 : 1.0;
+      Real w0, w1, w2;
+      if (k == 0) {
+        w0 = z*z*z*(z*(-6.0*z + 15.0) - 10.0) + 1.0;
+        w1 = sg*z*(z*z*(z*(-3.0*z + 8.0) - 6.0) + 1.0);
+        w2 = 0.5*z*z*(z*(z*(-z + 3.0) - 3.0) + 1.0);
+      } else if (k == 1) {
+        w0 = sg*z*z*(z*(-30.0*z + 60.0) - 30.0);
+        w1 = z*z*(z*(-15.0*z + 32.0) - 18.0) + 1.0;
+        w2 = sg*0.5*z*(z*(z*(-5.0*z + 12.0) - 9.0) + 2.0);
+      } else {
+        w0 = z*(z*(-120.0*z + 180.0) - 60.0);
+        w1 = sg*z*(z*(-60.0*z + 96.0) - 36.0);
+        w2 = 0.5*(z*(z*(-20.0*z + 36.0) - 18.0) + 2.0);
+      }
+      v += w0*m_f(j + i, 0) + w1*m_f(j + i, 1) + w2*m_f(j + i, 2);
+    }
+    return v;
+  }
+
+  DvceArray2D<Real> m_f;  // (nx, 3): g, dy g', dy^2 g''
+  Real m_y0;              // log(fd_x_series)
+};
 
 }  // namespace Primitive
 

@@ -116,6 +116,7 @@ void EOSHelmholtz::ReadTableFromFile(std::string fname, Real min_Ye, Real max_Ye
     Kokkos::deep_copy(m_t, host_t);
   }
   Kokkos::deep_copy(m_table,  host_table);
+  fd.Build();
 
   max_Y[SCYE] = max_Ye;
   min_Y[SCYE] = min_Ye;

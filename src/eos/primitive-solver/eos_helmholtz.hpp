@@ -218,14 +218,14 @@ class EOSHelmholtz : public EOSPolicyInterface {
   KOKKOS_INLINE_FUNCTION Real NeutronChemicalPotential(Real n, Real T, Real *Y) const {
     Real Yn = Kokkos::fmax(Y[SCXN], min_Y_free);
     Real x  = n*Yn/g_n*Kokkos::pow(sac_const/(mn*T), 1.5);
-    return mn + T*FDEtaFromX(x, Kokkos::log(x)) +
+    return mn + T*fd.EtaFromX(x, Kokkos::log(x)) +
            n*(nucleon_C*Y[SCXN] + nucleon_C_np*Y[SCXP]);
   }
 
   KOKKOS_INLINE_FUNCTION Real ProtonChemicalPotential(Real n, Real T, Real *Y) const {
     Real Yp = Kokkos::fmax(Y[SCXP], min_Y_free);
     Real x  = n*Yp/g_p*Kokkos::pow(sac_const/(mp*T), 1.5);
-    return mp + T*FDEtaFromX(x, Kokkos::log(x)) +
+    return mp + T*fd.EtaFromX(x, Kokkos::log(x)) +
            n*(nucleon_C*Y[SCXP] + nucleon_C_np*Y[SCXN]) + coulomb_mu_p(n, T, Y);
   }
 
@@ -458,8 +458,7 @@ class EOSHelmholtz : public EOSPolicyInterface {
     for (int i = 0; i < 2; ++i) {
       if (!(cp.x_T[i] > 0.0)) { continue; }
       const Real x = cp.x_T[i]*iT32;
-      // log(x) only enters eta, which only s needs
-      const FDGas g = FDGasFromX(x, entropy ? Kokkos::log(x) : 0.0, derivs);
+      const FDGas g = fd.GasFromX(x, entropy, derivs);
       const Real y = cp.y_nuc[i];
       nt.p += y*g.r32;
       if (entropy) { nt.s += y*(2.5*g.r32 - g.eta); }
@@ -771,6 +770,7 @@ class EOSHelmholtz : public EOSPolicyInterface {
   DvceArray1D<Real> m_log_t;
   DvceArray1D<Real> m_t;       // exp(m_log_t), so scans need no exp per node
   DvceArray3D<Real> m_table;   // (ECNVARS, m_nn, m_nt)
+  FDTable fd;                  // free-nucleon Fermi-Dirac functions
 
  public:
   static constexpr Real hbarc = 197.3269804;  // MeV fm
