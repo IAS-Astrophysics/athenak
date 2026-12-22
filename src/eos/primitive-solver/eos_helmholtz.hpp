@@ -55,7 +55,9 @@ class EOSHelmholtz : public EOSPolicyInterface {
       m_log_ne("helm log ne", 1),
       m_log_t("helm log T", 1),
       m_t("helm T", 1),
-      m_table("helm table", 1, 1, 1) {
+      m_table("helm table", 1, 1, 1),
+      m_ne("helm ne", 1),
+      m_herm("helm herm", 1, 1, 1) {
     n_species = 1;
     eos_units = MakeNuclear();
     m_initialized = false;
@@ -115,6 +117,12 @@ class EOSHelmholtz : public EOSPolicyInterface {
     return (nucleon_C - nucleon_C_np)*n*(Y[SCXN] - Y[SCXP]) - coulomb_mu_p(n, T, Y);
   }
 
+  /// Electron table scheme, "bilinear" (per channel, .athtab file) or "biquintic"
+  /// (Timmes: Hermite interpolation of the free energy, helm_table.dat). The build
+  /// decides (-DEIR_BIQUINTIC): compiled in as a runtime branch, the biquintic code
+  /// slows the bilinear GPU kernels by a third. This only checks the parfile against it.
+  void SetInterpolation(const std::string &scheme);
+
   KOKKOS_INLINE_FUNCTION bool IsInitialized() const { return m_initialized; }
 
   KOKKOS_INLINE_FUNCTION Real TemperatureFromE(Real n, Real e, Real *Y) const {
@@ -171,9 +179,10 @@ class EOSHelmholtz : public EOSPolicyInterface {
     const Real ln_ne = Kokkos::log(n*Y[SCYE]);
     const CoulombPrep cp = coulomb_prep(n, Y);
     const NucleonTerms nt = nucleon_terms(cp, n, T, lT, false, false);
-    eps = add_rad_ion_lin(ECLOGEPS, eval_at_lnty(ECLOGEPS, ln_ne, lT), n, T, lT, Y, cp,
+    const Real ne = n*Y[SCYE];
+    eps = add_rad_ion_lin(ECLOGEPS, elec(ECLOGEPS, ne, T, ln_ne, lT), n, T, lT, Y, cp,
                           nt);
-    p = add_rad_ion_lin(ECLOGP, eval_at_lnty(ECLOGP, ln_ne, lT), n, T, lT, Y, cp, nt);
+    p = add_rad_ion_lin(ECLOGP, elec(ECLOGP, ne, T, ln_ne, lT), n, T, lT, Y, cp, nt);
   }
 
   KOKKOS_INLINE_FUNCTION Real Abar(Real n, Real T, Real *Y) const {
@@ -196,14 +205,33 @@ class EOSHelmholtz : public EOSPolicyInterface {
     const Real lT    = Kokkos::log(T);
     const CoulombPrep cp = coulomb_prep(n, Y);
     const NucleonTerms nt = nucleon_terms(cp, n, T, lT, false, true);
-    auto ch = [&](int vi) {
-      return add_rad_ion_lin(vi, eval_at_lnty(vi, ln_ne, lT), n, T, lT, Y, cp, nt);
+    const Real ne    = n*Y[SCYE];
+    // electron values of P, eps, dP/dT, deps/dT, dP/dn
+    const int chan[5] = {ECLOGP, ECLOGEPS, ECDPDT, ECDEPSDT, ECDPDN};
+    Real el[5];
+    if constexpr (m_biquintic) {  // one cell, one n_e sum per n_e derivative
+      int in, it;
+      Real w0, w1, a0[2][3], a1[2][3];
+      weight_idx_ln(&w0, &w1, &in, ln_ne);
+      weight_idx_lt(&w0, &w1, &it, lT);
+      herm_nsums(in, it, ne, 0, a0);
+      herm_nsums(in, it, ne, 1, a1);
+      el[0] = herm_tsum(ECLOGP,   it, ne, T, a1);
+      el[1] = herm_tsum(ECLOGEPS, it, ne, T, a0);
+      el[2] = herm_tsum(ECDPDT,   it, ne, T, a1);
+      el[3] = herm_tsum(ECDEPSDT, it, ne, T, a0);
+      el[4] = herm_cell(ECDPDN, in, it, ne, T);
+    } else {
+      for (int c = 0; c < 5; ++c) { el[c] = elec(chan[c], ne, T, ln_ne, lT); }
+    }
+    auto ch = [&](int c) {
+      return add_rad_ion_lin(chan[c], el[c], n, T, lT, Y, cp, nt);
     };
-    Real pres    = ch(ECLOGP);
-    Real eps     = ch(ECLOGEPS);
-    Real dpresdt = ch(ECDPDT);                              // dP/dT [fm^-3]
-    Real dpresdn = ch(ECDPDN);                              // dP/dn [MeV]
-    Real cv      = ch(ECDEPSDT);                            // deps/dT [1/MeV]
+    Real pres    = ch(0);
+    Real eps     = ch(1);
+    Real dpresdt = ch(2);                                   // dP/dT [fm^-3]
+    Real dpresdn = ch(4);                                   // dP/dn [MeV]
+    Real cv      = ch(3);                                   // deps/dT [1/MeV]
     Real chit    = T/pres*dpresdt;
     Real chin    = n/pres*dpresdn;
     Real x       = pres*chit/(n*mb*T*cv);
@@ -345,7 +373,7 @@ class EOSHelmholtz : public EOSPolicyInterface {
     if (!coulomb_thermal && cp.gT_ws > 0.0) {
       const Real pcoul = -ws_lattice*n*cp.gT_ws/3.0;
       if (cp.p_int + pcoul <= 0.0 && cp.p_int + pcoul +
-          Kokkos::exp(eval_at_lnty(ECLOGP, Kokkos::log(n*Y[SCYE]), m_log_t(0))) <= 0.0) {
+          elec(ECLOGP, n*Y[SCYE], m_t(0), Kokkos::log(n*Y[SCYE]), m_log_t(0)) <= 0.0) {
         cp.y_ion[0] = cp.y_ion[1] = 0.0;
         cp.gT_ws = 0.0;
       }
@@ -415,7 +443,7 @@ class EOSHelmholtz : public EOSPolicyInterface {
     const Real p_ir  = asol/3.0*T*T*T*T + n*cp.inv_abar*T + p_nuc + cp.p_int;
     if (p_ir + pcoul <= 0.0) {
       if (p_e < 0.0) {
-        p_e = Kokkos::exp(eval_at_lnty(ECLOGP, Kokkos::log(n*Y[SCYE]), lT));
+        p_e = elec(ECLOGP, n*Y[SCYE], T, Kokkos::log(n*Y[SCYE]), lT);
       }
       if (p_e + p_ir + pcoul <= 0.0) {
         return CoulombTerms{0.0, 0.0, 0.0};
@@ -472,10 +500,9 @@ class EOSHelmholtz : public EOSPolicyInterface {
     return nt;
   }
 
-  /// Add the analytic radiation + ion terms to an electron-gas table value.
-  /// lT = log(T); cp = coulomb_prep(n, Y); nt = nucleon_terms(cp, n, T, ...). The
-  /// log-stored channels (ECLOGP, ECLOGEPS) return the total itself, not its log:
-  /// every caller wants the value or compares linearly, so no exp(log(.)) round trip.
+  /// Add the analytic radiation + ion terms to an electron-gas value from elec()
+  /// (P_e and u_e themselves, not their logs). lT = log(T); cp = coulomb_prep(n, Y);
+  /// nt = nucleon_terms(cp, n, T, ...). ECLOGP and ECLOGEPS return the total itself.
   KOKKOS_INLINE_FUNCTION Real add_rad_ion_lin(int vi, Real var, Real n, Real T,
                                               Real lT, const Real *Y,
                                               const CoulombPrep &cp,
@@ -484,7 +511,7 @@ class EOSHelmholtz : public EOSPolicyInterface {
     const Real eps_fac = Ye/mb;
     switch (vi) {
       case ECLOGP: {
-        Real pele = Kokkos::exp(var);
+        Real pele = var;
         Real ptot = pele + (asol/3.0*T*T*T*T + n*cp.inv_abar*T + nt.p + cp.p_int);
         if (use_coulomb) {
           const CoulombTerms c = coulomb_terms(cp, n, T, lT, Y, nt.p, pele);
@@ -523,7 +550,7 @@ class EOSHelmholtz : public EOSPolicyInterface {
         Real ebind = Y[iEB];
         Real eexc  = excitation_ae(cp, T)*T*(T + cp.ex_d)/mb;
         Real eint  = cp.p_int/(n*mb);
-        Real etot  = eps_fac*Kokkos::exp(var) + erad + eion + ebind + eexc + eint;
+        Real etot  = eps_fac*var + erad + eion + ebind + eexc + eint;
         if (use_coulomb) {
           const CoulombTerms c = coulomb_terms(cp, n, T, lT, Y, nt.p);
           etot += T*c.u/mb;
@@ -574,7 +601,8 @@ class EOSHelmholtz : public EOSPolicyInterface {
   KOKKOS_INLINE_FUNCTION Real eval_lin_at_nty(int vi, Real n, Real T,
                                               const Real *Y) const {
     const Real lT = Kokkos::log(T);
-    Real var = eval_at_lnty(vi, Kokkos::log(n*Y[SCYE]), lT);
+    const Real ne = n*Y[SCYE];
+    Real var = elec(vi, ne, T, Kokkos::log(ne), lT);
     if (vi == ECETA) { return var; }  // no analytic terms: skip the prep
     const CoulombPrep cp = coulomb_prep(n, Y);
     return add_rad_ion_lin(vi, var, n, T, lT, Y, cp,
@@ -585,12 +613,13 @@ class EOSHelmholtz : public EOSPolicyInterface {
   /// supplied by the caller (EOSTransition's strip solver scans T at fixed n, Y).
   KOKKOS_INLINE_FUNCTION Real pressure_at(Real n, Real T, Real ln_ne, Real lT,
                                           const Real *Y, const CoulombPrep &cp) const {
-    return add_rad_ion_lin(ECLOGP, eval_at_lnty(ECLOGP, ln_ne, lT), n, T, lT, Y, cp,
+    return add_rad_ion_lin(ECLOGP, elec(ECLOGP, n*Y[SCYE], T, ln_ne, lT), n, T, lT, Y, cp,
                            nucleon_terms(cp, n, T, lT, false, false));
   }
   KOKKOS_INLINE_FUNCTION Real energy_at(Real n, Real T, Real ln_ne, Real lT,
                                         const Real *Y, const CoulombPrep &cp) const {
-    return (add_rad_ion_lin(ECLOGEPS, eval_at_lnty(ECLOGEPS, ln_ne, lT), n, T, lT, Y, cp,
+    return (add_rad_ion_lin(ECLOGEPS, elec(ECLOGEPS, n*Y[SCYE], T, ln_ne, lT), n, T, lT,
+                            Y, cp,
                             nucleon_terms(cp, n, T, lT, false, false)) + 1.0)*n*mb;
   }
 
@@ -618,6 +647,135 @@ class EOSHelmholtz : public EOSPolicyInterface {
     *w0 = 1.0 - (*w1);
   }
 
+  /// Electron-gas value of channel iv at n_e = exp(ln_ne), T = exp(lT), by the scheme
+  /// selected with SetInterpolation. P_e and u_e themselves, not their logs.
+  KOKKOS_INLINE_FUNCTION Real elec(int iv, Real ne, Real T, Real ln_ne, Real lT) const {
+    if constexpr (m_biquintic) {
+      int in, it;
+      Real w0, w1;
+      weight_idx_ln(&w0, &w1, &in, ln_ne);
+      weight_idx_lt(&w0, &w1, &it, lT);
+      return herm_cell(iv, in, it, ne, T);
+    }
+    return lin(iv, eval_at_lnty(iv, ln_ne, lT));
+  }
+
+  /// Undo the log of the log-stored bilinear channels.
+  static KOKKOS_INLINE_FUNCTION Real lin(int iv, Real v) {
+    return (iv == ECLOGP || iv == ECLOGEPS) ? Kokkos::exp(v) : v;
+  }
+
+  /// Hermite basis functions of Timmes & Swesty (2000) on a cell of width h at
+  /// x in [0, 1]: w[k][j] multiplies the k-th derivative at node j, ord is the
+  /// derivative taken of the interpolant.
+  static KOKKOS_INLINE_FUNCTION void quintic_basis(Real x, Real h, int ord,
+                                                   Real w[3][2]) {
+    const Real z[2] = {x, 1.0 - x};
+    for (int j = 0; j < 2; ++j) {
+      const Real y = z[j], sg = 1.0 - 2.0*j;  // d/dx of the mirrored function flips sign
+      if (ord == 0) {
+        w[0][j] = y*y*y*(y*(-6.0*y + 15.0) - 10.0) + 1.0;
+        w[1][j] = sg*h*y*(y*y*(y*(-3.0*y + 8.0) - 6.0) + 1.0);
+        w[2][j] = h*h*0.5*y*y*(y*(y*(-y + 3.0) - 3.0) + 1.0);
+      } else if (ord == 1) {
+        w[0][j] = sg/h*y*y*(y*(-30.0*y + 60.0) - 30.0);
+        w[1][j] = y*y*(y*(-15.0*y + 32.0) - 18.0) + 1.0;
+        w[2][j] = sg*h*0.5*y*(y*(y*(-5.0*y + 12.0) - 9.0) + 2.0);
+      } else {
+        w[0][j] = y*(y*(-120.0*y + 180.0) - 60.0)/(h*h);
+        w[1][j] = sg/h*y*(y*(-60.0*y + 96.0) - 36.0);
+        w[2][j] = 0.5*(y*(y*(-20.0*y + 36.0) - 18.0) + 2.0);
+      }
+    }
+  }
+  static KOKKOS_INLINE_FUNCTION void cubic_basis(Real x, Real h, Real w[2][2]) {
+    const Real z[2] = {x, 1.0 - x};
+    for (int j = 0; j < 2; ++j) {
+      const Real y = z[j], sg = 1.0 - 2.0*j;
+      w[0][j] = y*y*(2.0*y - 3.0) + 1.0;
+      w[1][j] = sg*h*y*(y*(y - 2.0) + 1.0);
+    }
+  }
+
+  /// Electron channel iv in table cell (in, it) by the Timmes scheme: biquintic Hermite
+  /// interpolation of the free energy per electron F(n_e, T) for P_e = n_e^2 F_n,
+  /// s_e = -F_T, u_e = F - T F_T and their T derivatives, bicubic for dP_e/dn_e and
+  /// eta. Linear in n_e and T as in helmholtz.f90; the table was converted to
+  /// (fm^-3, MeV) when read.
+  KOKKOS_INLINE_FUNCTION Real herm_cell(int iv, int in, int it, Real ne, Real T) const {
+    if (iv == ECDPDN || iv == ECETA) {
+      const Real hn = m_ne(in+1) - m_ne(in);
+      const Real ht = m_t(it+1) - m_t(it);
+      Real wn[2][2], wt[2][2];
+      cubic_basis((ne - m_ne(in))/hn, hn, wn);
+      cubic_basis((T - m_t(it))/ht, ht, wt);
+      const int c0 = (iv == ECDPDN) ? HDPDN : HETA;
+      Real v = 0.0;
+      for (int jn = 0; jn < 2; ++jn) {
+        for (int jt = 0; jt < 2; ++jt) {
+          for (int kt = 0; kt < 2; ++kt) {
+            for (int kn = 0; kn < 2; ++kn) {
+              v += m_herm(in+jn, it+jt, c0 + 2*kt + kn)*wt[kt][jt]*wn[kn][jn];
+            }
+          }
+        }
+      }
+      // dP/dn_e is clipped at zero as in helmholtz.f90
+      return (iv == ECDPDN) ? Kokkos::fmax(v, 0.0) : v;
+    }
+    Real a[2][3];
+    herm_nsums(in, it, ne, (iv == ECLOGP || iv == ECDPDT) ? 1 : 0, a);
+    return herm_tsum(iv, it, ne, T, a);
+  }
+
+  /// herm_nsum at both T nodes of cell (in, it), for the n_e derivative of order ord.
+  KOKKOS_INLINE_FUNCTION void herm_nsums(int in, int it, Real ne, int ord,
+                                         Real a[2][3]) const {
+    const Real hn = m_ne(in+1) - m_ne(in);
+    Real wn[3][2];
+    quintic_basis((ne - m_ne(in))/hn, hn, ord, wn);
+    herm_nsum(in, it, wn, a[0]);
+    herm_nsum(in, it+1, wn, a[1]);
+  }
+
+  /// The n_e direction of the biquintic sum at T node it: a[k] multiplies the T basis
+  /// function of order k at that node. wn is the n_e basis, of the n_e derivative
+  /// wanted. Scans in T at fixed n_e do this once per node.
+  KOKKOS_INLINE_FUNCTION void herm_nsum(int in, int it, const Real wn[3][2],
+                                        Real a[3]) const {
+    for (int k = 0; k < 3; ++k) {
+      a[k] = 0.0;
+      for (int kn = 0; kn < 3; ++kn) {
+        a[k] += m_herm(in, it, 3*k + kn)*wn[kn][0] + m_herm(in+1, it, 3*k + kn)*wn[kn][1];
+      }
+    }
+  }
+
+  /// The T direction of the biquintic sum in cell it, a[j] from herm_nsum at node it+j.
+  KOKKOS_INLINE_FUNCTION Real herm_tsum(int iv, int it, Real ne, Real T,
+                                        const Real a[2][3]) const {
+    const Real ht = m_t(it+1) - m_t(it);
+    const Real xt = (T - m_t(it))/ht;
+    Real wt[3][2];
+    quintic_basis(xt, ht, (iv == ECLOGP || iv == ECLOGEPS) ? 0
+                        : (iv == ECDEPSDT) ? 2 : 1, wt);
+    if (iv == ECLOGEPS) {  // F - T F_T in one sum
+      Real wt1[3][2];
+      quintic_basis(xt, ht, 1, wt1);
+      for (int k = 0; k < 3; ++k) {
+        for (int j = 0; j < 2; ++j) { wt[k][j] -= T*wt1[k][j]; }
+      }
+    }
+    Real v = 0.0;
+    for (int k = 0; k < 3; ++k) { v += a[0][k]*wt[k][0] + a[1][k]*wt[k][1]; }
+    switch (iv) {
+      case ECLOGP: case ECDPDT: return ne*ne*v;
+      case ECENT:               return -v;
+      case ECDEPSDT:            return -T*v;
+      default:                  return v;  // ECLOGEPS
+    }
+  }
+
   /// Electron-gas-only bilinear interpolation (no analytic terms).
   KOKKOS_INLINE_FUNCTION Real eval_at_lnty(int iv, Real log_n, Real log_t) const {
     int in, it;
@@ -638,14 +796,29 @@ class EOSHelmholtz : public EOSPolicyInterface {
                                                    int *guess_it = nullptr) const {
     int in;
     Real wn0, wn1;
-    weight_idx_ln(&wn0, &wn1, &in, Kokkos::log(n*Y[SCYE]));
+    const Real ne = n*Y[SCYE];
+    weight_idx_ln(&wn0, &wn1, &in, Kokkos::log(ne));
+    // Biquintic: the n_e basis is the same at every T of the scan. iv is P, eps or s.
+    Real wnh[3][2];
+    if constexpr (m_biquintic) {
+      const Real hn = m_ne(in+1) - m_ne(in);
+      quintic_basis((ne - m_ne(in))/hn, hn, (iv == ECLOGP) ? 1 : 0, wnh);
+    }
     // (n, Y)-only parts of the ion/Coulomb terms, identical at every T.
     const CoulombPrep cp = coulomb_prep(n, Y);
     const bool entropy = (iv == ECENT);
     const bool derivs  = (iv >= ECDEPSDT);
 
     auto f = [=](int it) {
-      Real var_pt = wn0*m_table(iv, in+0, it) + wn1*m_table(iv, in+1, it);
+      Real var_pt;
+      if constexpr (m_biquintic) {  // at a T node the interpolant is the node datum
+        Real a[3];
+        herm_nsum(in, it, wnh, a);
+        var_pt = (iv == ECLOGP) ? ne*ne*a[0]
+               : (iv == ECENT)  ? -a[1] : a[0] - m_t(it)*a[1];
+      } else {
+        var_pt = lin(iv, wn0*m_table(iv, in+0, it) + wn1*m_table(iv, in+1, it));
+      }
       var_pt = add_rad_ion_lin(iv, var_pt, n, m_t(it), m_log_t(it), Y, cp,
                                nucleon_terms(cp, n, m_t(it), m_log_t(it), entropy,
                                              derivs));
@@ -714,12 +887,24 @@ class EOSHelmholtz : public EOSPolicyInterface {
     if (flo == 0) { return m_t(ilo); }
     if (fhi == 0) { return m_t(ihi); }
 
-    Real const v_lo = wn0*m_table(iv, in+0, ilo) + wn1*m_table(iv, in+1, ilo);
-    Real const v_hi = wn0*m_table(iv, in+0, ihi) + wn1*m_table(iv, in+1, ihi);
+    Real const v_lo = m_biquintic ? 0.0
+                    : wn0*m_table(iv, in+0, ilo) + wn1*m_table(iv, in+1, ilo);
+    Real const v_hi = m_biquintic ? 0.0
+                    : wn0*m_table(iv, in+0, ihi) + wn1*m_table(iv, in+1, ihi);
+    Real ah[2][3];
+    if constexpr (m_biquintic) {
+      herm_nsum(in, ilo, wnh, ah[0]);
+      herm_nsum(in, ihi, wnh, ah[1]);
+    }
     auto g = [=](Real lt) {
-      Real wt     = (lt - ltlo)/(lthi - ltlo);
-      Real var_pt = (1.0 - wt)*v_lo + wt*v_hi;
       const Real T = Kokkos::exp(lt);
+      Real var_pt;
+      if constexpr (m_biquintic) {
+        var_pt = herm_tsum(iv, ilo, ne, T, ah);
+      } else {
+        Real wt = (lt - ltlo)/(lthi - ltlo);
+        var_pt  = lin(iv, (1.0 - wt)*v_lo + wt*v_hi);
+      }
       return var - add_rad_ion_lin(iv, var_pt, n, T, lt, Y, cp,
                                    nucleon_terms(cp, n, T, lt, entropy, derivs));
     };
@@ -760,6 +945,11 @@ class EOSHelmholtz : public EOSPolicyInterface {
   static constexpr Real m_min_h = 0.0;
   bool m_initialized;
   bool use_coulomb = true;  // ion Coulomb correction
+#ifdef EIR_BIQUINTIC
+  static constexpr bool m_biquintic = true;   // Timmes Hermite scheme
+#else
+  static constexpr bool m_biquintic = false;  // bilinear channels
+#endif
   bool coulomb_thermal = false;  // OCP fit (true) or static Wigner-Seitz lattice (false)
   bool use_excitation = true;  // heavy-nucleus excitation energy
   Real nucleon_C = 0.0;     // like-nucleon mean field [MeV fm^3]
@@ -771,6 +961,13 @@ class EOSHelmholtz : public EOSPolicyInterface {
   DvceArray1D<Real> m_t;       // exp(m_log_t), so scans need no exp per node
   DvceArray3D<Real> m_table;   // (ECNVARS, m_nn, m_nt)
   FDTable fd;                  // free-nucleon Fermi-Dirac functions
+  // Biquintic only: n_e nodes and, per node, F and its derivatives at index
+  // 3*(T order) + (n_e order), then dP/dn_e and eta with their first and cross
+  // derivatives at HDPDN/HETA + 2*(T order) + (n_e order).
+  enum { HDPDN = 9, HETA = 13, HNVARS = 17 };
+  DvceArray1D<Real> m_ne;
+  DvceArray3D<Real> m_herm;    // (m_nn, m_nt, HNVARS)
+  void read_timmes_table(const std::string &fname, Real min_Ye, Real max_Ye);
 
  public:
   static constexpr Real hbarc = 197.3269804;  // MeV fm

@@ -203,6 +203,10 @@ class PrimitiveSolverHydro {
       // Read the CompOSE (NSE) and Helmholtz (out-of-NSE) tables.
       std::string fname = pin->GetString(block, "table");
       std::string helm_fname = pin->GetString(block, "helm_table");
+      // helm_interp = bilinear (per channel, helm_table is an .athtab file) or
+      // biquintic (Timmes' Hermite scheme, helm_table is helm_table.dat)
+      ps.GetEOSMutable().SetHelmholtzInterpolation(
+          pin->GetOrAddString(block, "helm_interp", "bilinear"));
       // Reference baryon mass; the default is the Fe-56 mass per baryon, so that
       // E_B = 0 is the most bound state (GR-Athena++ hydro/bmass).
       Real bmass = pin->GetOrAddReal(block, "bmass", 930.4117);

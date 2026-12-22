@@ -718,6 +718,9 @@ class EOSTransition : public EOSPolicyInterface, public LogPolicy,
   //! k_a, d: excitation level density Ah/k_a [1/MeV] and gap d/sqrt(Ah) [MeV].
   void SetHelmholtzExcitation(bool use, Real k_a, Real d);
   void SetHelmholtzNucleonC(Real C, Real C_np) { helmholtz_eos.SetNucleonC(C, C_np); }
+  void SetHelmholtzInterpolation(const std::string &scheme) {
+    helmholtz_eos.SetInterpolation(scheme);
+  }
   void SetHelmholtzRampDecades(Real n_dec, Real T_dec) {
     m_helm_n_ramp_dec = n_dec; m_helm_T_ramp_dec = T_dec;
     if (m_initialized) update_bounds();
