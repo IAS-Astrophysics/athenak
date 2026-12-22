@@ -221,11 +221,11 @@ class EOSHelmholtz : public EOSPolicyInterface {
       el[2] = herm_tsum(ECDPDT,   it, ne, T, a1);
       el[3] = herm_tsum(ECDEPSDT, it, ne, T, a0);
       el[4] = herm_cell(ECDPDN, in, it, ne, T);
-    } else {
-      for (int c = 0; c < 5; ++c) { el[c] = elec(chan[c], ne, T, ln_ne, lT); }
     }
+    // bilinear: each lookup next to its use, as fewer values stay live
     auto ch = [&](int c) {
-      return add_rad_ion_lin(chan[c], el[c], n, T, lT, Y, cp, nt);
+      const Real v = m_biquintic ? el[c] : elec(chan[c], ne, T, ln_ne, lT);
+      return add_rad_ion_lin(chan[c], v, n, T, lT, Y, cp, nt);
     };
     Real pres    = ch(0);
     Real eps     = ch(1);
