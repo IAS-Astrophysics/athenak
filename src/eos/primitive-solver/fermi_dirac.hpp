@@ -197,77 +197,74 @@ struct FDGas {
   Real r12;
 };
 
-//! Below fd_x_series the small-x expansions truncated after x^4 are exact to < 1e-16.
-constexpr Real fd_x_series = 1.0e-2;
+//! Below fd_x_min the classical limit eta = log(x), r32 = r12 = 1 is exact to roundoff.
+constexpr Real fd_x_min = 1.0e-16;
 
-//! For x >= fd_x_series the free energy per nucleon g = eta - r32 (in units of T) is
-//! tabulated with g' = r32 and g'' = r12 - r32 on a uniform grid in y = log(x) and
-//! interpolated by quintic Hermite polynomials, so eta = g + g', r32 = g' and
-//! r12 = g' + g'' are thermodynamically consistent. The rational approximations,
-//! inlined at every EOS call site, make the GPU kernels spill.
+//! For x >= fd_x_min the free energy per nucleon g = eta - r32 (in units of T) less its
+//! classical part y - 1, G = g - y + 1, is tabulated with G' = r32 - 1 and
+//! G'' = r12 - r32 on a uniform grid in y = log(x) and interpolated by quintic Hermite
+//! polynomials, so eta = G + y + G', r32 = 1 + G' and r12 = r32 + G'' are
+//! thermodynamically consistent. Callers pass log(x), which at fixed
+//! (n, Y) is linear in log(T), so an evaluation needs no transcendental function.
 class FDTable {
  public:
-  static constexpr int nx = 2000;
+  static constexpr int nx = 3600;
   static constexpr Real dy = 0.02;
 
   FDTable() : m_f("fd table", 1, 3) {}
 
   //! Fill the table from the rational approximations (host).
   void Build() {
-    m_y0 = std::log(fd_x_series);
+    m_y0 = std::log(fd_x_min);
     Kokkos::realloc(m_f, nx, 3);
     auto h = Kokkos::create_mirror_view(m_f);
     for (int j = 0; j < nx; ++j) {
-      const Real x = std::exp(m_y0 + j*dy);
+      const Real y = m_y0 + j*dy, x = std::exp(y);
       const Real eta = InverseFermiOneHalf(0.886226925452758014*x);
       const Real r32 = FermiThreeHalves(eta)/(1.32934038817913702*x);
       const Real r12 = 1.77245385090551603*x/FermiMinusOneHalf(eta);
-      h(j, 0) = eta - r32;
-      h(j, 1) = dy*r32;
+      h(j, 0) = eta - r32 - y + 1.0;
+      h(j, 1) = dy*(r32 - 1.0);
       h(j, 2) = dy*dy*(r12 - r32);
     }
     Kokkos::deep_copy(m_f, h);
   }
 
-  //! eta from x = calF_{1/2}(eta) = n lambda^3/g; lnx = log(x).
-  KOKKOS_INLINE_FUNCTION Real EtaFromX(Real x, Real lnx) const {
-    if (x < fd_x_series) {
-      return lnx + x*(3.53553390593273786e-01 + x*(-4.95008972987525525e-03 +
-                   x*(1.48385771288723329e-04 - x*4.42563011899670686e-06)));
-    }
+  //! eta from lnx = log(x), x = calF_{1/2}(eta) = n lambda^3/g.
+  KOKKOS_INLINE_FUNCTION Real EtaFromLnx(Real lnx) const {
+    if (lnx < m_y0) { return lnx; }
     int j;
     Real u;
     Locate(lnx, j, u);
-    return Interp(0, j, u) + Interp(1, j, u)*(1.0/dy);
+    const Real d1 = Interp(1, j, u)*(1.0/dy);
+    return Interp(0, j, u) + lnx + d1;
   }
 
   //! eta = false skips eta (returned as 0), r12 = false skips r12 (returned as 1).
-  KOKKOS_INLINE_FUNCTION FDGas GasFromX(Real x, bool eta, bool r12) const {
+  KOKKOS_INLINE_FUNCTION FDGas GasFromLnx(Real lnx, bool eta, bool r12) const {
     FDGas g;
-    if (x < fd_x_series) {
-      g.eta = eta ? EtaFromX(x, Kokkos::log(x)) : 0.0;
-      g.r32 = 1.0 + x*(1.76776695296636893e-01 + x*(-3.30005981991683640e-03 +
-                    x*(1.11289328466542510e-04 - x*3.54050409519736540e-06)));
-      g.r12 = r12 ? 1.0 + x*(3.53553390593273786e-01 + x*(-9.90017945975051050e-03 +
-                    x*(4.45157313866170040e-04 - x*1.77025204759868274e-05))) : 1.0;
+    if (lnx < m_y0) {
+      g.eta = lnx;
+      g.r32 = g.r12 = 1.0;
       return g;
     }
     int j;
     Real u;
-    Locate(Kokkos::log(x), j, u);
-    g.r32 = Interp(1, j, u)*(1.0/dy);
-    g.eta = eta ? Interp(0, j, u) + g.r32 : 0.0;
+    Locate(lnx, j, u);
+    const Real d1 = Interp(1, j, u)*(1.0/dy);
+    g.r32 = 1.0 + d1;
+    g.eta = eta ? Interp(0, j, u) + lnx + d1 : 0.0;
     g.r12 = r12 ? g.r32 + Interp(2, j, u)*(1.0/(dy*dy)) : 1.0;
     return g;
   }
 
  private:
   KOKKOS_INLINE_FUNCTION void Locate(Real lnx, int &j, Real &u) const {
-    const Real t = (lnx - m_y0)*(1.0/dy);
+    const Real t = Kokkos::fmin((lnx - m_y0)*(1.0/dy), nx - 1.0);
     j = Kokkos::min(static_cast<int>(t), nx - 2);
     u = t - j;
   }
-  //! d^k g/dy^k of the quintic Hermite interpolant at u in cell j (Timmes & Swesty 2000
+  //! d^k G/dy^k of the quintic Hermite interpolant at u in cell j (Timmes & Swesty 2000
   //! basis), times dy^k.
   KOKKOS_INLINE_FUNCTION Real Interp(int k, int j, Real u) const {
     Real v = 0.0;
@@ -292,8 +289,8 @@ class FDTable {
     return v;
   }
 
-  DvceArray2D<Real> m_f;  // (nx, 3): g, dy g', dy^2 g''
-  Real m_y0;              // log(fd_x_series)
+  DvceArray2D<Real> m_f;  // (nx, 3): G, dy G', dy^2 G''
+  Real m_y0;              // log(fd_x_min)
 };
 
 }  // namespace Primitive
