@@ -231,11 +231,10 @@ GeodesicGrid::GeodesicGrid(int nlev, bool rotate, bool fluxes) :
       }
     }
 
-    // rotate geodesic mesh; cache OptimalAngles per nlev (expensive, and
-    // deterministic per nlev) so all SphericalGrids at that nlev reuse it.
+    // rotate geodesic mesh; OptimalAngles is expensive and depends only on nlev, so
+    // its result is cached for all grids built at the same level
     if (rotate_geo) {
-      // file-scoped cache: nlev → (zeta, psi)
-      static std::map<int, std::pair<Real,Real>> angle_cache;
+      static std::map<int, std::pair<Real,Real>> angle_cache;  // nlev -> (zeta, psi)
 
       Real rotangles[2];
       auto it = angle_cache.find(nlevel);

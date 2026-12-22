@@ -75,7 +75,7 @@ SphericalShellsOutput::SphericalShellsOutput(ParameterInput *pin, Mesh *pm,
     }
   }
 
-  // interpolation points per axis (<=0 → default full 2*ng stencil)
+  // interpolation points per axis (<= 0 selects the full 2*ng stencil)
   ninterp_ = pin->GetOrAddInteger(op.block_name, "ninterp", -1);
 
   // Create SphericalGrid objects for each radius
@@ -90,8 +90,8 @@ SphericalShellsOutput::~SphericalShellsOutput() {
 }
 
 void SphericalShellsOutput::LoadOutputData(Mesh *pm) {
-  // NOTE: under AMR, SphericalGrid::InterpolateToSphere rebuilds its own
-  // interpolation indices and weights internally (main convention).
+  // under AMR, SphericalGrid::InterpolateToSphere rebuilds its own interpolation
+  // indices and weights
   int nout_vars = outvars.size();
 
   // Allocate output array: (nradii, nvars)

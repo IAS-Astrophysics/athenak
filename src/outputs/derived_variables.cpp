@@ -939,10 +939,9 @@ void ComputeMhdAngmom(DvceArray5D<Real> &dv, int base_slot, Mesh *pm) {
 //   [0] rho, [1-3] (v_r, v_theta, v_phi), [4-6] (B_r, B_theta, B_phi), [7] rho*v_r,
 //   [8] -B_r*B_phi and [9] -B_theta*B_phi (Maxwell stresses), [10] rho*v_r*v_phi
 //   (Reynolds stress), [11] thermal pressure, [12] |B|^2, [13] kinetic energy density.
-// Unlike the other kernels this runs over the FULL array extent (ghost zones included),
-// reading the ghost-filled conserved variables u0/bcc0 rather than w0 (whose ghost zones
-// are not filled), so that the azimuthal-average interpolation stencil never reads
-// uninitialised values. [non-relativistic, ideal EOS]
+// Computed over the full array extent (ghost zones included) from the ghost-filled
+// conserved variables u0/bcc0, not w0, so that interpolation stencils reaching into
+// ghost zones (azavg) never read uninitialised values. [non-relativistic, ideal EOS]
 void ComputeMhdCartToSph(DvceArray5D<Real> &dv, int base_slot, Mesh *pm) {
   int nmb = pm->pmb_pack->nmb_thispack;
   auto &indcs = pm->mb_indcs;

@@ -541,7 +541,7 @@ class AzimuthalAverageOutput : public OutputType {
   int nr, ntheta, nphi;
   Real rmin, rmax;
   bool log_spacing;
-  bool uniform_theta_;  // true → uniform θ spacing; false → uniform cos(θ)
+  bool uniform_theta_;  // true: uniform in theta; false: uniform in cos(theta)
   std::vector<Real> radii;
   std::vector<Real> theta_grid;
   // SphericalSurface objects are kept only when adaptive=true; otherwise freed
@@ -550,14 +550,13 @@ class AzimuthalAverageOutput : public OutputType {
 
   // Fused interpolation tables (all radii concatenated).
   // Layout: flat index = ir * nphi * ntheta + ip * ntheta + it
-  // Reduces nr*nout_vars Kokkos kernel launches to nout_vars launches.
   DualArray2D<int>  fused_indcs;   // (total_angles, 4)
   DualArray3D<Real> fused_wghts;   // (total_angles, ninterp, 3)
   int ng_, ninterp_;               // mesh ghost-zone depth; points per axis
   int is_, js_, ks_;               // active-zone start indices (= ng_)
   bool adaptive_;                  // true when AMR is active
 
-  void BuildFusedArrays();          // copy surface tables → fused arrays
+  void BuildFusedArrays();          // copy surface tables into the fused arrays
 };
 
 //----------------------------------------------------------------------------------------

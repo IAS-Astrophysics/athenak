@@ -30,7 +30,7 @@ GeodesicSurfaceOutput::GeodesicSurfaceOutput(ParameterInput *pin, Mesh *pm,
   Real rad  = pin->GetReal(op.block_name, "radius");
   int  nlev = pin->GetOrAddInteger(op.block_name, "nlev", 4);
 
-  // interpolation points per axis (<=0 → default full 2*ng stencil)
+  // interpolation points per axis (<= 0 selects the full 2*ng stencil)
   ninterp_ = pin->GetOrAddInteger(op.block_name, "ninterp", -1);
 
   pgrid = new SphericalGrid(pm->pmb_pack, nlev, rad, ninterp_);
@@ -39,8 +39,8 @@ GeodesicSurfaceOutput::GeodesicSurfaceOutput(ParameterInput *pin, Mesh *pm,
 GeodesicSurfaceOutput::~GeodesicSurfaceOutput() { delete pgrid; }
 
 void GeodesicSurfaceOutput::LoadOutputData(Mesh *pm) {
-  // NOTE: under AMR, SphericalGrid::InterpolateToSphere rebuilds its own
-  // interpolation indices and weights internally (main convention).
+  // under AMR, SphericalGrid::InterpolateToSphere rebuilds its own interpolation
+  // indices and weights
   int nout_vars = outvars.size();
   Kokkos::realloc(outarray, nout_vars, 1, 1, 1, pgrid->nangles);
 

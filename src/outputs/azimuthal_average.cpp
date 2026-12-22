@@ -40,7 +40,7 @@ AzimuthalAverageOutput::AzimuthalAverageOutput(ParameterInput *pin, Mesh *pm,
   ks_ = indcs.ks;
   adaptive_ = pm->adaptive;
 
-  // interpolation points per axis (<=0 → default full 2*ng stencil)
+  // interpolation points per axis (<= 0 selects the full 2*ng stencil)
   ninterp_ = pin->GetOrAddInteger(op.block_name, "ninterp", -1);
   if (ninterp_ <= 0) ninterp_ = 2 * ng_;  // resolve default (validated below)
 
@@ -88,16 +88,12 @@ AzimuthalAverageOutput::AzimuthalAverageOutput(ParameterInput *pin, Mesh *pm,
   for (int j = 0; j < ntheta; ++j)
     theta_grid[j] = surfaces[0]->polar_pos.h_view(j, 0);
 
-  // Flatten per-radius tables into fused arrays.  For non-AMR runs the
-  // SphericalSurface objects are then freed to recover ~1 MB/surface.
+  // Flatten the per-radius tables into the fused arrays; without AMR the
+  // SphericalSurface objects are not needed afterwards.
   BuildFusedArrays();
   if (!adaptive_)
     surfaces.clear();
 }
-
-//----------------------------------------------------------------------------------------
-//! \fn AzimuthalAverageOutput::~AzimuthalAverageOutput
-//! \brief destructor
 
 AzimuthalAverageOutput::~AzimuthalAverageOutput() {
   surfaces.clear();
@@ -193,8 +189,8 @@ void AzimuthalAverageOutput::LoadOutputData(Mesh *pm) {
   };
 
   if (ninterp_ == 1) {
-    // Nearest-cell path: single cell read per angle, no weights.
-    // The anchor is the containing cell (main's odd-stencil convention).
+    // Nearest-cell path: one cell read per angle, no weights; the anchor index is
+    // the cell containing the point (odd stencil).
     for (int n = 0; n < nout_vars; ++n) {
       int  v   = outvars[n].data_index;
       auto val = *(outvars[n].data_ptr);
@@ -215,9 +211,8 @@ void AzimuthalAverageOutput::LoadOutputData(Mesh *pm) {
   } else {
     // Lagrange interpolation path (ninterp_ > 1, odd or even).
     auto f_wghts = fused_wghts.d_view;
-    // Stencil spans cells ii{1,2,3} - nleft .. ii{1,2,3} - nleft + nintp - 1,
-    // the same convention as SphericalGrid on main; is/js/ks are active-zone
-    // starts (= ng_) that offset into the ghost-padded array.
+    // Stencil spans cells ii{1,2,3} - nleft .. ii{1,2,3} - nleft + nintp - 1, as in
+    // SphericalSurface; is/js/ks offset into the ghost-padded array.
     int nintp = ninterp_;
     int nleft = nintp / 2;
 
@@ -225,7 +220,7 @@ void AzimuthalAverageOutput::LoadOutputData(Mesh *pm) {
       int  v   = outvars[n].data_index;
       auto val = *(outvars[n].data_ptr);
 
-      // Single kernel over ALL nr*nphi*ntheta angles (was nr separate kernels).
+      // one kernel over all nr*nphi*ntheta angles
       par_for("azavg_interp", DevExeSpace(), 0, total_angles - 1,
           KOKKOS_LAMBDA(int idx) {
             int ii0 = f_indcs(idx, 0);
@@ -249,7 +244,7 @@ void AzimuthalAverageOutput::LoadOutputData(Mesh *pm) {
             }
           });
 
-      // One device->host sync per variable (was one per radius per variable).
+      // one device->host sync per variable
       fused_vals.template modify<DevExeSpace>();
       fused_vals.template sync<HostMemSpace>();
       phi_average(n);
