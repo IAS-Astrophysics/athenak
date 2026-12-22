@@ -92,6 +92,19 @@ std::vector<VarSpec> MhdOutputVars(MeshBlockPack* p) {
     { "mhd_curv",      { { nullptr, { {"curv",0} },      ComputeMhdCurv } } },
     { "mhd_k_jxb",     { { nullptr, { {"k_jxb",0} },     ComputeMhdKJxB } } },
     { "mhd_curv_perp", { { nullptr, { {"curv_perp",0} }, ComputeMhdCurvPerp } } },
+    // angular momentum density L = r x rho*v about the origin, and |L|^2
+    { "mhd_angmom", { { nullptr, {
+        {"angmom_x",0}, {"angmom_y",1}, {"angmom_z",2}, {"angmom2",3},
+    }, ComputeMhdAngmom } } },
+    // Cartesian-to-spherical diagnostics about the origin (14 channels): density,
+    // spherical v and B components, radial mass flux, Maxwell/Reynolds stresses and
+    // energetics; computed over ghost zones too (see ComputeMhdCartToSph)
+    { "mhd_cart_to_sph", { { nullptr, {
+        {"rho",0},      {"vr",1},       {"vtheta",2},    {"vphi",3},
+        {"Br",4},       {"Btheta",5},   {"Bphi",6},      {"rho_vr",7},
+        {"max_rphi",8}, {"max_tphi",9}, {"rey_rphi",10}, {"press",11},
+        {"Bmag2",12},   {"Ekin",13},
+    }, ComputeMhdCartToSph } } },
     // contravariant four-current; SelectMhdJcon makes MHD save w0/bcc0 every step
     { "mhd_jcon", { { nullptr, {
         {"jcon0",0}, {"jcon1",1}, {"jcon2",2}, {"jcon3",3},

@@ -1,0 +1,138 @@
+# AthenaK input file for tests of the spherical-geometry output types (sph, azavg,
+# sphshell, geosph) and of the angular momentum and Cartesian-to-spherical derived
+# variables (tst/test_suite/outputs/test_sph_outputs_cpu.py): a large-amplitude oblique
+# MHD wave in 3D, run for 10 cycles, on a mesh centered on the origin so that spheres of
+# radius <= 0.25 lie inside it. The mesh has different lengths in all three directions
+# so that swapping any two components would be detected. The test derives a hydro
+# variant of this file by replacing the <mhd> block.
+
+<comment>
+problem   = spherical output tests (MHD linear wave)
+
+<job>
+basename  = SphTest
+
+<mesh>
+nghost    = 2
+nx1       = 32
+x1min     = -1.5
+x1max     = 1.5
+ix1_bc    = periodic
+ox1_bc    = periodic
+
+nx2       = 16
+x2min     = -0.75
+x2max     = 0.75
+ix2_bc    = periodic
+ox2_bc    = periodic
+
+nx3       = 16
+x3min     = -0.375
+x3max     = 0.375     # differs from x2, so the wave has no x2<->x3 symmetry
+ix3_bc    = periodic
+ox3_bc    = periodic
+
+<meshblock>
+nx1       = 8
+nx2       = 8
+nx3       = 8
+
+<time>
+evolution  = dynamic
+integrator = rk2
+cfl_number = 0.3
+nlim       = 10
+tlim       = 1.0
+ndiag      = 1
+
+<mhd>
+eos         = ideal
+reconstruct = plm
+rsolver     = hlld
+gamma       = 1.66666666667
+
+<problem>
+pgen_name = linear_wave
+wave_flag = 0
+amp       = 0.1
+dens      = 1.0
+pgas      = 0.6
+vx0       = 0.0
+vy0       = 0.0
+vz0       = 0.0
+bx0       = 1.0
+by0       = 1.4142136
+bz0       = 0.5
+along_x1  = false
+along_x2  = false
+along_x3  = false
+
+# output blocks (the test replaces everything below this line for the hydro variant)
+
+# primitives and cell-centered field, from which the derived variables are recomputed
+<output1>
+file_type = bin
+variable  = mhd_w_bcc
+dcycle    = 5
+
+# derived variables
+<output2>
+file_type = bin
+variable  = mhd_angmom
+dcycle    = 5
+
+<output3>
+file_type = bin
+variable  = mhd_cart_to_sph
+dcycle    = 5
+
+# density on two spheres, as points (sph) and averaged over phi (azavg) on the same
+# angular grid and with the same default interpolation stencil
+<output4>
+file_type = sph
+variable  = mhd_w_d
+dcycle    = 5
+nradii    = 2
+r_min     = 0.1
+r_max     = 0.25
+ntheta    = 8
+
+<output5>
+file_type = azavg
+variable  = mhd_w_d
+dcycle    = 5
+nr        = 2
+rmin      = 0.1
+rmax      = 0.25
+ntheta    = 8
+
+# nearest-cell sampling (ninterp = 1) on a grid uniform in theta
+<output6>
+file_type     = azavg
+variable      = mhd_cart_to_sph
+dcycle        = 5
+nr            = 2
+rmin          = 0.1
+rmax          = 0.25
+ntheta        = 8
+ninterp       = 1
+uniform_theta = true
+
+# surface integrals of the density over spheres at the shell centers r = 0.15, 0.25,
+# and the density on the geodesic grid at r = 0.25 used for the second one
+<output7>
+file_type        = sphshell
+variable         = mhd_w_d
+dcycle           = 5
+nr               = 2
+rmin             = 0.1
+rmax             = 0.3
+nlev             = 2
+surface_integral = true
+
+<output8>
+file_type = geosph
+variable  = mhd_w_d
+dcycle    = 5
+radius    = 0.25
+nlev      = 2

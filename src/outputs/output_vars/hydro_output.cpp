@@ -56,6 +56,10 @@ std::vector<VarSpec> HydroOutputVars(MeshBlockPack* p) {
     // --- derived quantities (computed into derived_var) ---
     { "hydro_wz",   { { nullptr, { {"vorz",0} }, ComputeHydroVorz } } },
     { "hydro_w2",   { { nullptr, { {"vor2",0} }, ComputeHydroVor2 } } },
+    // angular momentum density L = r x rho*v about the origin, and |L|^2
+    { "hydro_angmom", { { nullptr, {
+        {"angmom_x",0}, {"angmom_y",1}, {"angmom_z",2}, {"angmom2",3},
+    }, ComputeHydroAngmom } } },
     // all 23 SGS terms of the Hydro equations (labels hydro_sgs_1 .. hydro_sgs_23)
     { "hydro_sgs",  { { nullptr, NumberedFields("hydro_sgs_", 23), ComputeHydroSgs } } },
   };

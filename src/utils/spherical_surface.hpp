@@ -31,13 +31,16 @@ enum class SphThetaSpacing {uniform_theta, uniform_costheta};
 enum class SphThetaCentering {cell, node};
 
 //----------------------------------------------------------------------------------------
-//! \brief layout of the angular grid of a SphericalSurface. Defaults to the node centered
-//! grid uniform in cos(theta) with nphi = 2*ntheta that the class has always used; the
-//! cell centered grid uniform in theta is opt-in.
+//! \brief layout of the angular grid of a SphericalSurface, and the width of the Lagrange
+//! interpolation stencil. Defaults to the node centered grid uniform in cos(theta) with
+//! nphi = 2*ntheta and the full 2*ng point stencil that the class has always used; the
+//! cell centered grid uniform in theta and narrower stencils (down to ninterp = 1, i.e.
+//! nearest cell) are opt-in.
 struct SphericalSurfaceAngles {
   SphThetaSpacing theta_spacing = SphThetaSpacing::uniform_costheta;
   SphThetaCentering theta_centering = SphThetaCentering::node;
   int nphi = -1;  // number of gridpoints along phi, any value < 0 selects 2*ntheta
+  int ninterp = -1;  // interpolation points per axis, any value <= 0 selects 2*ng
 };
 
 //----------------------------------------------------------------------------------------
@@ -60,6 +63,7 @@ class SphericalSurface {
   int nangles;  // total number of gridpoints per surface, ntheta*nphi
   int ntheta;   // number of gridpoints along theta direction
   int nphi;     // number of gridpoints along phi direction
+  int ninterp;  // number of interpolation points along each dimension (<= 2*ng+1)
   int nradii;   // number of surfaces
   int npoints;  // total number of grid points, nradii*nangles
   SphThetaSpacing theta_spacing;      // layout of the theta grid

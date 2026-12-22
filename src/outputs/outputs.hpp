@@ -8,6 +8,7 @@
 //! \file outputs.hpp
 //  \brief provides classes to handle ALL types of data output
 
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -15,6 +16,8 @@
 
 #include "athena.hpp"
 #include "io_wrapper.hpp"
+#include "geodesic-grid/spherical_grid.hpp"
+#include "utils/spherical_surface.hpp"
 
 #define NHISTORY_VARIABLES 20
 #if NHISTORY_VARIABLES > NREDUCTION_VARIABLES
@@ -149,6 +152,9 @@ void ComputeMhdJcon(DvceArray5D<Real>& dv, int base_slot, Mesh* pm);
 void SelectMhdJcon(Mesh* pm);   // on_select hook for mhd_jcon
 void ComputeMhdSgs(DvceArray5D<Real>& dv, int base_slot, Mesh* pm);
 void ComputeMhdDynamoKs(DvceArray5D<Real>& dv, int base_slot, Mesh* pm);
+void ComputeHydroAngmom(DvceArray5D<Real>& dv, int base_slot, Mesh* pm);
+void ComputeMhdAngmom(DvceArray5D<Real>& dv, int base_slot, Mesh* pm);
+void ComputeMhdCartToSph(DvceArray5D<Real>& dv, int base_slot, Mesh* pm);
 void ComputeRadCoord(DvceArray5D<Real>& dv, int base_slot, Mesh* pm);
 void ComputeRadFluid(DvceArray5D<Real>& dv, int base_slot, Mesh* pm);
 void ComputeRadCoordFluid(DvceArray5D<Real>& dv, int base_slot, Mesh* pm);
@@ -479,13 +485,13 @@ class CartesianGridOutput : public OutputType {
 class SphericalSurface;
 
 //----------------------------------------------------------------------------------------
-//! \class SphericalGridOutput
-//  \brief derived OutputType class for output on a Cartesian grid
+//! \class SphericalSurfaceOutput
+//  \brief derived OutputType class for output on a spherical surface
 class SphericalSurfaceOutput : public OutputType {
  public:
   SphericalSurfaceOutput(ParameterInput *pin, Mesh *pm, OutputParameters oparams);
   ~SphericalSurfaceOutput();
-  //! Interpolate the data on the Cartesian grid and handle MPI communication
+  //! Interpolate mesh data onto the spherical surface and handle MPI communication
   void LoadOutputData(Mesh *pm) override;
   //! Write the data to file
   void WriteOutputFile(Mesh *pm, ParameterInput *pin) override;
@@ -495,6 +501,78 @@ class SphericalSurfaceOutput : public OutputType {
   Real xc_off, yc_off, zc_off;  // center offset from the tracked object's position
   bool dump_weights;  // write the quadrature weight of each point to file
 };
+
+//----------------------------------------------------------------------------------------
+//! \class SphericalShellsOutput
+//  \brief derived OutputType class for spherically integrated output over shells
+class SphericalShellsOutput : public OutputType {
+ public:
+  SphericalShellsOutput(ParameterInput *pin, Mesh *pm, OutputParameters oparams);
+  ~SphericalShellsOutput();
+  //! Interpolate and integrate data over spherical shells
+  void LoadOutputData(Mesh *pm) override;
+  //! Write the integrated data to file
+  void WriteOutputFile(Mesh *pm, ParameterInput *pin) override;
+ private:
+  int nr;                                           // number of radial shells
+  Real rmin, rmax;                                  // min and max radii
+  bool log_spacing;                                 // use logarithmic spacing
+  // if true, r0^2 dOmega; else shell volume weight
+  bool surface_integral;
+  // interpolation points per axis (1=nearest-cell, -1=full mesh default)
+  int ninterp_;
+  std::vector<Real> radii;                          // array of shell center radii
+  // array of shell face radii (nr+1 values)
+  std::vector<Real> radii_faces;
+  std::vector<std::unique_ptr<SphericalGrid>> spheres;  // grid for each shell
+};
+
+//----------------------------------------------------------------------------------------
+//! \class AzimuthalAverageOutput
+//  \brief derived OutputType class for phi-averaged output on (r, theta) grid
+class AzimuthalAverageOutput : public OutputType {
+ public:
+  AzimuthalAverageOutput(ParameterInput *pin, Mesh *pm, OutputParameters oparams);
+  ~AzimuthalAverageOutput();
+  void LoadOutputData(Mesh *pm) override;
+  void WriteOutputFile(Mesh *pm, ParameterInput *pin) override;
+
+ private:
+  int nr, ntheta, nphi;
+  Real rmin, rmax;
+  bool log_spacing;
+  bool uniform_theta_;  // true: uniform in theta; false: uniform in cos(theta)
+  std::vector<Real> radii;
+  std::vector<Real> theta_grid;
+  // SphericalSurface objects are kept only when adaptive=true; otherwise freed
+  // after their interpolation tables are copied into the fused arrays below.
+  std::vector<std::unique_ptr<SphericalSurface>> surfaces;
+
+  // Fused interpolation tables (all radii concatenated).
+  // Layout: flat index = ir * nphi * ntheta + ip * ntheta + it
+  DualArray2D<int>  fused_indcs;   // (total_angles, 4)
+  DualArray3D<Real> fused_wghts;   // (total_angles, ninterp, 3)
+  int ng_, ninterp_;               // mesh ghost-zone depth; points per axis
+  int is_, js_, ks_;               // active-zone start indices (= ng_)
+  bool adaptive_;                  // true when AMR is active
+
+  void BuildFusedArrays();          // copy surface tables into the fused arrays
+};
+
+//----------------------------------------------------------------------------------------
+//! \class GeodesicSurfaceOutput
+//  \brief derived OutputType class for output on a geodesic grid at a given radius
+class GeodesicSurfaceOutput : public OutputType {
+ public:
+  GeodesicSurfaceOutput(ParameterInput *pin, Mesh *pm, OutputParameters oparams);
+  ~GeodesicSurfaceOutput();
+  void LoadOutputData(Mesh *pm) override;
+  void WriteOutputFile(Mesh *pm, ParameterInput *pin) override;
+ private:
+  SphericalGrid *pgrid;
+  int ninterp_;   // interpolation points per axis (1=nearest-cell, -1=full mesh default)
+};
+
 //----------------------------------------------------------------------------------------
 //! \class EventLogOutput
 //  \brief derived OutputType class for event counter data

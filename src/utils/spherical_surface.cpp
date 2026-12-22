@@ -34,6 +34,8 @@ SphericalSurface::SphericalSurface(MeshBlockPack *pmy_pack, int ntheta,
                                    Real zc, const AngleOptions &aopt)
     : ntheta(ntheta),
       nphi((aopt.nphi < 0) ? 2 * ntheta : aopt.nphi),
+      ninterp((aopt.ninterp <= 0) ? 2 * pmy_pack->pmesh->mb_indcs.ng
+                                  : aopt.ninterp),
       nradii(static_cast<int>(rad.size())),
       theta_spacing(aopt.theta_spacing),
       theta_centering(aopt.theta_centering),
@@ -65,6 +67,13 @@ SphericalSurface::SphericalSurface(MeshBlockPack *pmy_pack, int ntheta,
               << std::endl;
     exit(EXIT_FAILURE);
   }
+  // the stencil may not reach beyond the ghost zones of the MeshBlock owning a point
+  if (ninterp > 2 * ng + 1) {
+    std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
+              << std::endl << "SphericalSurface requires ninterp <= 2*ng+1 = "
+              << 2 * ng + 1 << ", got ninterp = " << ninterp << std::endl;
+    exit(EXIT_FAILURE);
+  }
 
   nangles = ntheta * nphi;
   npoints = nradii * nangles;
@@ -86,7 +95,7 @@ SphericalSurface::SphericalSurface(MeshBlockPack *pmy_pack, int ntheta,
   Kokkos::realloc(cart_pos, npoints, 3);
   Kokkos::realloc(interp_vals, npoints);
   Kokkos::realloc(interp_indcs, npoints, 4);
-  Kokkos::realloc(interp_wghts, npoints, 2 * ng, 3);
+  Kokkos::realloc(interp_wghts, npoints, ninterp, 3);
 
   InitializeAngleAndWeights();
   InitializeRadius();
@@ -205,6 +214,11 @@ void SphericalSurface::SetInterpolationIndices() {
   int nmb = pmy_pack->nmb_thispack;
   auto &rcoord = cart_pos;
   auto &iindcs = interp_indcs;
+  // The stencil covers cells ii-nleft .. ii-nleft+ninterp-1 (nleft = ninterp/2). For an
+  // even ninterp, ii is the first cell whose center lies beyond the point, so that the
+  // stencil has nleft cells on either side; for an odd ninterp, ii is the cell
+  // containing the point and the stencil is centered on it.
+  Real offset = (ninterp % 2 == 0) ? -0.5 : 0.0;
   par_for("sph_indcs", DevExeSpace(), 0, npoints - 1, KOKKOS_LAMBDA(int n) {
     Real x = rcoord.d_view(n, 0);
     Real y = rcoord.d_view(n, 1);
@@ -225,9 +239,9 @@ void SphericalSurface::SetInterpolationIndices() {
         Real dx2 = size.d_view(m).dx2;
         Real dx3 = size.d_view(m).dx3;
         iindcs.d_view(n, 0) = m;
-        iindcs.d_view(n, 1) = static_cast<int>(floor((x - (x1min + dx1 / 2.0)) / dx1));
-        iindcs.d_view(n, 2) = static_cast<int>(floor((y - (x2min + dx2 / 2.0)) / dx2));
-        iindcs.d_view(n, 3) = static_cast<int>(floor((z - (x3min + dx3 / 2.0)) / dx3));
+        iindcs.d_view(n, 1) = static_cast<int>(floor((x - (x1min + offset * dx1)) / dx1));
+        iindcs.d_view(n, 2) = static_cast<int>(floor((y - (x2min + offset * dx2)) / dx2));
+        iindcs.d_view(n, 3) = static_cast<int>(floor((z - (x3min + offset * dx3)) / dx3));
         break;
       }
     }
@@ -268,7 +282,8 @@ void SphericalSurface::UpdateInterpolationOnMeshChange() {
 void SphericalSurface::SetInterpolationWeights() {
   auto &indcs = pmy_pack->pmesh->mb_indcs;
   auto &size = pmy_pack->pmb->mb_size;
-  int ng = indcs.ng;
+  int nintp = ninterp;
+  int nleft = nintp / 2;
   int nx1 = indcs.nx1, nx2 = indcs.nx2, nx3 = indcs.nx3;
   auto &rcoord = cart_pos;
   auto &iindcs = interp_indcs;
@@ -276,7 +291,7 @@ void SphericalSurface::SetInterpolationWeights() {
   par_for("sph_wghts", DevExeSpace(), 0, npoints - 1, KOKKOS_LAMBDA(int n) {
     int ii0 = iindcs.d_view(n, 0);
     if (ii0 == -1) {
-      for (int i = 0; i < 2 * ng; ++i) {
+      for (int i = 0; i < nintp; ++i) {
         iwghts.d_view(n, i, 0) = 0.0;
         iwghts.d_view(n, i, 1) = 0.0;
         iwghts.d_view(n, i, 2) = 0.0;
@@ -292,18 +307,18 @@ void SphericalSurface::SetInterpolationWeights() {
     Real x1min = size.d_view(ii0).x1min, x1max = size.d_view(ii0).x1max;
     Real x2min = size.d_view(ii0).x2min, x2max = size.d_view(ii0).x2max;
     Real x3min = size.d_view(ii0).x3min, x3max = size.d_view(ii0).x3max;
-    for (int i = 0; i < 2 * ng; ++i) {
+    for (int i = 0; i < nintp; ++i) {
       Real w1 = 1.0, w2 = 1.0, w3 = 1.0;
-      for (int j = 0; j < 2 * ng; ++j) {
+      for (int j = 0; j < nintp; ++j) {
         if (j != i) {
-          Real x1i = CellCenterX(ii1 - ng + i + 1, nx1, x1min, x1max);
-          Real x1j = CellCenterX(ii1 - ng + j + 1, nx1, x1min, x1max);
+          Real x1i = CellCenterX(ii1 - nleft + i, nx1, x1min, x1max);
+          Real x1j = CellCenterX(ii1 - nleft + j, nx1, x1min, x1max);
           w1 *= (x0 - x1j) / (x1i - x1j);
-          Real x2i = CellCenterX(ii2 - ng + i + 1, nx2, x2min, x2max);
-          Real x2j = CellCenterX(ii2 - ng + j + 1, nx2, x2min, x2max);
+          Real x2i = CellCenterX(ii2 - nleft + i, nx2, x2min, x2max);
+          Real x2j = CellCenterX(ii2 - nleft + j, nx2, x2min, x2max);
           w2 *= (y0 - x2j) / (x2i - x2j);
-          Real x3i = CellCenterX(ii3 - ng + i + 1, nx3, x3min, x3max);
-          Real x3j = CellCenterX(ii3 - ng + j + 1, nx3, x3min, x3max);
+          Real x3i = CellCenterX(ii3 - nleft + i, nx3, x3min, x3max);
+          Real x3j = CellCenterX(ii3 - nleft + j, nx3, x3min, x3max);
           w3 *= (z0 - x3j) / (x3i - x3j);
         }
       }
@@ -329,7 +344,8 @@ void SphericalSurface::InterpolateToSphere(int var_ind,
   int &is = indcs.is;
   int &js = indcs.js;
   int &ks = indcs.ks;
-  int &ng = indcs.ng;
+  int nintp = ninterp;
+  int nleft = nintp / 2;
   int nang1 = npoints - 1;
   int v = var_ind;
 
@@ -348,14 +364,14 @@ void SphericalSurface::InterpolateToSphere(int var_ind,
           ivals.d_view(n) = 0.0;
         } else {
           Real int_value = 0.0;
-          for (int i = 0; i < 2 * ng; i++) {
-            for (int j = 0; j < 2 * ng; j++) {
-              for (int k = 0; k < 2 * ng; k++) {
+          for (int i = 0; i < nintp; i++) {
+            for (int j = 0; j < nintp; j++) {
+              for (int k = 0; k < nintp; k++) {
                 Real iwght = iwghts.d_view(n, i, 0) * iwghts.d_view(n, j, 1) *
                              iwghts.d_view(n, k, 2);
-                int_value += iwght * val(ii0, v, ii3 - (ng - k - ks) + 1,
-                                         ii2 - (ng - j - js) + 1,
-                                         ii1 - (ng - i - is) + 1);
+                int_value += iwght * val(ii0, v, ii3 + k + ks - nleft,
+                                         ii2 + j + js - nleft,
+                                         ii1 + i + is - nleft);
               }
             }
           }

@@ -9,6 +9,8 @@
 // C/C++ headers
 #include <float.h>
 #include <iostream>
+#include <map>
+#include <utility>
 
 // AthenaK headers
 #include "athena.hpp"
@@ -229,10 +231,20 @@ GeodesicGrid::GeodesicGrid(int nlev, bool rotate, bool fluxes) :
       }
     }
 
-    // rotate geodesic mesh
+    // rotate geodesic mesh; OptimalAngles is expensive and depends only on nlev, so
+    // its result is cached for all grids built at the same level
     if (rotate_geo) {
+      static std::map<int, std::pair<Real,Real>> angle_cache;  // nlev -> (zeta, psi)
+
       Real rotangles[2];
-      OptimalAngles(rotangles);
+      auto it = angle_cache.find(nlevel);
+      if (it == angle_cache.end()) {
+        OptimalAngles(rotangles);
+        angle_cache[nlevel] = {rotangles[0], rotangles[1]};
+      } else {
+        rotangles[0] = it->second.first;
+        rotangles[1] = it->second.second;
+      }
       RotateGrid(rotangles[0],rotangles[1]);
     }
 
