@@ -249,6 +249,7 @@ TaskStatus RHINE::NSEResyncEOS() {
   par_for("rhine_nse", DevExeSpace(), 0, pmy_pack->nmb_thispack-1,
           0, n3m1, 0, n2m1, 0, n1m1,
   KOKKOS_LAMBDA(const int m, const int k, const int j, const int i) {
+    aux_(m, A_MEX, k, j, i) = 0.0;
     if (excise_ && excision_floor_(m, k, j, i)) { return; }
     const Real n_fm3 = w0(m, IDN, k, j, i) / eos.GetBaryonMass();
     const Real T = temp(m, 0, k, j, i);
@@ -260,14 +261,17 @@ TaskStatus RHINE::NSEResyncEOS() {
     const Real D = u0(m, IDN, k, j, i);
 
     const Real st = aux_(m, A_NSEST, k, j, i);
+    const Real m_old = eos.GetMassExcess(Y);
+    aux_(m, A_MEX, k, j, i) = m_old;
     if (eos.GetTransitionFactor(n_fm3, T) < 1.0) {
       if (st == 3.0 || st == 0.0) { aux_(m, A_NSEST, k, j, i) = 1.0; }
       return;
     }
     aux_(m, A_NSEST, k, j, i) = 2.0;
 
-    const Real m_old = eos.GetMassExcess(Y);
     if (!eos.NSEResync(n_fm3, T, Y)) { return; }
+    const Real m_new = eos.GetMassExcess(Y);
+    aux_(m, A_MEX, k, j, i) = m_new;
 
     // Ye (l = 0) is not part of the resync.
     for (int l = 1; l < N_RHINE_SCALARS; ++l) {
@@ -284,7 +288,7 @@ TaskStatus RHINE::NSEResyncEOS() {
       const Real wv3 = w0(m, IVZ, k, j, i);
       const Real Wlor = Kokkos::sqrt(1.0 + g11*wv1*wv1 + g22*wv2*wv2 + g33*wv3*wv3
                         + 2.0*(g12*wv1*wv2 + g13*wv1*wv3 + g23*wv2*wv3));
-      const Real q_nse = -D * Wlor * (eos.GetMassExcess(Y) - m_old)
+      const Real q_nse = -D * Wlor * (m_new - m_old)
                          / (eos.GetBaryonMassMeV() * dt_code);
       aux_(m, A_QNSE, k, j, i) = q_nse;
 

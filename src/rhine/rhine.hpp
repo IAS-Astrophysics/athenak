@@ -59,6 +59,7 @@ enum RhineAux {
   A_QREENT,     // densitized m(X) shift by the NSE resync of cells that re-entered NSE
                 // after a release, -D W dE_B/dt
   A_QNSE,       // same for EVERY resynced cell
+  A_MEX,        // mass excess m(X) after the resync pass [MeV/baryon]
   N_RHINE_AUX
 };
 

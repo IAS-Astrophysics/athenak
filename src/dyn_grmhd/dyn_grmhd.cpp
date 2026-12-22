@@ -623,6 +623,31 @@ void DynGRMHDPS<EOSPolicy, ErrorPolicy>::PrimToConInit(int is, int ie, int js, i
 }
 
 //----------------------------------------------------------------------------------------
+//! \fn  void DynGRMHDPS::SetPressureFromTemperature(Real T)
+//  \brief Initial data: pressure of all matter cells from the EOS at temperature T
+template<class EOSPolicy, class ErrorPolicy>
+void DynGRMHDPS<EOSPolicy, ErrorPolicy>::SetPressureFromTemperature(Real T) {
+  auto &indcs = pmy_pack->pmesh->mb_indcs;
+  int ng = indcs.ng;
+  int n1m1 = indcs.nx1 + 2*ng - 1;
+  int n2m1 = (indcs.nx2 > 1) ? (indcs.nx2 + 2*ng - 1) : 0;
+  int n3m1 = (indcs.nx3 > 1) ? (indcs.nx3 + 2*ng - 1) : 0;
+  auto &w0 = pmy_pack->pmhd->w0;
+  auto &eos_ = eos.ps.GetEOS();
+  const Real mb = eos_.GetBaryonMass();
+  const int nmhd = pmy_pack->pmhd->nmhd;
+  const int nscal = pmy_pack->pmhd->nscalars;
+  par_for("init_p_of_t", DevExeSpace(), 0, pmy_pack->nmb_thispack-1,
+          0, n3m1, 0, n2m1, 0, n1m1,
+  KOKKOS_LAMBDA(const int m, const int k, const int j, const int i) {
+    if (!(w0(m, IDN, k, j, i) > 0.0)) { return; }
+    Real Y[MAX_SPECIES] = {0.0};
+    for (int s = 0; s < nscal; ++s) { Y[s] = w0(m, nmhd + s, k, j, i); }
+    w0(m, IPR, k, j, i) = eos_.GetPressure(w0(m, IDN, k, j, i)/mb, T, Y);
+  });
+}
+
+//----------------------------------------------------------------------------------------
 //! \fn  TaskStatus DynGRMHDPS::NSEResync(Driver *pdrive, int stage)
 //  \brief Transition EOS: set the advected composition of NSE cells to the table values
 template<class EOSPolicy, class ErrorPolicy>
