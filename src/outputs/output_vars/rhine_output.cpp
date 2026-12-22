@@ -39,6 +39,7 @@ std::vector<VarSpec> RhineOutputVars(MeshBlockPack* p) {
         {"rhine_qexit",        rhine::A_QEXIT},
         {"rhine_qreent",       rhine::A_QREENT},
         {"rhine_qnse",         rhine::A_QNSE},
+        {"rhine_mex",          rhine::A_MEX},
     } } } },
   };
 }

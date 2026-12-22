@@ -959,6 +959,9 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
   int ncells2 = (indcs.nx2 > 1) ? (indcs.nx2 + 2*ng) : 1;
   int ncells3 = (indcs.nx3 > 1) ? (indcs.nx3 + 2*ng) : 1;
 
+  // Cold start: pressure from the evolution EOS at this temperature instead of the 1D table
+  const Real t_init = pin->GetOrAddReal("problem", "init_temperature", -1.0);
+  if (t_init > 0.0) { pmbp->pdyngr->SetPressureFromTemperature(t_init); }
   pmbp->pdyngr->PrimToConInit(
     0, (ncells1 - 1), 0, (ncells2 - 1), 0, (ncells3 - 1));
   switch (indcs.ng) {
@@ -1012,6 +1015,10 @@ void EllipticaSystemHistory(HistoryData *pdata, Mesh *pm) {
     pdata->label[nh++] = "rh-qreent";
     pdata->label[nh++] = "nse-qdot";
     pdata->label[nh++] = "m-nonNSE";
+    pdata->label[nh++] = "mex";
+    pdata->label[nh++] = "mw-nonNSE";
+    pdata->label[nh++] = "mex-w";
+    pdata->label[nh++] = "rh-qdot-w";
   }
   pdata->nhist = nh;
 
@@ -1122,6 +1129,30 @@ void EllipticaSystemHistory(HistoryData *pdata, Mesh *pm) {
       qphys, qexit, qreent, qnse, m_nonnse);
   }
 
+  // int D m(X), and the (1-w)-weighted mass, m(X) and RHINE heating
+  Real mex = 0.0, mw = 0.0, mexw = 0.0, qdotw = 0.0;
+  if (has_rhine) {
+    Kokkos::parallel_reduce(
+      "EllipticaHistRhineW", Kokkos::RangePolicy<>(DevExeSpace(), 0, nmkji),
+      KOKKOS_LAMBDA(const int &idx, Real &mb_mex, Real &mb_mw, Real &mb_mexw,
+                    Real &mb_qdotw) {
+        int m = (idx) / nkji;
+        int k = (idx - m * nkji) / nji;
+        int j = (idx - m * nkji - k * nji) / nx1;
+        int i = (idx - m * nkji - k * nji - j * nx1) + is;
+        k += ks;
+        j += js;
+        Real vol = size.d_view(m).dx1*size.d_view(m).dx2*size.d_view(m).dx3;
+        const Real omw = 1.0 - aux_(m, rhine::A_TRANS, k, j, i);
+        const Real dm = vol*u0_(m, IDN, k, j, i)*aux_(m, rhine::A_MEX, k, j, i);
+        mb_mex   += dm;
+        mb_mw    += vol*u0_(m, IDN, k, j, i)*omw;
+        mb_mexw  += dm*omw;
+        mb_qdotw += vol*aux_(m, rhine::A_QDOT, k, j, i)*omw;
+      },
+      mex, mw, mexw, qdotw);
+  }
+
   // Currently AthenaK only supports MPI_SUM operations between ranks, but we
   // need MPI_MAX and MPI_MIN operations instead. This is a cheap hack to make
   // it work as intended.
@@ -1159,6 +1190,10 @@ void EllipticaSystemHistory(HistoryData *pdata, Mesh *pm) {
     pdata->hdata[n++] = qreent;
     pdata->hdata[n++] = qnse;
     pdata->hdata[n++] = m_nonnse;
+    pdata->hdata[n++] = mex;
+    pdata->hdata[n++] = mw;
+    pdata->hdata[n++] = mexw;
+    pdata->hdata[n++] = qdotw;
   }
 }
 

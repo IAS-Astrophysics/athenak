@@ -508,9 +508,11 @@ class PrimitiveSolverHydro {
     // FIXME(JMF): We can short-circuit the primitive solve if FOFC is already enabled
     // due to a maximum principle violation.
     int count_errs=0, count_tclamp=0;
-    Real e_tclamp=0.0;
+    Real e_tclamp=0.0, e_tclamp_tab=0.0;
+    const Real t_atm = ps.GetEOS().GetTemperatureFloor();
     Kokkos::parallel_reduce("pshyd_c2p",Kokkos::RangePolicy<>(DevExeSpace(), 0, nmkji),
-    KOKKOS_LAMBDA(const int &idx, int &sumerrs, int &sumtclamp, Real &sumetclamp) {
+    KOKKOS_LAMBDA(const int &idx, int &sumerrs, int &sumtclamp, Real &sumetclamp,
+                  Real &sumetab) {
       int m = (idx)/nkji;
       int k = (idx - m*nkji)/nji;
       int j = (idx - m*nkji - k*nji)/ni;
@@ -701,7 +703,9 @@ class PrimitiveSolverHydro {
           const Real dtau = cons_pt[CTA] - cons_pt_old[CTA];
           const Real de = tclamp_weight*dtau*sdetg;
           sumtclamp += (fabs(dtau) > 1.0e-12*cons_pt_old[CDN]);
-          sumetclamp += de*size.d_view(m).dx1*size.d_view(m).dx2*size.d_view(m).dx3;
+          const Real dev = de*size.d_view(m).dx1*size.d_view(m).dx2*size.d_view(m).dx3;
+          sumetclamp += dev;
+          if (prim_pt[PTM] > 1.5*t_atm) { sumetab += dev; }
           if (diag_) fd_(m,mhd::MHD::FD_TCLAMP,k,j,i) += de;
         }
 
@@ -745,7 +749,7 @@ class PrimitiveSolverHydro {
         }
       }
     }, Kokkos::Sum<int>(count_errs), Kokkos::Sum<int>(count_tclamp),
-       Kokkos::Sum<Real>(e_tclamp));
+       Kokkos::Sum<Real>(e_tclamp), Kokkos::Sum<Real>(e_tclamp_tab));
 
     if (floors_only) {
       ps.GetEOSMutable().SetPrimitiveFloorFailure(prim_failure);
@@ -755,6 +759,7 @@ class PrimitiveSolverHydro {
       nerrs += count_errs;
       pmy_pack->pmesh->ecounter.neos_tclamp += count_tclamp;
       pmy_pack->pmesh->ecounter.eos_tclamp_e += e_tclamp;
+      pmy_pack->pmesh->ecounter.eos_tclamp_e_tab += e_tclamp_tab;
     }
     if (count_errs > 0) {
       Kokkos::deep_copy(nprinted, 0);
