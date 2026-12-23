@@ -1018,7 +1018,8 @@ void EllipticaSystemHistory(HistoryData *pdata, Mesh *pm) {
     pdata->label[nh++] = "mex";
     pdata->label[nh++] = "mw-nonNSE";
     pdata->label[nh++] = "mex-w";
-    pdata->label[nh++] = "rh-qdot-w";
+    pdata->label[nh++] = "rh-qswitch";
+    pdata->label[nh++] = "rh-jexit";
   }
   pdata->nhist = nh;
 
@@ -1129,13 +1130,13 @@ void EllipticaSystemHistory(HistoryData *pdata, Mesh *pm) {
       qphys, qexit, qreent, qnse, m_nonnse);
   }
 
-  // int D m(X), and the (1-w)-weighted mass, m(X) and RHINE heating
-  Real mex = 0.0, mw = 0.0, mexw = 0.0, qdotw = 0.0;
+  // int D m(X), the (1-w)-weighted mass and m(X), branch-switch heating, exit jump
+  Real mex = 0.0, mw = 0.0, mexw = 0.0, qsw = 0.0, jexit = 0.0;
   if (has_rhine) {
     Kokkos::parallel_reduce(
       "EllipticaHistRhineW", Kokkos::RangePolicy<>(DevExeSpace(), 0, nmkji),
       KOKKOS_LAMBDA(const int &idx, Real &mb_mex, Real &mb_mw, Real &mb_mexw,
-                    Real &mb_qdotw) {
+                    Real &mb_qsw, Real &mb_jexit) {
         int m = (idx) / nkji;
         int k = (idx - m * nkji) / nji;
         int j = (idx - m * nkji - k * nji) / nx1;
@@ -1148,9 +1149,10 @@ void EllipticaSystemHistory(HistoryData *pdata, Mesh *pm) {
         mb_mex   += dm;
         mb_mw    += vol*u0_(m, IDN, k, j, i)*omw;
         mb_mexw  += dm*omw;
-        mb_qdotw += vol*aux_(m, rhine::A_QDOT, k, j, i)*omw;
+        mb_qsw   += vol*aux_(m, rhine::A_QSW, k, j, i);
+        mb_jexit += vol*aux_(m, rhine::A_JEXIT, k, j, i);
       },
-      mex, mw, mexw, qdotw);
+      mex, mw, mexw, qsw, jexit);
   }
 
   // Currently AthenaK only supports MPI_SUM operations between ranks, but we
@@ -1193,7 +1195,8 @@ void EllipticaSystemHistory(HistoryData *pdata, Mesh *pm) {
     pdata->hdata[n++] = mex;
     pdata->hdata[n++] = mw;
     pdata->hdata[n++] = mexw;
-    pdata->hdata[n++] = qdotw;
+    pdata->hdata[n++] = qsw;
+    pdata->hdata[n++] = jexit;
   }
 }
 

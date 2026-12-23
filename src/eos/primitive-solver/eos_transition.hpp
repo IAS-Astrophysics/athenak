@@ -560,6 +560,19 @@ class EOSTransition : public EOSPolicyInterface, public LogPolicy,
   //! Atomic mass excess per baryon [MeV] of a composition (Y[SCYE..SCYH]).
   KOKKOS_INLINE_FUNCTION Real GetMassExcess(const Real *Y) const { return MassExcess(Y); }
 
+  //! eps_table - eps_low at (n, T, Y); 0 where only one branch is defined.
+  KOKKOS_INLINE_FUNCTION Real GetBranchEnergyGap(Real n, Real T, const Real *Y) const {
+    if (n > m_helm_n_max || T > m_helm_T_max || n < compose_eos.min_n ||
+        (T < compose_eos.min_T && n < m_n_h0)) {
+      return 0.0;
+    }
+    Real Y_fb[EOSHelmholtz::nY];
+    GuardMassFractions(Y, Y_fb);
+    T = BandT(n, T);
+    return compose_eos.SpecificInternalEnergy(n, T, Y_fb) -
+           helmholtz_eos.SpecificInternalEnergy(n, T, Y_fb);
+  }
+
   //--------------------------------------------------------------------------
   // Composition accessors (NSE composition where w==1, advected otherwise).
   //--------------------------------------------------------------------------
