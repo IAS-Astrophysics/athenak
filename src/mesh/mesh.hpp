@@ -75,10 +75,12 @@ struct EventCounters {
   Real eos_tclamp_e;    // energy they injected
   Real eos_tclamp_e_tab;  // share injected at the table minimum temperature
   Real eos_tclamp_e_lo;   // share below tclamp_e_dmax outside the horizon
+  Real eos_tclamp_e_lo2;  // same below tclamp_e_dmax2
   EventCounters() : nfofc(0), neos_dfloor(0), neos_efloor(0), neos_tfloor(0),
                     neos_vceil(0), neos_fail(0), maxit_c2p(0), nfofc_dmp(0),
                     nfofc_scal(0), neos_tclamp(0), eos_tclamp_e(0.0),
-                    eos_tclamp_e_tab(0.0), eos_tclamp_e_lo(0.0) {}
+                    eos_tclamp_e_tab(0.0), eos_tclamp_e_lo(0.0),
+                    eos_tclamp_e_lo2(0.0) {}
 };
 
 // Forward declarations required due to recursive definitions amongst mesh classes

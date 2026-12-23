@@ -48,6 +48,7 @@ void EventLogOutput::LoadOutputData(Mesh *pm) {
   Real* petclamp = &(pm->ecounter.eos_tclamp_e);
   Real* petab = &(pm->ecounter.eos_tclamp_e_tab);
   Real* pelo = &(pm->ecounter.eos_tclamp_e_lo);
+  Real* pelo2 = &(pm->ecounter.eos_tclamp_e_lo2);
   MPI_Allreduce(MPI_IN_PLACE, pdfloor, 1, MPI_INT, MPI_SUM, MPI_COMM_WORLD);
   MPI_Allreduce(MPI_IN_PLACE, pefloor, 1, MPI_INT, MPI_SUM, MPI_COMM_WORLD);
   MPI_Allreduce(MPI_IN_PLACE, ptfloor, 1, MPI_INT, MPI_SUM, MPI_COMM_WORLD);
@@ -61,6 +62,7 @@ void EventLogOutput::LoadOutputData(Mesh *pm) {
   MPI_Allreduce(MPI_IN_PLACE, petclamp, 1, MPI_ATHENA_REAL, MPI_SUM, MPI_COMM_WORLD);
   MPI_Allreduce(MPI_IN_PLACE, petab, 1, MPI_ATHENA_REAL, MPI_SUM, MPI_COMM_WORLD);
   MPI_Allreduce(MPI_IN_PLACE, pelo, 1, MPI_ATHENA_REAL, MPI_SUM, MPI_COMM_WORLD);
+  MPI_Allreduce(MPI_IN_PLACE, pelo2, 1, MPI_ATHENA_REAL, MPI_SUM, MPI_COMM_WORLD);
 #endif
 
   // check if there is any data to be written
@@ -109,6 +111,7 @@ void EventLogOutput::WriteOutputFile(Mesh *pm, ParameterInput *pin) {
       std::fprintf(pfile,"#  cycle eos_dfloor eos_efloor eos_tfloor eos_vceil");
       std::fprintf(pfile," eos_fail c2p_it fofc fofc_dmp fofc_scal");
       std::fprintf(pfile," eos_tclamp eos_tclamp_e eos_tclamp_e_tab eos_tclamp_e_lo");
+      std::fprintf(pfile," eos_tclamp_e_lo2");
       std::fprintf(pfile,"\n");  // terminate line
       header_written = true;
     }
@@ -129,6 +132,7 @@ void EventLogOutput::WriteOutputFile(Mesh *pm, ParameterInput *pin) {
       std::fprintf(pfile, " %14.6e", pm->ecounter.eos_tclamp_e);
       std::fprintf(pfile, " %14.6e", pm->ecounter.eos_tclamp_e_tab);
       std::fprintf(pfile, " %14.6e", pm->ecounter.eos_tclamp_e_lo);
+      std::fprintf(pfile, " %14.6e", pm->ecounter.eos_tclamp_e_lo2);
       std::fprintf(pfile,"\n"); // terminate line
     }
     std::fclose(pfile);
@@ -148,6 +152,7 @@ void EventLogOutput::WriteOutputFile(Mesh *pm, ParameterInput *pin) {
   pm->ecounter.eos_tclamp_e = 0.0;
   pm->ecounter.eos_tclamp_e_tab = 0.0;
   pm->ecounter.eos_tclamp_e_lo = 0.0;
+  pm->ecounter.eos_tclamp_e_lo2 = 0.0;
 
   // increment output time, clean up
   if (out_params.last_time < 0.0) {
