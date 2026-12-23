@@ -998,6 +998,9 @@ void EllipticaSystemHistory(HistoryData *pdata, Mesh *pm) {
   auto *prhine = pm->pmb_pack->prhine;
   const bool has_rhine = (prhine != nullptr);
   auto aux_ = has_rhine ? prhine->aux : DvceArray5D<Real>();
+  // RHINE rate columns leave out the cells inside the horizon
+  const bool excise_ = pm->pmb_pack->pcoord->coord_data.bh_excise;
+  auto &inhor_ = pm->pmb_pack->pcoord->in_horizon;
 
   // Select the number of outputs and create labels for them.
   int nh = 0;
@@ -1076,7 +1079,7 @@ void EllipticaSystemHistory(HistoryData *pdata, Mesh *pm) {
       j += js;
       Real vol = size.d_view(m).dx1*size.d_view(m).dx2*size.d_view(m).dx3;
 
-      if (has_rhine) {
+      if (has_rhine && !(excise_ && inhor_(m, k, j, i))) {
         mb_qdot += vol*aux_(m, rhine::A_QDOT, k, j, i);
         mb_lnu  += vol*aux_(m, rhine::A_LNU,  k, j, i);
       }
@@ -1121,10 +1124,11 @@ void EllipticaSystemHistory(HistoryData *pdata, Mesh *pm) {
         k += ks;
         j += js;
         Real vol = size.d_view(m).dx1*size.d_view(m).dx2*size.d_view(m).dx3;
-        mb_qphys  += vol*aux_(m, rhine::A_QPHYS,  k, j, i);
-        mb_qexit  += vol*aux_(m, rhine::A_QEXIT,  k, j, i);
-        mb_qreent += vol*aux_(m, rhine::A_QREENT, k, j, i);
-        mb_qnse   += vol*aux_(m, rhine::A_QNSE,   k, j, i);
+        const Real volq = (excise_ && inhor_(m, k, j, i)) ? 0.0 : vol;
+        mb_qphys  += volq*aux_(m, rhine::A_QPHYS,  k, j, i);
+        mb_qexit  += volq*aux_(m, rhine::A_QEXIT,  k, j, i);
+        mb_qreent += volq*aux_(m, rhine::A_QREENT, k, j, i);
+        mb_qnse   += volq*aux_(m, rhine::A_QNSE,   k, j, i);
         if (aux_(m, rhine::A_TRANS, k, j, i) < 1.0) { mb_mnon += vol*u0_(m, IDN, k, j, i); }
       },
       qphys, qexit, qreent, qnse, m_nonnse);
@@ -1149,8 +1153,9 @@ void EllipticaSystemHistory(HistoryData *pdata, Mesh *pm) {
         mb_mex   += dm;
         mb_mw    += vol*u0_(m, IDN, k, j, i)*omw;
         mb_mexw  += dm*omw;
-        mb_qsw   += vol*aux_(m, rhine::A_QSW, k, j, i);
-        mb_jexit += vol*aux_(m, rhine::A_JEXIT, k, j, i);
+        const Real volq = (excise_ && inhor_(m, k, j, i)) ? 0.0 : vol;
+        mb_qsw   += volq*aux_(m, rhine::A_QSW, k, j, i);
+        mb_jexit += volq*aux_(m, rhine::A_JEXIT, k, j, i);
       },
       mex, mw, mexw, qsw, jexit);
   }

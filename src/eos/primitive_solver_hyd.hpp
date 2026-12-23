@@ -231,6 +231,7 @@ class PrimitiveSolverHydro {
   MeshBlockPack* pmy_pack;
   unsigned int nerrs;
   unsigned int errcap;
+  Real tclamp_e_dmax;  // density bound of eos_tclamp_e_lo
   Kokkos::View<int, DevMemSpace> nprinted;
 
   PrimitiveSolverHydro(std::string block, MeshBlockPack *pp, ParameterInput *pin) :
@@ -244,6 +245,8 @@ class PrimitiveSolverHydro {
     ps.tol = pin->GetOrAddReal(block, "c2p_tol", 1e-15);
     ps.GetRootSolverMutable().iterations = pin->GetOrAddInteger(block, "c2p_iter", 50);
     errcap = pin->GetOrAddInteger(block, "c2perrs", 1000);
+    // default 1e12 g/cm^3 in geometric solar units
+    tclamp_e_dmax = pin->GetOrAddReal(block, "tclamp_e_dmax", 1.619e-6);
 
     // Calculate maximum allowed velocity
     Real Wmax = pin->GetOrAddReal(block, "gamma_max", 50.0);
@@ -504,11 +507,13 @@ class PrimitiveSolverHydro {
     // FIXME(JMF): We can short-circuit the primitive solve if FOFC is already enabled
     // due to a maximum principle violation.
     int count_errs=0, count_tclamp=0;
-    Real e_tclamp=0.0, e_tclamp_tab=0.0;
+    Real e_tclamp=0.0, e_tclamp_tab=0.0, e_tclamp_lo=0.0;
+    const Real d_lo = tclamp_e_dmax;
+    auto &in_horizon_ = pmy_pack->pcoord->in_horizon;
     const Real t_atm = ps.GetEOS().GetTemperatureFloor();
     Kokkos::parallel_reduce("pshyd_c2p",Kokkos::RangePolicy<>(DevExeSpace(), 0, nmkji),
     KOKKOS_LAMBDA(const int &idx, int &sumerrs, int &sumtclamp, Real &sumetclamp,
-                  Real &sumetab) {
+                  Real &sumetab, Real &sumelo) {
       int m = (idx)/nkji;
       int k = (idx - m*nkji)/nji;
       int j = (idx - m*nkji - k*nji)/ni;
@@ -702,6 +707,9 @@ class PrimitiveSolverHydro {
           const Real dev = de*size.d_view(m).dx1*size.d_view(m).dx2*size.d_view(m).dx3;
           sumetclamp += dev;
           if (prim_pt[PTM] > 1.5*t_atm) { sumetab += dev; }
+          if (prim_pt[PRH]*mb < d_lo && !(excise && in_horizon_(m,k,j,i))) {
+            sumelo += dev;
+          }
           if (diag_) fd_(m,mhd::MHD::FD_TCLAMP,k,j,i) += de;
         }
 
@@ -745,7 +753,8 @@ class PrimitiveSolverHydro {
         }
       }
     }, Kokkos::Sum<int>(count_errs), Kokkos::Sum<int>(count_tclamp),
-       Kokkos::Sum<Real>(e_tclamp), Kokkos::Sum<Real>(e_tclamp_tab));
+       Kokkos::Sum<Real>(e_tclamp), Kokkos::Sum<Real>(e_tclamp_tab),
+       Kokkos::Sum<Real>(e_tclamp_lo));
 
     if (floors_only) {
       ps.GetEOSMutable().SetPrimitiveFloorFailure(prim_failure);
@@ -756,6 +765,7 @@ class PrimitiveSolverHydro {
       pmy_pack->pmesh->ecounter.neos_tclamp += count_tclamp;
       pmy_pack->pmesh->ecounter.eos_tclamp_e += e_tclamp;
       pmy_pack->pmesh->ecounter.eos_tclamp_e_tab += e_tclamp_tab;
+      pmy_pack->pmesh->ecounter.eos_tclamp_e_lo += e_tclamp_lo;
     }
     if (count_errs > 0) {
       Kokkos::deep_copy(nprinted, 0);
