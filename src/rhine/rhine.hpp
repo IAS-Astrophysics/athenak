@@ -42,8 +42,8 @@ enum RhineAux {
   A_TRANS,      // EOS transition weight
   A_XERR,       // sum of mass fractions - 1
   A_FNU,        // neutrino-loss fraction of the nuclear release
-  A_QDOT,       // densitized heating rate [code energy / code time / vol]
-  A_LNU,        // densitized neutrino-loss rate [code units]
+  A_QDOT,       // densitized heating rate, (1-w) weighted [code energy / code time / vol]
+  A_LNU,        // densitized neutrino-loss rate, (1-w) weighted [code units]
   A_DYE,        // network rate dYe/dt  [1/s]
   A_DYN,        // network rate dXn/dt  [1/s]
   A_DYP,        // network rate dXp/dt  [1/s]
@@ -60,6 +60,11 @@ enum RhineAux {
                 // after a release, -D W dE_B/dt
   A_QNSE,       // same for EVERY resynced cell
   A_MEX,        // mass excess m(X) after the resync pass [MeV/baryon]
+  A_WOLD,       // transition weight at the end of the previous step
+  A_DWDT,       // mass-flux form of the Lagrangian rate Dw/Dt [1/code time]
+  A_QSW,        // densitized heating by the EOS branch switch,
+                // -D W (eps_table - eps_low) Dw/Dt
+  A_JEXIT,      // A_QEXIT without the (1-w) weight and the neutrino share
   N_RHINE_AUX
 };
 
@@ -103,7 +108,7 @@ class RHINE {
   int  amr_seq = 0;  // mesh-update sequence the NSE-crossing state belongs to
 
   // Diagnostic array (nmb, N_RHINE_AUX, nc3, nc2, nc1). With apply, A_HEAT, A_QDOT,
-  // A_LNU, A_QPHYS and A_QEXIT are step averages of the applied rates.
+  // A_LNU, A_QPHYS, A_QEXIT and A_JEXIT are step averages of the applied rates.
   DvceArray5D<Real> aux;
   // Composition frozen at full-step start; the network's '0' reference in the source
   // pass (GR-Athena++ pscalars->r0). (nmb, N_RHINE_SCALARS, nc3, nc2, nc1).

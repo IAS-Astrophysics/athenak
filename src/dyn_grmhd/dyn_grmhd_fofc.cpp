@@ -258,8 +258,10 @@ void DynGRMHDPS<EOSPolicy, ErrorPolicy>::FOFC(Driver *pdriver, int stage) {
           if ( utest_(m,IDN,k,j,i) > 0 ) {
             Real min_Y_ = eos_min_Y(n);
             Real max_Y_ = eos_max_Y(n);
-            if ( utest_(m,IDN,k,j,i) * min_Y_ > utest_(m,nmhd_+n,k,j,i) ||
-                 utest_(m,IDN,k,j,i) * max_Y_ < utest_(m,nmhd_+n,k,j,i) ) {
+            // roundoff undershoots of a species at its bound do not flag
+            const Real tol = 1.0e-14*utest_(m,IDN,k,j,i);
+            if ( utest_(m,IDN,k,j,i) * min_Y_ - tol > utest_(m,nmhd_+n,k,j,i) ||
+                 utest_(m,IDN,k,j,i) * max_Y_ + tol < utest_(m,nmhd_+n,k,j,i) ) {
               fofc_scal_(m,n,k,j,i) = true;
             }
           } else {

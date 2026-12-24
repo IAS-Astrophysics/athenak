@@ -241,6 +241,12 @@ TaskStatus RHINE::NSEResyncEOS() {
   const int js = indcs.js, je = indcs.je;
   const int ks = indcs.ks, ke = indcs.ke;
   const Real dt_code = pmy_pack->pmesh->dt;
+  auto &size = pmy_pack->pmb->mb_size;
+  auto &flx1 = pmy_pack->pmhd->uflx.x1f;
+  auto &flx2 = pmy_pack->pmhd->uflx.x2f;
+  auto &flx3 = pmy_pack->pmhd->uflx.x3f;
+  const bool multi_d = pmy_pack->pmesh->multi_d;
+  const bool three_d = pmy_pack->pmesh->three_d;
 
   // Excised cells hold no physical matter (see NetworkStepEOS).
   const bool excise_ = pmy_pack->pcoord->coord_data.bh_excise;
@@ -250,7 +256,11 @@ TaskStatus RHINE::NSEResyncEOS() {
           0, n3m1, 0, n2m1, 0, n1m1,
   KOKKOS_LAMBDA(const int m, const int k, const int j, const int i) {
     aux_(m, A_MEX, k, j, i) = 0.0;
-    if (excise_ && excision_floor_(m, k, j, i)) { return; }
+    if (excise_ && excision_floor_(m, k, j, i)) {
+      aux_(m, A_DWDT, k, j, i) = 0.0;
+      aux_(m, A_QSW, k, j, i) = 0.0;
+      return;
+    }
     const Real n_fm3 = w0(m, IDN, k, j, i) / eos.GetBaryonMass();
     const Real T = temp(m, 0, k, j, i);
     aux_(m, A_QREENT, k, j, i) = 0.0;
@@ -263,7 +273,55 @@ TaskStatus RHINE::NSEResyncEOS() {
     const Real st = aux_(m, A_NSEST, k, j, i);
     const Real m_old = eos.GetMassExcess(Y);
     aux_(m, A_MEX, k, j, i) = m_old;
-    if (eos.GetTransitionFactor(n_fm3, T) < 1.0) {
+    const Real w = eos.GetTransitionFactor(n_fm3, T);
+    const Real w_old = aux_(m, A_WOLD, k, j, i);
+    aux_(m, A_WOLD, k, j, i) = w;
+    aux_(m, A_DWDT, k, j, i) = 0.0;
+    aux_(m, A_QSW, k, j, i) = 0.0;
+
+    const bool active = dt_code > 0.0 && k >= ks && k <= ke && j >= js && j <= je
+                        && i >= is && i <= ie;
+    Real Wlor = 1.0;
+    if (active) {
+      const Real g11 = adm.g_dd(m,0,0,k,j,i), g12 = adm.g_dd(m,0,1,k,j,i);
+      const Real g13 = adm.g_dd(m,0,2,k,j,i), g22 = adm.g_dd(m,1,1,k,j,i);
+      const Real g23 = adm.g_dd(m,1,2,k,j,i), g33 = adm.g_dd(m,2,2,k,j,i);
+      const Real wv1 = w0(m, IVX, k, j, i);
+      const Real wv2 = w0(m, IVY, k, j, i);
+      const Real wv3 = w0(m, IVZ, k, j, i);
+      Wlor = Kokkos::sqrt(1.0 + g11*wv1*wv1 + g22*wv2*wv2 + g33*wv3*wv3
+                          + 2.0*(g12*wv1*wv2 + g13*wv1*wv3 + g23*wv2*wv3));
+      // D Dw/Dt = D_old d_t w + mass flux times the face jumps of w (last-stage flux,
+      // which sits at the step centre); w_old is unknown after a regrid.
+      if (st != 0.0) {
+        auto wt = [&](int kk, int jj, int ii) {
+          return eos.GetTransitionFactor(w0(m, IDN, kk, jj, ii) / eos.GetBaryonMass(),
+                                         temp(m, 0, kk, jj, ii));
+        };
+        Real fl = flx1(m, IDN, k, j, i), fr = flx1(m, IDN, k, j, i+1);
+        Real divf = (fr - fl) / size.d_view(m).dx1;
+        Real adv = 0.5*(fr*(wt(k, j, i+1) - w) + fl*(w - wt(k, j, i-1)))
+               / size.d_view(m).dx1;
+        if (multi_d) {
+          fl = flx2(m, IDN, k, j, i), fr = flx2(m, IDN, k, j+1, i);
+          divf += (fr - fl) / size.d_view(m).dx2;
+          adv += 0.5*(fr*(wt(k, j+1, i) - w) + fl*(w - wt(k, j-1, i)))
+                 / size.d_view(m).dx2;
+        }
+        if (three_d) {
+          fl = flx3(m, IDN, k, j, i), fr = flx3(m, IDN, k+1, j, i);
+          divf += (fr - fl) / size.d_view(m).dx3;
+          adv += 0.5*(fr*(wt(k+1, j, i) - w) + fl*(w - wt(k-1, j, i)))
+                 / size.d_view(m).dx3;
+        }
+        const Real ddw = (D + dt_code*divf) * (w - w_old) / dt_code + adv;
+        aux_(m, A_DWDT, k, j, i) = ddw / D;
+        if (ddw != 0.0) {
+          aux_(m, A_QSW, k, j, i) = -Wlor * eos.GetBranchEnergyGap(n_fm3, T, Y) * ddw;
+        }
+      }
+    }
+    if (w < 1.0) {
       if (st == 3.0 || st == 0.0) { aux_(m, A_NSEST, k, j, i) = 1.0; }
       return;
     }
@@ -279,15 +337,7 @@ TaskStatus RHINE::NSEResyncEOS() {
       u0(m, I_YE + l, k, j, i) = Y[SCYE + l] * D;
     }
 
-    if (dt_code > 0.0 && k >= ks && k <= ke && j >= js && j <= je && i >= is && i <= ie) {
-      const Real g11 = adm.g_dd(m,0,0,k,j,i), g12 = adm.g_dd(m,0,1,k,j,i);
-      const Real g13 = adm.g_dd(m,0,2,k,j,i), g22 = adm.g_dd(m,1,1,k,j,i);
-      const Real g23 = adm.g_dd(m,1,2,k,j,i), g33 = adm.g_dd(m,2,2,k,j,i);
-      const Real wv1 = w0(m, IVX, k, j, i);
-      const Real wv2 = w0(m, IVY, k, j, i);
-      const Real wv3 = w0(m, IVZ, k, j, i);
-      const Real Wlor = Kokkos::sqrt(1.0 + g11*wv1*wv1 + g22*wv2*wv2 + g33*wv3*wv3
-                        + 2.0*(g12*wv1*wv2 + g13*wv1*wv3 + g23*wv2*wv3));
+    if (active) {
       const Real q_nse = -D * Wlor * (m_new - m_old)
                          / (eos.GetBaryonMassMeV() * dt_code);
       aux_(m, A_QNSE, k, j, i) = q_nse;
@@ -370,7 +420,10 @@ TaskStatus RHINE::NetworkStepEOS(Real dt_apply_code, Real wa, Real wr) {
       ScaleRate(aux_(m, A_LNU,   k, j, i), wa);
       ScaleRate(aux_(m, A_QPHYS, k, j, i), wa);
     }
-    if (apply_) { ScaleRate(aux_(m, A_QEXIT, k, j, i), wa); }
+    if (apply_) {
+      ScaleRate(aux_(m, A_QEXIT, k, j, i), wa);
+      ScaleRate(aux_(m, A_JEXIT, k, j, i), wa);
+    }
     if (excise_ && excision_floor_(m, k, j, i)) {
       for (int l = 0; l < A_NSEST; ++l) {
         if (l != A_HEAT && l != A_QDOT && l != A_LNU && l != A_QPHYS) {
@@ -412,6 +465,7 @@ TaskStatus RHINE::NetworkStepEOS(Real dt_apply_code, Real wa, Real wr) {
     //     per step in NSEResyncEOS; doing it here would overwrite registers between
     //     stage combinations and invalidate the frozen r0 reference.
     if (w >= 1.0) { return; }
+    const Real omw = 1.0 - w;  // share of m(X) in the blended energy
 
     // --- Out-of-NSE (w < 1): evaluate the network.
     if (!net_on || !(T > 0.0)) { return; }
@@ -540,7 +594,7 @@ TaskStatus RHINE::NetworkStepEOS(Real dt_apply_code, Real wa, Real wr) {
 
     // Diagnostics.
     if (own_rates) {
-      aux_(m, A_HEAT, k, j, i) += wr * (-(1.0 - fnu) * dma * MEV_TO_ERG * n_cm3);
+      aux_(m, A_HEAT, k, j, i) += wr * (-(1.0 - fnu) * omw * dma * MEV_TO_ERG * n_cm3);
     }
     aux_(m, A_FNU,  k, j, i) = fnu;
     aux_(m, A_DYE,  k, j, i) = dye;
@@ -551,8 +605,8 @@ TaskStatus RHINE::NetworkStepEOS(Real dt_apply_code, Real wa, Real wr) {
     aux_(m, A_DAH,  k, j, i) = dah;
     aux_(m, A_DMA,  k, j, i) = dma;
     const Real to_code = D / mb_MeV * alpha * time_cgs;  // densitized code rate
-    const Real lnu = -fnu * dma * to_code;
-    const Real qdot = -dma * to_code - lnu;
+    const Real lnu = -fnu * omw * dma * to_code;
+    const Real qdot = -omw * dma * to_code - lnu;
     const bool exiting = apply_ && aux_(m, A_NSEST, k, j, i) >= 2.0;
     if (own_rates) {
       aux_(m, A_QDOT, k, j, i) += wr * qdot;
@@ -562,12 +616,13 @@ TaskStatus RHINE::NetworkStepEOS(Real dt_apply_code, Real wa, Real wr) {
 
     if (exiting) {
       aux_(m, A_QEXIT, k, j, i) += wr * qdot;
+      aux_(m, A_JEXIT, k, j, i) -= wr * dma * to_code;
       aux_(m, A_NSEST, k, j, i) = 3.0;
     }
 
     if (!apply_) { return; }
 
-    // --- Apply. Heating is implicit (m(X) feeds eps via c2p); the neutrino loss
+    // --- Apply. Heating is implicit ((1-w) m(X) feeds eps via c2p); the neutrino loss
     //     is an explicit tau/momentum sink.
     // (Xh1 - Xh0)/dt_net; must use the '0' reference for the baryon-number identity
     // dyn + dyp + 4 dya + dxh = 0 to hold.
@@ -580,9 +635,10 @@ TaskStatus RHINE::NetworkStepEOS(Real dt_apply_code, Real wa, Real wr) {
     u0(m, I_YH, k, j, i) += D * dyh * dt_ap;
 
     // Neutrino energy sink (no 1/W; four-force tau projection).
-    u0(m, IEN, k, j, i) += D * fnu * (dma / mb_MeV) * (dt_apply_code * alpha * time_cgs);
+    u0(m, IEN, k, j, i) += D * fnu * omw * (dma / mb_MeV)
+                           * (dt_apply_code * alpha * time_cgs);
     // Neutrino momentum sink (proper-time factor).
-    const Real snu = D * fnu * (dma / mb_MeV) * dt_ap;
+    const Real snu = D * fnu * omw * (dma / mb_MeV) * dt_ap;
     const Real u_d_1 = g11*wv1 + g12*wv2 + g13*wv3;
     const Real u_d_2 = g12*wv1 + g22*wv2 + g23*wv3;
     const Real u_d_3 = g13*wv1 + g23*wv2 + g33*wv3;
