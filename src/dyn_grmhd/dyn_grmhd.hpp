@@ -167,6 +167,7 @@ class DynGRMHD {
   MeshBlockPack *pmy_pack;  // ptr to MeshBlockPack containing this Hydro
   int scratch_level;        // GPU scratch level for flux and source calculations
   bool enforce_maximum;     // enforce local maximum principle during FOFC
+  bool enforce_maximum_scalar;  // include the scalars in that test
   Real dmp_M;               // threshold multiplier for discrete maximum principle.
   bool fixed_evolution;     // Disable mhd evolution
   bool nse_resync_after_integrator = false;  // NSEResync runs after the integrator
