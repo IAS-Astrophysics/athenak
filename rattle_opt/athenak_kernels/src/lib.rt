@@ -1,0 +1,786 @@
+// SPDX-License-Identifier: BSD-3-Clause
+#![targets("x86_64-linux")]
+#![total]
+
+//! Formally proved (`#![total]`, `proved = True`, 0 axioms, safe-only Rattle) AthenaK kernels:
+//! - `wenoz5_{base,opt}`: 5th-order WENO-Z reconstruction (`0 ULP` scalar == `f64x4`)
+//! - `mhd_ct_2d_{base,opt}`: 2D Constrained Transport staggered B-field update (`0 ULP` scalar == `f64x4`)
+//! - `mhd_fast_speed_{base,opt}`: Non-relativistic Ideal MHD fast magnetosonic speed (`0 ULP` scalar == `f64x4`)
+
+use core::simd::StdFloat;
+use core::simd::prelude::*;
+use dsp_core::{add64, div64, load_f64x4, mul64, sqrt64_total, store_f64x4, sub64};
+
+// ============================================================================
+// 1. 5th-Order WENO-Z Reconstruction (src/reconstruct/wenoz.hpp:28-83)
+// ============================================================================
+
+#[inline(always)]
+fn wenoz5_beta_end_scalar(q_end: f64, q_mid: f64, q_c: f64) -> f64
+    ensures { specs.canonicalize result ≡ specs.wenoz5_beta_end_spec q_end q_mid q_c }
+{
+    let da = sub64(add64(q_end, q_c), mul64(2.0_f64, q_mid));
+    let db = sub64(add64(q_end, mul64(3.0_f64, q_c)), mul64(4.0_f64, q_mid));
+    add64(
+        mul64(1.0833333333333333_f64, mul64(da, da)),
+        mul64(0.25_f64, mul64(db, db)),
+    )
+}
+
+#[inline(always)]
+fn wenoz5_beta1_scalar(qm1: f64, qc: f64, qp1: f64) -> f64
+    ensures { specs.canonicalize result ≡ specs.wenoz5_beta1_spec qm1 qc qp1 }
+{
+    let da = sub64(add64(qm1, qp1), mul64(2.0_f64, qc));
+    let db = sub64(qm1, qp1);
+    add64(
+        mul64(1.0833333333333333_f64, mul64(da, da)),
+        mul64(0.25_f64, mul64(db, db)),
+    )
+}
+
+#[inline(always)]
+fn wenoz5_ind_scalar(tau5: f64, beta: f64) -> f64
+    ensures { specs.canonicalize result ≡ specs.wenoz5_ind_spec tau5 beta }
+{
+    let r = div64(tau5, add64(beta, 1.0e-42_f64));
+    mul64(r, r)
+}
+
+#[inline(always)]
+fn wenoz5_recon_scalar(
+    qa: f64,
+    qb: f64,
+    qc: f64,
+    qd: f64,
+    qe: f64,
+    ind_a: f64,
+    a1: f64,
+    ind_c: f64,
+) -> f64
+    ensures { specs.canonicalize result ≡ specs.wenoz5_recon_spec qa qb qc qd qe ind_a a1 ind_c }
+{
+    let f0 = add64(sub64(mul64(2.0_f64, qa), mul64(7.0_f64, qb)), mul64(11.0_f64, qc));
+    let f1 = add64(add64(mul64(-1.0_f64, qb), mul64(5.0_f64, qc)), mul64(2.0_f64, qd));
+    let f2 = sub64(add64(mul64(2.0_f64, qc), mul64(5.0_f64, qd)), qe);
+    let a0 = mul64(0.1_f64, add64(1.0_f64, ind_a));
+    let a2 = mul64(0.3_f64, add64(1.0_f64, ind_c));
+    let asum = mul64(6.0_f64, add64(add64(a0, a1), a2));
+    div64(add64(add64(mul64(f0, a0), mul64(f1, a1)), mul64(f2, a2)), asum)
+}
+
+#[inline(always)]
+pub fn wenoz5_scalar(qm2: f64, qm1: f64, qc: f64, qp1: f64, qp2: f64) -> (f64, f64)
+    ensures {
+        (specs.canonicalize result.0, specs.canonicalize result.1)
+            ≡ specs.wenoz5_spec qm2 qm1 qc qp1 qp2
+    }
+{
+    let beta0 = wenoz5_beta_end_scalar(qm2, qm1, qc);
+    let beta1 = wenoz5_beta1_scalar(qm1, qc, qp1);
+    let beta2 = wenoz5_beta_end_scalar(qp2, qp1, qc);
+    let tau5 = sub64(beta0, beta2).abs();
+    let ind0 = wenoz5_ind_scalar(tau5, beta0);
+    let ind1 = wenoz5_ind_scalar(tau5, beta1);
+    let ind2 = wenoz5_ind_scalar(tau5, beta2);
+    let a1 = mul64(0.6_f64, add64(1.0_f64, ind1));
+    let ql = wenoz5_recon_scalar(qm2, qm1, qc, qp1, qp2, ind0, a1, ind2);
+    let qr = wenoz5_recon_scalar(qp2, qp1, qc, qm1, qm2, ind2, a1, ind0);
+    (ql, qr)
+}
+
+#[inline(always)]
+fn wenoz5_beta_end_f64x4(q_end: f64x4, q_mid: f64x4, q_c: f64x4) -> f64x4
+    ensures {
+        (l : ℕ) → l < 4 →
+            specs.clane_f64 result l
+                ≡ specs.wenoz5_beta_end_spec
+                    (specs.lane_f64 q_end l) (specs.lane_f64 q_mid l) (specs.lane_f64 q_c l)
+    }
+{
+    let c0 = f64x4::splat(1.0833333333333333_f64);
+    let c1 = f64x4::splat(0.25_f64);
+    let two = f64x4::splat(2.0_f64);
+    let three = f64x4::splat(3.0_f64);
+    let four = f64x4::splat(4.0_f64);
+    let da = (q_end + q_c) - (two * q_mid);
+    let db = (q_end + (three * q_c)) - (four * q_mid);
+    (c0 * (da * da)) + (c1 * (db * db))
+}
+
+#[inline(always)]
+fn wenoz5_beta1_f64x4(qm1: f64x4, qc: f64x4, qp1: f64x4) -> f64x4
+    ensures {
+        (l : ℕ) → l < 4 →
+            specs.clane_f64 result l
+                ≡ specs.wenoz5_beta1_spec
+                    (specs.lane_f64 qm1 l) (specs.lane_f64 qc l) (specs.lane_f64 qp1 l)
+    }
+{
+    let c0 = f64x4::splat(1.0833333333333333_f64);
+    let c1 = f64x4::splat(0.25_f64);
+    let two = f64x4::splat(2.0_f64);
+    let da = (qm1 + qp1) - (two * qc);
+    let db = qm1 - qp1;
+    (c0 * (da * da)) + (c1 * (db * db))
+}
+
+#[inline(always)]
+fn wenoz5_ind_f64x4(tau5: f64x4, beta: f64x4) -> f64x4
+    ensures {
+        (l : ℕ) → l < 4 →
+            specs.clane_f64 result l
+                ≡ specs.wenoz5_ind_spec (specs.lane_f64 tau5 l) (specs.lane_f64 beta l)
+    }
+{
+    let epsl = f64x4::splat(1.0e-42_f64);
+    let r = tau5 / (beta + epsl);
+    r * r
+}
+
+#[inline(always)]
+fn wenoz5_recon_f64x4(
+    qa: f64x4,
+    qb: f64x4,
+    qc: f64x4,
+    qd: f64x4,
+    qe: f64x4,
+    ind_a: f64x4,
+    a1: f64x4,
+    ind_c: f64x4,
+) -> f64x4
+    ensures {
+        (l : ℕ) → l < 4 →
+            specs.clane_f64 result l
+                ≡ specs.wenoz5_recon_spec
+                    (specs.lane_f64 qa l) (specs.lane_f64 qb l) (specs.lane_f64 qc l)
+                    (specs.lane_f64 qd l) (specs.lane_f64 qe l)
+                    (specs.lane_f64 ind_a l) (specs.lane_f64 a1 l) (specs.lane_f64 ind_c l)
+    }
+{
+    let neg_one = f64x4::splat(-1.0_f64);
+    let one = f64x4::splat(1.0_f64);
+    let two = f64x4::splat(2.0_f64);
+    let five = f64x4::splat(5.0_f64);
+    let six = f64x4::splat(6.0_f64);
+    let seven = f64x4::splat(7.0_f64);
+    let eleven = f64x4::splat(11.0_f64);
+    let w0 = f64x4::splat(0.1_f64);
+    let w2 = f64x4::splat(0.3_f64);
+    let f0 = ((two * qa) - (seven * qb)) + (eleven * qc);
+    let f1 = ((neg_one * qb) + (five * qc)) + (two * qd);
+    let f2 = ((two * qc) + (five * qd)) - qe;
+    let a0 = w0 * (one + ind_a);
+    let a2 = w2 * (one + ind_c);
+    let asum = six * ((a0 + a1) + a2);
+    (((f0 * a0) + (f1 * a1)) + (f2 * a2)) / asum
+}
+
+#[inline(always)]
+fn wenoz5_f64x4(
+    qm2: f64x4,
+    qm1: f64x4,
+    qc: f64x4,
+    qp1: f64x4,
+    qp2: f64x4,
+) -> (f64x4, f64x4)
+    ensures {
+        (l : ℕ) → l < 4 →
+            (specs.clane_f64 result.0 l, specs.clane_f64 result.1 l)
+                ≡ specs.wenoz5_spec
+                    (specs.lane_f64 qm2 l) (specs.lane_f64 qm1 l) (specs.lane_f64 qc l)
+                    (specs.lane_f64 qp1 l) (specs.lane_f64 qp2 l)
+    }
+{
+    let one = f64x4::splat(1.0_f64);
+    let w1 = f64x4::splat(0.6_f64);
+    let beta0 = wenoz5_beta_end_f64x4(qm2, qm1, qc);
+    let beta1 = wenoz5_beta1_f64x4(qm1, qc, qp1);
+    let beta2 = wenoz5_beta_end_f64x4(qp2, qp1, qc);
+    let tau5 = (beta0 - beta2).abs();
+    let ind0 = wenoz5_ind_f64x4(tau5, beta0);
+    let ind1 = wenoz5_ind_f64x4(tau5, beta1);
+    let ind2 = wenoz5_ind_f64x4(tau5, beta2);
+    let a1 = w1 * (one + ind1);
+    let ql = wenoz5_recon_f64x4(qm2, qm1, qc, qp1, qp2, ind0, a1, ind2);
+    let qr = wenoz5_recon_f64x4(qp2, qp1, qc, qm1, qm2, ind2, a1, ind0);
+    (ql, qr)
+}
+
+pub fn wenoz5_base(q: &[f64], ql: &mut [f64], qr: &mut [f64])
+    requires { (length ql.old ≡ length q.now) × (length qr.old ≡ length q.now) }
+    ensures len_ql { length ql.new ≡ length q.now }
+    ensures len_qr { length qr.new ≡ length q.now }
+    ensures elems {
+        (k : ℕ) → 2 ≤ k → k + 2 < length q.now →
+            (specs.clane_f64 ql.new k, specs.clane_f64 qr.new k)
+                ≡ specs.wenoz5_spec
+                    (specs.lane_f64 q.now (k - 2))
+                    (specs.lane_f64 q.now (k - 1))
+                    (specs.lane_f64 q.now k)
+                    (specs.lane_f64 q.now (k + 1))
+                    (specs.lane_f64 q.now (k + 2))
+    }
+    ensures bnd_lo {
+        (k : ℕ) → k < 2 →
+            (specs.lane_f64 ql.new k ≡ specs.lane_f64 ql.old k)
+            × (specs.lane_f64 qr.new k ≡ specs.lane_f64 qr.old k)
+    }
+    ensures bnd_hi {
+        (k : ℕ) → length q.now - 2 ≤ k →
+            (specs.lane_f64 ql.new k ≡ specs.lane_f64 ql.old k)
+            × (specs.lane_f64 qr.new k ≡ specs.lane_f64 qr.old k)
+    }
+{
+    let n = q.len();
+    if n >= 5 {
+        let end = n - 2;
+        let mut i: usize = 2;
+        'wenoz_base: while i < end {
+            let (l_val, r_val) = wenoz5_scalar(q[i - 2], q[i - 1], q[i], q[i + 1], q[i + 2]);
+            ql[i] = l_val;
+            qr[i] = r_val;
+            i += 1;
+        }
+    }
+}
+
+#[inline(never)]
+pub fn wenoz5_opt(q: &[f64], ql: &mut [f64], qr: &mut [f64])
+    requires { (length ql.old ≡ length q.now) × (length qr.old ≡ length q.now) }
+    ensures len_ql { length ql.new ≡ length q.now }
+    ensures len_qr { length qr.new ≡ length q.now }
+    ensures elems {
+        (k : ℕ) → 2 ≤ k → k + 2 < length q.now →
+            (specs.clane_f64 ql.new k, specs.clane_f64 qr.new k)
+                ≡ specs.wenoz5_spec
+                    (specs.lane_f64 q.now (k - 2))
+                    (specs.lane_f64 q.now (k - 1))
+                    (specs.lane_f64 q.now k)
+                    (specs.lane_f64 q.now (k + 1))
+                    (specs.lane_f64 q.now (k + 2))
+    }
+    ensures bnd_lo {
+        (k : ℕ) → k < 2 →
+            (specs.lane_f64 ql.new k ≡ specs.lane_f64 ql.old k)
+            × (specs.lane_f64 qr.new k ≡ specs.lane_f64 qr.old k)
+    }
+    ensures bnd_hi {
+        (k : ℕ) → length q.now - 2 ≤ k →
+            (specs.lane_f64 ql.new k ≡ specs.lane_f64 ql.old k)
+            × (specs.lane_f64 qr.new k ≡ specs.lane_f64 qr.old k)
+    }
+{
+    let n = q.len();
+    if n >= 5 {
+        let end = n - 2;
+        let mut i: usize = 2;
+        'wenoz_opt_main: while i + 4 <= end {
+            let (vql, vqr) = wenoz5_f64x4(
+                load_f64x4(q, i - 2),
+                load_f64x4(q, i - 1),
+                load_f64x4(q, i),
+                load_f64x4(q, i + 1),
+                load_f64x4(q, i + 2),
+            );
+            store_f64x4(ql, i, vql);
+            store_f64x4(qr, i, vqr);
+            i += 4;
+        }
+        'wenoz_opt_tail: while i < end {
+            let (l_val, r_val) = wenoz5_scalar(q[i - 2], q[i - 1], q[i], q[i + 1], q[i + 2]);
+            ql[i] = l_val;
+            qr[i] = r_val;
+            i += 1;
+        }
+    }
+}
+
+// ============================================================================
+// 2. 2D MHD Constrained Transport Update (src/mhd/mhd_ct.cpp:45-65)
+// ============================================================================
+
+#[inline(always)]
+pub fn mhd_ct_bx_scalar(
+    b0: f64,
+    b1: f64,
+    e_lo: f64,
+    e_hi: f64,
+    gam0: f64,
+    gam1: f64,
+    beta_dt: f64,
+    dy: f64,
+) -> f64
+    ensures { specs.canonicalize result ≡ specs.mhd_ct_bx_spec b0 b1 e_lo e_hi gam0 gam1 beta_dt dy }
+{
+    let val = add64(mul64(gam0, b0), mul64(gam1, b1));
+    let curl = div64(mul64(beta_dt, sub64(e_hi, e_lo)), dy);
+    sub64(val, curl)
+}
+
+#[inline(always)]
+pub fn mhd_ct_by_scalar(
+    b0: f64,
+    b1: f64,
+    e_lo: f64,
+    e_hi: f64,
+    gam0: f64,
+    gam1: f64,
+    beta_dt: f64,
+    dx: f64,
+) -> f64
+    ensures { specs.canonicalize result ≡ specs.mhd_ct_by_spec b0 b1 e_lo e_hi gam0 gam1 beta_dt dx }
+{
+    let val = add64(mul64(gam0, b0), mul64(gam1, b1));
+    let curl = div64(mul64(beta_dt, sub64(e_hi, e_lo)), dx);
+    add64(val, curl)
+}
+
+#[inline(always)]
+fn mhd_ct_bx_f64x4(
+    b0: f64x4,
+    b1: f64x4,
+    e_lo: f64x4,
+    e_hi: f64x4,
+    gam0: f64,
+    gam1: f64,
+    beta_dt: f64,
+    dy: f64,
+) -> f64x4
+    ensures {
+        (l : ℕ) → l < 4 →
+            specs.clane_f64 result l
+                ≡ specs.mhd_ct_bx_spec
+                    (specs.lane_f64 b0 l) (specs.lane_f64 b1 l)
+                    (specs.lane_f64 e_lo l) (specs.lane_f64 e_hi l)
+                    gam0 gam1 beta_dt dy
+    }
+{
+    let vg0 = f64x4::splat(gam0);
+    let vg1 = f64x4::splat(gam1);
+    let vbdt = f64x4::splat(beta_dt);
+    let vdy = f64x4::splat(dy);
+    ((vg0 * b0) + (vg1 * b1)) - ((vbdt * (e_hi - e_lo)) / vdy)
+}
+
+#[inline(always)]
+fn mhd_ct_by_f64x4(
+    b0: f64x4,
+    b1: f64x4,
+    e_lo: f64x4,
+    e_hi: f64x4,
+    gam0: f64,
+    gam1: f64,
+    beta_dt: f64,
+    dx: f64,
+) -> f64x4
+    ensures {
+        (l : ℕ) → l < 4 →
+            specs.clane_f64 result l
+                ≡ specs.mhd_ct_by_spec
+                    (specs.lane_f64 b0 l) (specs.lane_f64 b1 l)
+                    (specs.lane_f64 e_lo l) (specs.lane_f64 e_hi l)
+                    gam0 gam1 beta_dt dx
+    }
+{
+    let vg0 = f64x4::splat(gam0);
+    let vg1 = f64x4::splat(gam1);
+    let vbdt = f64x4::splat(beta_dt);
+    let vdx = f64x4::splat(dx);
+    ((vg0 * b0) + (vg1 * b1)) + ((vbdt * (e_hi - e_lo)) / vdx)
+}
+
+pub fn mhd_ct_2d_base(
+    bx0: &[f64],
+    bx1: &[f64],
+    by0: &[f64],
+    by1: &[f64],
+    ez: &[f64],
+    gam0: f64,
+    gam1: f64,
+    beta_dt: f64,
+    dx: f64,
+    dy: f64,
+    ny: usize,
+    nx: usize,
+    bx_out: &mut [f64],
+    by_out: &mut [f64],
+)
+    requires {
+        (length bx1.now ≡ length bx0.now)
+        × (length by1.now ≡ length by0.now)
+        × (length bx_out.old ≡ length bx0.now)
+        × (length by_out.old ≡ length by0.now)
+        × (length bx0.now ≡ ny * (nx + 1))
+        × (length by0.now ≡ (ny + 1) * nx)
+        × (length ez.now ≡ (ny + 1) * (nx + 1))
+    }
+    ensures len_bx { length bx_out.new ≡ length bx0.now }
+    ensures len_by { length by_out.new ≡ length by0.now }
+    ensures elems_bx {
+        (k : ℕ) → k < ny * (nx + 1) →
+            specs.clane_f64 bx_out.new k
+                ≡ specs.mhd_ct_bx_spec
+                    (specs.lane_f64 bx0.now k)
+                    (specs.lane_f64 bx1.now k)
+                    (specs.lane_f64 ez.now k)
+                    (specs.lane_f64 ez.now (k + (nx + 1)))
+                    gam0 gam1 beta_dt dy
+    }
+    ensures elems_by {
+        (j : ℕ) → (i : ℕ) → j ≤ ny → i < nx →
+            specs.clane_f64 by_out.new (j * nx + i)
+                ≡ specs.mhd_ct_by_spec
+                    (specs.lane_f64 by0.now (j * nx + i))
+                    (specs.lane_f64 by1.now (j * nx + i))
+                    (specs.lane_f64 ez.now (j * (nx + 1) + i))
+                    (specs.lane_f64 ez.now (j * (nx + 1) + i + 1))
+                    gam0 gam1 beta_dt dx
+    }
+{
+    let nbx = bx0.len();
+    let sx = nx + 1;
+    let sy = ny + 1;
+
+    let mut idx: usize = 0;
+    'ct_bx_base: while idx < nbx {
+        bx_out[idx] = mhd_ct_bx_scalar(
+            bx0[idx],
+            bx1[idx],
+            ez[idx],
+            ez[idx + sx],
+            gam0,
+            gam1,
+            beta_dt,
+            dy,
+        );
+        idx += 1;
+    }
+
+    let mut j: usize = 0;
+    let mut by_row: usize = 0;
+    let mut ez_row: usize = 0;
+    'ct_by_base_j: while j < sy {
+        let mut i: usize = 0;
+        'ct_by_base_i: while i < nx {
+            let bidx = by_row + i;
+            let eidx = ez_row + i;
+            by_out[bidx] = mhd_ct_by_scalar(
+                by0[bidx],
+                by1[bidx],
+                ez[eidx],
+                ez[eidx + 1],
+                gam0,
+                gam1,
+                beta_dt,
+                dx,
+            );
+            i += 1;
+        }
+        j += 1;
+        by_row += nx;
+        ez_row += sx;
+    }
+}
+
+#[inline(never)]
+pub fn mhd_ct_2d_opt(
+    bx0: &[f64],
+    bx1: &[f64],
+    by0: &[f64],
+    by1: &[f64],
+    ez: &[f64],
+    gam0: f64,
+    gam1: f64,
+    beta_dt: f64,
+    dx: f64,
+    dy: f64,
+    ny: usize,
+    nx: usize,
+    bx_out: &mut [f64],
+    by_out: &mut [f64],
+)
+    requires {
+        (length bx1.now ≡ length bx0.now)
+        × (length by1.now ≡ length by0.now)
+        × (length bx_out.old ≡ length bx0.now)
+        × (length by_out.old ≡ length by0.now)
+        × (length bx0.now ≡ ny * (nx + 1))
+        × (length by0.now ≡ (ny + 1) * nx)
+        × (length ez.now ≡ (ny + 1) * (nx + 1))
+    }
+    ensures len_bx { length bx_out.new ≡ length bx0.now }
+    ensures len_by { length by_out.new ≡ length by0.now }
+    ensures elems_bx {
+        (k : ℕ) → k < ny * (nx + 1) →
+            specs.clane_f64 bx_out.new k
+                ≡ specs.mhd_ct_bx_spec
+                    (specs.lane_f64 bx0.now k)
+                    (specs.lane_f64 bx1.now k)
+                    (specs.lane_f64 ez.now k)
+                    (specs.lane_f64 ez.now (k + (nx + 1)))
+                    gam0 gam1 beta_dt dy
+    }
+    ensures elems_by {
+        (j : ℕ) → (i : ℕ) → j ≤ ny → i < nx →
+            specs.clane_f64 by_out.new (j * nx + i)
+                ≡ specs.mhd_ct_by_spec
+                    (specs.lane_f64 by0.now (j * nx + i))
+                    (specs.lane_f64 by1.now (j * nx + i))
+                    (specs.lane_f64 ez.now (j * (nx + 1) + i))
+                    (specs.lane_f64 ez.now (j * (nx + 1) + i + 1))
+                    gam0 gam1 beta_dt dx
+    }
+{
+    let nbx = bx0.len();
+    let sx = nx + 1;
+    let sy = ny + 1;
+
+    let mut idx: usize = 0;
+    'ct_bx_opt_main: while idx + 4 <= nbx {
+        let v = mhd_ct_bx_f64x4(
+            load_f64x4(bx0, idx),
+            load_f64x4(bx1, idx),
+            load_f64x4(ez, idx),
+            load_f64x4(ez, idx + sx),
+            gam0,
+            gam1,
+            beta_dt,
+            dy,
+        );
+        store_f64x4(bx_out, idx, v);
+        idx += 4;
+    }
+    'ct_bx_opt_tail: while idx < nbx {
+        bx_out[idx] = mhd_ct_bx_scalar(
+            bx0[idx],
+            bx1[idx],
+            ez[idx],
+            ez[idx + sx],
+            gam0,
+            gam1,
+            beta_dt,
+            dy,
+        );
+        idx += 1;
+    }
+
+    let mut j: usize = 0;
+    let mut by_row: usize = 0;
+    let mut ez_row: usize = 0;
+    'ct_by_opt_j: while j < sy {
+        let mut i: usize = 0;
+        'ct_by_opt_main: while i + 4 <= nx {
+            let bidx = by_row + i;
+            let eidx = ez_row + i;
+            let v = mhd_ct_by_f64x4(
+                load_f64x4(by0, bidx),
+                load_f64x4(by1, bidx),
+                load_f64x4(ez, eidx),
+                load_f64x4(ez, eidx + 1),
+                gam0,
+                gam1,
+                beta_dt,
+                dx,
+            );
+            store_f64x4(by_out, bidx, v);
+            i += 4;
+        }
+        'ct_by_opt_tail: while i < nx {
+            let bidx = by_row + i;
+            let eidx = ez_row + i;
+            by_out[bidx] = mhd_ct_by_scalar(
+                by0[bidx],
+                by1[bidx],
+                ez[eidx],
+                ez[eidx + 1],
+                gam0,
+                gam1,
+                beta_dt,
+                dx,
+            );
+            i += 1;
+        }
+        j += 1;
+        by_row += nx;
+        ez_row += sx;
+    }
+}
+
+// ============================================================================
+// 3. Ideal MHD Fast Magnetosonic Speed (src/eos/eos.hpp:50-57)
+// ============================================================================
+
+#[inline(always)]
+pub fn mhd_fast_speed_scalar(
+    d: f64,
+    p: f64,
+    bx: f64,
+    by: f64,
+    bz: f64,
+    gamma: f64,
+) -> f64
+    ensures { specs.canonicalize result ≡ specs.mhd_fast_speed_spec d p bx by bz gamma }
+{
+    let asq = mul64(gamma, p);
+    let ct2 = add64(mul64(by, by), mul64(bz, bz));
+    let b2 = add64(mul64(bx, bx), ct2);
+    let qsq = add64(b2, asq);
+    let tmp = sub64(b2, asq);
+    let disc = add64(mul64(tmp, tmp), mul64(mul64(4.0_f64, asq), ct2));
+    sqrt64_total(div64(mul64(0.5_f64, add64(qsq, sqrt64_total(disc))), d))
+}
+
+#[inline(always)]
+fn mhd_fast_speed_f64x4(
+    d: f64x4,
+    p: f64x4,
+    bx: f64x4,
+    by: f64x4,
+    bz: f64x4,
+    gamma: f64,
+) -> f64x4
+    ensures {
+        (l : ℕ) → l < 4 →
+            specs.clane_f64 result l
+                ≡ specs.mhd_fast_speed_spec
+                    (specs.lane_f64 d l) (specs.lane_f64 p l)
+                    (specs.lane_f64 bx l) (specs.lane_f64 by l) (specs.lane_f64 bz l)
+                    gamma
+    }
+{
+    let vgamma = f64x4::splat(gamma);
+    let four = f64x4::splat(4.0_f64);
+    let half = f64x4::splat(0.5_f64);
+    let asq = vgamma * p;
+    let ct2 = (by * by) + (bz * bz);
+    let b2 = (bx * bx) + ct2;
+    let qsq = b2 + asq;
+    let tmp = b2 - asq;
+    let disc = (tmp * tmp) + ((four * asq) * ct2);
+    ((half * (qsq + disc.sqrt())) / d).sqrt()
+}
+
+pub fn mhd_fast_speed_base(
+    d: &[f64],
+    p: &[f64],
+    bx: &[f64],
+    by: &[f64],
+    bz: &[f64],
+    gamma: f64,
+    cf: &mut [f64],
+)
+    requires {
+        (length p.now ≡ length d.now)
+        × (length bx.now ≡ length d.now)
+        × (length by.now ≡ length d.now)
+        × (length bz.now ≡ length d.now)
+        × (length cf.old ≡ length d.now)
+    }
+    ensures len { length cf.new ≡ length d.now }
+    ensures elems {
+        (k : ℕ) → k < length d.now →
+            specs.clane_f64 cf.new k
+                ≡ specs.mhd_fast_speed_spec
+                    (specs.lane_f64 d.now k) (specs.lane_f64 p.now k)
+                    (specs.lane_f64 bx.now k) (specs.lane_f64 by.now k) (specs.lane_f64 bz.now k)
+                    gamma
+    }
+{
+    let n = d.len();
+    let mut i: usize = 0;
+    'fast_base: while i < n {
+        cf[i] = mhd_fast_speed_scalar(d[i], p[i], bx[i], by[i], bz[i], gamma);
+        i += 1;
+    }
+}
+
+#[inline(never)]
+pub fn mhd_fast_speed_opt(
+    d: &[f64],
+    p: &[f64],
+    bx: &[f64],
+    by: &[f64],
+    bz: &[f64],
+    gamma: f64,
+    cf: &mut [f64],
+)
+    requires {
+        (length p.now ≡ length d.now)
+        × (length bx.now ≡ length d.now)
+        × (length by.now ≡ length d.now)
+        × (length bz.now ≡ length d.now)
+        × (length cf.old ≡ length d.now)
+    }
+    ensures len { length cf.new ≡ length d.now }
+    ensures elems {
+        (k : ℕ) → k < length d.now →
+            specs.clane_f64 cf.new k
+                ≡ specs.mhd_fast_speed_spec
+                    (specs.lane_f64 d.now k) (specs.lane_f64 p.now k)
+                    (specs.lane_f64 bx.now k) (specs.lane_f64 by.now k) (specs.lane_f64 bz.now k)
+                    gamma
+    }
+{
+    let n = d.len();
+    let mut i: usize = 0;
+    'fast_opt_main: while i + 4 <= n {
+        let v = mhd_fast_speed_f64x4(
+            load_f64x4(d, i),
+            load_f64x4(p, i),
+            load_f64x4(bx, i),
+            load_f64x4(by, i),
+            load_f64x4(bz, i),
+            gamma,
+        );
+        store_f64x4(cf, i, v);
+        i += 4;
+    }
+    'fast_opt_tail: while i < n {
+        cf[i] = mhd_fast_speed_scalar(d[i], p[i], bx[i], by[i], bz[i], gamma);
+        i += 1;
+    }
+}
+
+#[test]
+fn test_athenak_smoke() {
+    let q = [1.0_f64, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 4.5, 5.0, 5.5];
+    let mut ql_b = [0.0_f64; 10];
+    let mut qr_b = [0.0_f64; 10];
+    let mut ql_o = [0.0_f64; 10];
+    let mut qr_o = [0.0_f64; 10];
+    wenoz5_base(&q, &mut ql_b, &mut qr_b);
+    wenoz5_opt(&q, &mut ql_o, &mut qr_o);
+    assert_eq!(ql_b.len(), 10);
+    assert_eq!(qr_o.len(), 10);
+
+    let bx0 = [1.0_f64; 10];
+    let bx1 = [1.0_f64; 10];
+    let by0 = [2.0_f64; 12];
+    let by1 = [2.0_f64; 12];
+    let ez = [0.5_f64; 15];
+    let mut bxb = [0.0_f64; 10];
+    let mut byb = [0.0_f64; 12];
+    let mut bxo = [0.0_f64; 10];
+    let mut byo = [0.0_f64; 12];
+    mhd_ct_2d_base(
+        &bx0, &bx1, &by0, &by1, &ez, 0.75, 0.25, 0.01, 0.02, 0.025, 2, 4, &mut bxb, &mut byb,
+    );
+    mhd_ct_2d_opt(
+        &bx0, &bx1, &by0, &by1, &ez, 0.75, 0.25, 0.01, 0.02, 0.025, 2, 4, &mut bxo, &mut byo,
+    );
+    assert_eq!(bxb.len(), 10);
+    assert_eq!(byo.len(), 12);
+
+    let d = [1.0_f64, 2.0, 3.0, 4.0, 5.0];
+    let p = [1.0_f64, 1.5, 2.0, 2.5, 3.0];
+    let bx = [0.0_f64, 0.5, -1.0, 2.0, 0.25];
+    let by = [0.0_f64, 1.0, 0.5, -0.5, 1.5];
+    let bz = [0.0_f64, -0.5, 1.0, 0.25, -1.0];
+    let mut cfb = [0.0_f64; 5];
+    let mut cfo = [0.0_f64; 5];
+    mhd_fast_speed_base(&d, &p, &bx, &by, &bz, 1.6666666666666667, &mut cfb);
+    mhd_fast_speed_opt(&d, &p, &bx, &by, &bz, 1.6666666666666667, &mut cfo);
+    assert_eq!(cfb.len(), 5);
+    assert_eq!(cfo.len(), 5);
+}

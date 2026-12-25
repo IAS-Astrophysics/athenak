@@ -1,0 +1,1043 @@
+-- SPDX-License-Identifier: BSD-3-Clause
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto, with_elements
+from Rattle.dsp_core.specs.Lanes use clane_f64, lane_f64, zero64
+from Rattle.dsp_core.specs.Lemmas.Canon use
+    add-canon-l, add-canon-r, canon, canon-idem, div-canon-l, div-canon-r,
+    mul-canon-l, mul-canon-r, sqrt-canon, sub-canon-l, sub-canon-r
+from Rattle.dsp_core.specs.Lemmas.ErrorFloats use IsFinite, huge, real, tiny
+from Rattle.dsp_core.specs.Lemmas.ErrorLinear use
+    atom as r_atom, follows as r_follows, linear, ◌&◌ as ◌&ℝ◌, ◌≤±◌
+from Rattle.dsp_core.specs.Lemmas.Estimate use
+    add as est_add, check, given, mul as est_mul, sub as est_sub
+from Rattle.dsp_core.specs.Lemmas.Near use Near, Near-self, ulp
+from Rattle.dsp_core.specs.Lemmas.SimdLanes use splat_lane_eq
+from Rattle.dsp_core.specs.Lemmas.SimdLanes64 use
+    elem_lane_f64, simd_abs64, simd_add64_cc, simd_add64_cr, simd_add64_rc,
+    simd_div64_cc, simd_div64_cr, simd_div64_rc, simd_mul64_cc, simd_mul64_cr,
+    simd_mul64_rc, simd_op64, simd_sqrt64, simd_sub64_cc, simd_sub64_cr, simd_sub64_rc
+use Rattle.athenak_kernels.crate.needs
+from Rattle.athenak_kernels.specs use
+    beta_c0_64, beta_c0_q, beta_c1_64, beta_c1_q, eleven_64, eleven_q, epsl_64,
+    five_64, five_q, four_64, four_q, half_64, mhd_ct_bx_q, mhd_ct_bx_spec,
+    mhd_ct_by_q, mhd_ct_by_spec, mhd_ct_div_b_q, mhd_fast_ct2_q, mhd_fast_disc_q,
+    mhd_fast_qsq_q, mhd_fast_qsq_spec, mhd_fast_speed_spec, mhd_fast_tmp_q,
+    neg_one_64, one_64, seven_64, seven_q, six_64, six_q, three_64, three_q,
+    two_64, two_q, w0_64, w0_q, w1_64, w1_q, w2_64, w2_q,
+    wenoz5_beta0_q, wenoz5_beta1_q, wenoz5_beta1_spec, wenoz5_beta2_q,
+    wenoz5_beta_end_spec, wenoz5_ind_spec, wenoz5_poly0_spec, wenoz5_recon_q,
+    wenoz5_recon_spec, wenoz5_spec
+from RattleFloats.Value use val
+from RattleFloats.Solve.Rat use alike, atom, follows, lin, ring, square, ◌&◌, ◌✕◌
+from RattleIeee.Arithmetic use add, div, mul, sqrt, sub
+from RattleIeee.Float use Float, Format, binary64, canonicalize, with_sign
+from native.List use elements, length, length-set, set
+from native.Rat use mul-inv, ≤_refl
+from reals.Dedekind use ℝ
+from reals.Dedekind.Real use ℝ_field
+from reals.Field.CompleteField use rat, whole, 𝟘 as 𝟘ℝ, ◌*◌ as ◌*ℝ◌, ◌+◌ as ◌+ℝ◌, ◌-◌ as ◌-ℝ◌, ◌≤◌ as ◌≤ℝ◌
+from reals.Rational.Rat use
+    inv, nat, ℚ, 𝟘, 𝟙, ◌*◌ as ◌*ℚ◌, ◌+◌ as ◌+ℚ◌, ◌-◌ as ◌-ℚ◌, ◌//◌, ◌/◌ as ◌/ℚ◌, ◌≤◌ as ◌≤ℚ◌
+from reals.Rational.RatFacts use zero-lt-one
+from reals.Rational.RatLaws use //-mul, //_nonneg, nat-add
+from std.Bool use false
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub ruleset default_tactic = (with_elements, auto, canon, elements)
+
+-- ============================================================================
+-- Small helper lemmas (canonicalization & 2D grid index ordering)
+-- ============================================================================
+
+wenoz5_ind_canon : (t b : Float)
+    → wenoz5_ind_spec (with_sign false (canonicalize t)) (canonicalize b)
+      ≡ wenoz5_ind_spec (with_sign false t) b
+wenoz5_ind_canon t b = grind
+
+wenoz5_recon_canon : (qa qb qc qd qe ia a1 ic : Float)
+    → wenoz5_recon_spec qa qb qc qd qe (canonicalize ia) (canonicalize a1) (canonicalize ic)
+      ≡ wenoz5_recon_spec qa qb qc qd qe ia a1 ic
+wenoz5_recon_canon qa qb qc qd qe ia a1 ic = grind
+
+row_idx_lt_prod : (j r c : ℕ) → j < r → (j + 1) * c ≤ r * c
+row_idx_lt_prod j zero c h = omega
+row_idx_lt_prod j (suc r) c h =
+    let sp : (j < r) ⊎ (j ≡ r) = omega in
+    elim sp [
+      | inl lt ↦
+          let ih = row_idx_lt_prod j r c lt in
+          omega only ih
+      | inr eq ↦ grind only eq
+    ]
+
+row_cell_lt_row : (jj j nx ii : ℕ) → jj < j → ii < nx → jj * nx + ii < j * nx
+row_cell_lt_row jj j nx ii hjj hii =
+    let hle = row_idx_lt_prod jj j nx hjj in
+    omega only (hle, hii)
+
+-- ============================================================================
+-- 1. WENO-Z5 Regime B Equivalence Proofs (`f64x4` ≡ scalar ≡ spec)
+-- ============================================================================
+
+pub wenoz5_beta_end_f64x4-returns {𝓁} : needs.wenoz5_beta_end_f64x4-returns-goal {𝓁}
+wenoz5_beta_end_f64x4-returns known l lt =
+    let qe = lane_f64 known.args.q_end l in
+    let qm = lane_f64 known.args.q_mid l in
+    let qc = lane_f64 known.args.q_c l in
+    let hc0 = splat_lane_eq 4 beta_c0_64 known.splat-c0.result l known.splat-c0.ensures.value lt in
+    let hc1 = splat_lane_eq 4 beta_c1_64 known.splat-c1.result l known.splat-c1.ensures.value lt in
+    let h2 = splat_lane_eq 4 two_64 known.splat-two.result l known.splat-two.ensures.value lt in
+    let h3 = splat_lane_eq 4 three_64 known.splat-three.result l known.splat-three.ensures.value lt in
+    let h4 = splat_lane_eq 4 four_64 known.splat-four.result l known.splat-four.ensures.value lt in
+    let ha1 = simd_op64 (add binary64) known.args.q_end known.args.q_c known.add.result l known.add.ensures.value omega omega in
+    let hm1 = simd_op64 (mul binary64) known.splat-two.result known.args.q_mid known.mul.result l known.mul.ensures.value omega omega
+        ∙ ap (λ a. mul binary64 a qm) h2 in
+    let da = sub binary64 (add binary64 qe qc) (mul binary64 two_64 qm) in
+    let hda : clane_f64 known.sub-da.result l ≡ da =
+        simd_sub64_cc known.add.result known.mul.result known.sub-da.result l known.sub-da.ensures.value omega omega
+        ∙ ap (λ a. sub binary64 a (clane_f64 known.mul.result l)) ha1
+        ∙ ap (sub binary64 (add binary64 qe qc)) hm1 in
+    let hm2 = simd_op64 (mul binary64) known.splat-three.result known.args.q_c known.mul-2.result l known.mul-2.ensures.value omega omega
+        ∙ ap (λ a. mul binary64 a qc) h3 in
+    let ha2 = simd_add64_rc known.args.q_end known.mul-2.result known.add-2.result l known.add-2.ensures.value omega omega
+        ∙ ap (add binary64 qe) hm2 in
+    let hm3 = simd_op64 (mul binary64) known.splat-four.result known.args.q_mid known.mul-3.result l known.mul-3.ensures.value omega omega
+        ∙ ap (λ a. mul binary64 a qm) h4 in
+    let db = sub binary64 (add binary64 qe (mul binary64 three_64 qc)) (mul binary64 four_64 qm) in
+    let hdb : clane_f64 known.sub-db.result l ≡ db =
+        simd_sub64_cc known.add-2.result known.mul-3.result known.sub-db.result l known.sub-db.ensures.value omega omega
+        ∙ ap (λ a. sub binary64 a (clane_f64 known.mul-3.result l)) ha2
+        ∙ ap (sub binary64 (add binary64 qe (mul binary64 three_64 qc))) hm3 in
+    let hda2 = simd_mul64_cc known.sub-da.result known.sub-da.result known.mul-4.result l known.mul-4.ensures.value omega omega
+        ∙ ap (λ a. mul binary64 a (clane_f64 known.sub-da.result l)) hda
+        ∙ ap (mul binary64 da) hda in
+    let ht0 = simd_mul64_rc known.splat-c0.result known.mul-4.result known.mul-5.result l known.mul-5.ensures.value omega omega
+        ∙ ap (λ a. mul binary64 a (clane_f64 known.mul-4.result l)) hc0
+        ∙ ap (mul binary64 beta_c0_64) hda2 in
+    let hdb2 = simd_mul64_cc known.sub-db.result known.sub-db.result known.mul-6.result l known.mul-6.ensures.value omega omega
+        ∙ ap (λ a. mul binary64 a (clane_f64 known.sub-db.result l)) hdb
+        ∙ ap (mul binary64 db) hdb in
+    let ht1 = simd_mul64_rc known.splat-c1.result known.mul-6.result known.mul-7.result l known.mul-7.ensures.value omega omega
+        ∙ ap (λ a. mul binary64 a (clane_f64 known.mul-6.result l)) hc1
+        ∙ ap (mul binary64 beta_c1_64) hdb2 in
+    simd_add64_cc known.mul-5.result known.mul-7.result known.add-3.result l known.add-3.ensures.value omega omega
+    ∙ ap (λ a. add binary64 a (clane_f64 known.mul-7.result l)) ht0
+    ∙ ap (add binary64 (mul binary64 beta_c0_64 (mul binary64 da da))) ht1
+
+pub wenoz5_beta1_f64x4-returns {𝓁} : needs.wenoz5_beta1_f64x4-returns-goal {𝓁}
+wenoz5_beta1_f64x4-returns known l lt =
+    let qm1 = lane_f64 known.args.qm1 l in
+    let qc = lane_f64 known.args.qc l in
+    let qp1 = lane_f64 known.args.qp1 l in
+    let hc0 = splat_lane_eq 4 beta_c0_64 known.splat-c0.result l known.splat-c0.ensures.value lt in
+    let hc1 = splat_lane_eq 4 beta_c1_64 known.splat-c1.result l known.splat-c1.ensures.value lt in
+    let h2 = splat_lane_eq 4 two_64 known.splat-two.result l known.splat-two.ensures.value lt in
+    let ha1 = simd_op64 (add binary64) known.args.qm1 known.args.qp1 known.add.result l known.add.ensures.value omega omega in
+    let hm1 = simd_op64 (mul binary64) known.splat-two.result known.args.qc known.mul.result l known.mul.ensures.value omega omega
+        ∙ ap (λ a. mul binary64 a qc) h2 in
+    let da = sub binary64 (add binary64 qm1 qp1) (mul binary64 two_64 qc) in
+    let hda : clane_f64 known.sub-da.result l ≡ da =
+        simd_sub64_cc known.add.result known.mul.result known.sub-da.result l known.sub-da.ensures.value omega omega
+        ∙ ap (λ a. sub binary64 a (clane_f64 known.mul.result l)) ha1
+        ∙ ap (sub binary64 (add binary64 qm1 qp1)) hm1 in
+    let db = sub binary64 qm1 qp1 in
+    let hdb = simd_op64 (sub binary64) known.args.qm1 known.args.qp1 known.sub-db.result l known.sub-db.ensures.value omega omega in
+    let hda2 = simd_mul64_cc known.sub-da.result known.sub-da.result known.mul-2.result l known.mul-2.ensures.value omega omega
+        ∙ ap (λ a. mul binary64 a (clane_f64 known.sub-da.result l)) hda
+        ∙ ap (mul binary64 da) hda in
+    let ht0 = simd_mul64_rc known.splat-c0.result known.mul-2.result known.mul-3.result l known.mul-3.ensures.value omega omega
+        ∙ ap (λ a. mul binary64 a (clane_f64 known.mul-2.result l)) hc0
+        ∙ ap (mul binary64 beta_c0_64) hda2 in
+    let hdb2 = simd_mul64_cc known.sub-db.result known.sub-db.result known.mul-4.result l known.mul-4.ensures.value omega omega
+        ∙ ap (λ a. mul binary64 a (clane_f64 known.sub-db.result l)) hdb
+        ∙ ap (mul binary64 db) hdb in
+    let ht1 = simd_mul64_rc known.splat-c1.result known.mul-4.result known.mul-5.result l known.mul-5.ensures.value omega omega
+        ∙ ap (λ a. mul binary64 a (clane_f64 known.mul-4.result l)) hc1
+        ∙ ap (mul binary64 beta_c1_64) hdb2 in
+    simd_add64_cc known.mul-3.result known.mul-5.result known.add-2.result l known.add-2.ensures.value omega omega
+    ∙ ap (λ a. add binary64 a (clane_f64 known.mul-5.result l)) ht0
+    ∙ ap (add binary64 (mul binary64 beta_c0_64 (mul binary64 da da))) ht1
+
+pub wenoz5_ind_f64x4-returns {𝓁} : needs.wenoz5_ind_f64x4-returns-goal {𝓁}
+wenoz5_ind_f64x4-returns known l lt =
+    let t = lane_f64 known.args.tau5 l in
+    let b = lane_f64 known.args.beta l in
+    let he = splat_lane_eq 4 epsl_64 known.splat-epsl.result l known.splat-epsl.ensures.value lt in
+    let hden = simd_op64 (add binary64) known.args.beta known.splat-epsl.result known.add.result l known.add.ensures.value omega omega
+        ∙ ap (add binary64 b) he in
+    let r = div binary64 t (add binary64 b epsl_64) in
+    let hr : clane_f64 known.div-r.result l ≡ r =
+        simd_div64_rc known.args.tau5 known.add.result known.div-r.result l known.div-r.ensures.value omega omega
+        ∙ ap (div binary64 t) hden in
+    simd_mul64_cc known.div-r.result known.div-r.result known.mul.result l known.mul.ensures.value omega omega
+    ∙ ap (λ a. mul binary64 a (clane_f64 known.div-r.result l)) hr
+    ∙ ap (mul binary64 r) hr
+
+pub wenoz5_recon_f64x4-returns {𝓁} : needs.wenoz5_recon_f64x4-returns-goal {𝓁}
+wenoz5_recon_f64x4-returns known l lt =
+    let qa = lane_f64 known.args.qa l in
+    let qb = lane_f64 known.args.qb l in
+    let qc = lane_f64 known.args.qc l in
+    let qd = lane_f64 known.args.qd l in
+    let qe = lane_f64 known.args.qe l in
+    let ia = lane_f64 known.args.ind_a l in
+    let a1 = lane_f64 known.args.a1 l in
+    let ic = lane_f64 known.args.ind_c l in
+    let hm1 = splat_lane_eq 4 neg_one_64 known.splat-neg_one.result l known.splat-neg_one.ensures.value lt in
+    let h1 = splat_lane_eq 4 one_64 known.splat-one.result l known.splat-one.ensures.value lt in
+    let h2 = splat_lane_eq 4 two_64 known.splat-two.result l known.splat-two.ensures.value lt in
+    let h5 = splat_lane_eq 4 five_64 known.splat-five.result l known.splat-five.ensures.value lt in
+    let h6 = splat_lane_eq 4 six_64 known.splat-six.result l known.splat-six.ensures.value lt in
+    let h7 = splat_lane_eq 4 seven_64 known.splat-seven.result l known.splat-seven.ensures.value lt in
+    let h11 = splat_lane_eq 4 eleven_64 known.splat-eleven.result l known.splat-eleven.ensures.value lt in
+    let hw0 = splat_lane_eq 4 w0_64 known.splat-w0.result l known.splat-w0.ensures.value lt in
+    let hw2 = splat_lane_eq 4 w2_64 known.splat-w2.result l known.splat-w2.ensures.value lt in
+    -- f0 = (2*qa - 7*qb) + 11*qc
+    let h2a = simd_op64 (mul binary64) known.splat-two.result known.args.qa known.mul.result l known.mul.ensures.value omega omega ∙ ap (λ a. mul binary64 a qa) h2 in
+    let h7b = simd_op64 (mul binary64) known.splat-seven.result known.args.qb known.mul-2.result l known.mul-2.ensures.value omega omega ∙ ap (λ a. mul binary64 a qb) h7 in
+    let hsub0 = simd_sub64_cc known.mul.result known.mul-2.result known.sub.result l known.sub.ensures.value omega omega
+        ∙ ap (λ a. sub binary64 a (clane_f64 known.mul-2.result l)) h2a
+        ∙ ap (sub binary64 (mul binary64 two_64 qa)) h7b in
+    let h11c = simd_op64 (mul binary64) known.splat-eleven.result known.args.qc known.mul-3.result l known.mul-3.ensures.value omega omega ∙ ap (λ a. mul binary64 a qc) h11 in
+    let f0 = add binary64 (sub binary64 (mul binary64 two_64 qa) (mul binary64 seven_64 qb)) (mul binary64 eleven_64 qc) in
+    let hf0 : clane_f64 known.add-f0.result l ≡ f0 =
+        simd_add64_cc known.sub.result known.mul-3.result known.add-f0.result l known.add-f0.ensures.value omega omega
+        ∙ ap (λ a. add binary64 a (clane_f64 known.mul-3.result l)) hsub0
+        ∙ ap (add binary64 (sub binary64 (mul binary64 two_64 qa) (mul binary64 seven_64 qb))) h11c in
+    -- f1 = (-1*qb + 5*qc) + 2*qd
+    let hmb = simd_op64 (mul binary64) known.splat-neg_one.result known.args.qb known.mul-4.result l known.mul-4.ensures.value omega omega ∙ ap (λ a. mul binary64 a qb) hm1 in
+    let h5c = simd_op64 (mul binary64) known.splat-five.result known.args.qc known.mul-5.result l known.mul-5.ensures.value omega omega ∙ ap (λ a. mul binary64 a qc) h5 in
+    let hadd1 = simd_add64_cc known.mul-4.result known.mul-5.result known.add.result l known.add.ensures.value omega omega
+        ∙ ap (λ a. add binary64 a (clane_f64 known.mul-5.result l)) hmb
+        ∙ ap (add binary64 (mul binary64 neg_one_64 qb)) h5c in
+    let h2d = simd_op64 (mul binary64) known.splat-two.result known.args.qd known.mul-6.result l known.mul-6.ensures.value omega omega ∙ ap (λ a. mul binary64 a qd) h2 in
+    let f1 = add binary64 (add binary64 (mul binary64 neg_one_64 qb) (mul binary64 five_64 qc)) (mul binary64 two_64 qd) in
+    let hf1 : clane_f64 known.add-f1.result l ≡ f1 =
+        simd_add64_cc known.add.result known.mul-6.result known.add-f1.result l known.add-f1.ensures.value omega omega
+        ∙ ap (λ a. add binary64 a (clane_f64 known.mul-6.result l)) hadd1
+        ∙ ap (add binary64 (add binary64 (mul binary64 neg_one_64 qb) (mul binary64 five_64 qc))) h2d in
+    -- f2 = (2*qc + 5*qd) - qe
+    let h2c = simd_op64 (mul binary64) known.splat-two.result known.args.qc known.mul-7.result l known.mul-7.ensures.value omega omega ∙ ap (λ a. mul binary64 a qc) h2 in
+    let h5d = simd_op64 (mul binary64) known.splat-five.result known.args.qd known.mul-8.result l known.mul-8.ensures.value omega omega ∙ ap (λ a. mul binary64 a qd) h5 in
+    let hadd2 = simd_add64_cc known.mul-7.result known.mul-8.result known.add-2.result l known.add-2.ensures.value omega omega
+        ∙ ap (λ a. add binary64 a (clane_f64 known.mul-8.result l)) h2c
+        ∙ ap (add binary64 (mul binary64 two_64 qc)) h5d in
+    let f2 = sub binary64 (add binary64 (mul binary64 two_64 qc) (mul binary64 five_64 qd)) qe in
+    let hf2 : clane_f64 known.sub-f2.result l ≡ f2 =
+        simd_sub64_cr known.add-2.result known.args.qe known.sub-f2.result l known.sub-f2.ensures.value omega omega
+        ∙ ap (λ a. sub binary64 a qe) hadd2 in
+    -- a0, a2, asum
+    let h1ia = simd_op64 (add binary64) known.splat-one.result known.args.ind_a known.add-3.result l known.add-3.ensures.value omega omega ∙ ap (λ a. add binary64 a ia) h1 in
+    let a0 = mul binary64 w0_64 (add binary64 one_64 ia) in
+    let ha0 : clane_f64 known.mul-a0.result l ≡ a0 =
+        simd_mul64_rc known.splat-w0.result known.add-3.result known.mul-a0.result l known.mul-a0.ensures.value omega omega
+        ∙ ap (λ a. mul binary64 a (clane_f64 known.add-3.result l)) hw0
+        ∙ ap (mul binary64 w0_64) h1ia in
+    let h1ic = simd_op64 (add binary64) known.splat-one.result known.args.ind_c known.add-4.result l known.add-4.ensures.value omega omega ∙ ap (λ a. add binary64 a ic) h1 in
+    let a2 = mul binary64 w2_64 (add binary64 one_64 ic) in
+    let ha2 : clane_f64 known.mul-a2.result l ≡ a2 =
+        simd_mul64_rc known.splat-w2.result known.add-4.result known.mul-a2.result l known.mul-a2.ensures.value omega omega
+        ∙ ap (λ a. mul binary64 a (clane_f64 known.add-4.result l)) hw2
+        ∙ ap (mul binary64 w2_64) h1ic in
+    let ha01 = simd_add64_cr known.mul-a0.result known.args.a1 known.add-5.result l known.add-5.ensures.value omega omega
+        ∙ ap (λ a. add binary64 a a1) ha0 in
+    let ha012 = simd_add64_cc known.add-5.result known.mul-a2.result known.add-6.result l known.add-6.ensures.value omega omega
+        ∙ ap (λ a. add binary64 a (clane_f64 known.mul-a2.result l)) ha01
+        ∙ ap (add binary64 (add binary64 a0 a1)) ha2 in
+    let asum = mul binary64 six_64 (add binary64 (add binary64 a0 a1) a2) in
+    let hasum : clane_f64 known.mul-asum.result l ≡ asum =
+        simd_mul64_rc known.splat-six.result known.add-6.result known.mul-asum.result l known.mul-asum.ensures.value omega omega
+        ∙ ap (λ a. mul binary64 a (clane_f64 known.add-6.result l)) h6
+        ∙ ap (mul binary64 six_64) ha012 in
+    -- numerator & div
+    let hp0 = simd_mul64_cc known.add-f0.result known.mul-a0.result known.mul-9.result l known.mul-9.ensures.value omega omega
+        ∙ ap (λ a. mul binary64 a (clane_f64 known.mul-a0.result l)) hf0 ∙ ap (mul binary64 f0) ha0 in
+    let hp1 = simd_mul64_cr known.add-f1.result known.args.a1 known.mul-10.result l known.mul-10.ensures.value omega omega
+        ∙ ap (λ a. mul binary64 a a1) hf1 in
+    let hs01 = simd_add64_cc known.mul-9.result known.mul-10.result known.add-7.result l known.add-7.ensures.value omega omega
+        ∙ ap (λ a. add binary64 a (clane_f64 known.mul-10.result l)) hp0 ∙ ap (add binary64 (mul binary64 f0 a0)) hp1 in
+    let hp2 = simd_mul64_cc known.sub-f2.result known.mul-a2.result known.mul-11.result l known.mul-11.ensures.value omega omega
+        ∙ ap (λ a. mul binary64 a (clane_f64 known.mul-a2.result l)) hf2 ∙ ap (mul binary64 f2) ha2 in
+    let hnum = simd_add64_cc known.add-7.result known.mul-11.result known.add-8.result l known.add-8.ensures.value omega omega
+        ∙ ap (λ a. add binary64 a (clane_f64 known.mul-11.result l)) hs01
+        ∙ ap (add binary64 (add binary64 (mul binary64 f0 a0) (mul binary64 f1 a1))) hp2 in
+    simd_div64_cc known.add-8.result known.mul-asum.result known.div.result l known.div.ensures.value omega omega
+    ∙ ap (λ a. div binary64 a (clane_f64 known.mul-asum.result l)) hnum
+    ∙ ap (div binary64 (add binary64 (add binary64 (mul binary64 f0 a0) (mul binary64 f1 a1)) (mul binary64 f2 a2))) hasum
+
+pub wenoz5_f64x4-returns {𝓁} : needs.wenoz5_f64x4-returns-goal {𝓁}
+wenoz5_f64x4-returns known l lt =
+    let qm2 = lane_f64 known.args.qm2 l in
+    let qm1 = lane_f64 known.args.qm1 l in
+    let qc = lane_f64 known.args.qc l in
+    let qp1 = lane_f64 known.args.qp1 l in
+    let qp2 = lane_f64 known.args.qp2 l in
+    let h1 = splat_lane_eq 4 one_64 known.splat-one.result l known.splat-one.ensures.value lt in
+    let hw1 = splat_lane_eq 4 w1_64 known.splat-w1.result l known.splat-w1.ensures.value lt in
+    let b0 = wenoz5_beta_end_spec qm2 qm1 qc in
+    let b1 = wenoz5_beta1_spec qm1 qc qp1 in
+    let b2 = wenoz5_beta_end_spec qp2 qp1 qc in
+    let hb0 : clane_f64 known.wenoz5_beta_end_f64x4-beta0.result l ≡ b0 =
+        known.wenoz5_beta_end_f64x4-beta0.ensures.value l lt in
+    let hb1 : clane_f64 known.wenoz5_beta1_f64x4-beta1.result l ≡ b1 =
+        known.wenoz5_beta1_f64x4-beta1.ensures.value l lt in
+    let hb2 : clane_f64 known.wenoz5_beta_end_f64x4-beta2.result l ≡ b2 =
+        known.wenoz5_beta_end_f64x4-beta2.ensures.value l lt in
+    let hdiff : clane_f64 known.sub.result l ≡ sub binary64 b0 b2 =
+        simd_sub64_cc known.wenoz5_beta_end_f64x4-beta0.result known.wenoz5_beta_end_f64x4-beta2.result known.sub.result l known.sub.ensures.value omega omega
+        ∙ ap (λ a. sub binary64 a (clane_f64 known.wenoz5_beta_end_f64x4-beta2.result l)) hb0
+        ∙ ap (sub binary64 b0) hb2 in
+    let habs : lane_f64 known.abs-tau5.result l ≡ with_sign false (lane_f64 known.sub.result l) =
+        simd_abs64 known.sub.result known.abs-tau5.result l known.abs-tau5.ensures.value omega in
+    let tau5 = with_sign false (sub binary64 b0 b2) in
+    let hi0 : clane_f64 known.wenoz5_ind_f64x4-ind0.result l ≡ wenoz5_ind_spec tau5 b0 =
+        known.wenoz5_ind_f64x4-ind0.ensures.value l lt
+        ∙ ap (λ t. wenoz5_ind_spec t (lane_f64 known.wenoz5_beta_end_f64x4-beta0.result l)) habs
+        ∙ sym (wenoz5_ind_canon (lane_f64 known.sub.result l) (lane_f64 known.wenoz5_beta_end_f64x4-beta0.result l))
+        ∙ ap (λ t. wenoz5_ind_spec (with_sign false t) (clane_f64 known.wenoz5_beta_end_f64x4-beta0.result l)) hdiff
+        ∙ ap (wenoz5_ind_spec tau5) hb0 in
+    let hi1 : clane_f64 known.wenoz5_ind_f64x4-ind1.result l ≡ wenoz5_ind_spec tau5 b1 =
+        known.wenoz5_ind_f64x4-ind1.ensures.value l lt
+        ∙ ap (λ t. wenoz5_ind_spec t (lane_f64 known.wenoz5_beta1_f64x4-beta1.result l)) habs
+        ∙ sym (wenoz5_ind_canon (lane_f64 known.sub.result l) (lane_f64 known.wenoz5_beta1_f64x4-beta1.result l))
+        ∙ ap (λ t. wenoz5_ind_spec (with_sign false t) (clane_f64 known.wenoz5_beta1_f64x4-beta1.result l)) hdiff
+        ∙ ap (wenoz5_ind_spec tau5) hb1 in
+    let hi2 : clane_f64 known.wenoz5_ind_f64x4-ind2.result l ≡ wenoz5_ind_spec tau5 b2 =
+        known.wenoz5_ind_f64x4-ind2.ensures.value l lt
+        ∙ ap (λ t. wenoz5_ind_spec t (lane_f64 known.wenoz5_beta_end_f64x4-beta2.result l)) habs
+        ∙ sym (wenoz5_ind_canon (lane_f64 known.sub.result l) (lane_f64 known.wenoz5_beta_end_f64x4-beta2.result l))
+        ∙ ap (λ t. wenoz5_ind_spec (with_sign false t) (clane_f64 known.wenoz5_beta_end_f64x4-beta2.result l)) hdiff
+        ∙ ap (wenoz5_ind_spec tau5) hb2 in
+    let h1i1 = simd_add64_rc known.splat-one.result known.wenoz5_ind_f64x4-ind1.result known.add.result l known.add.ensures.value omega omega
+        ∙ ap (λ a. add binary64 a (clane_f64 known.wenoz5_ind_f64x4-ind1.result l)) h1
+        ∙ ap (add binary64 one_64) hi1 in
+    let a1 = mul binary64 w1_64 (add binary64 one_64 (wenoz5_ind_spec tau5 b1)) in
+    let ha1 : clane_f64 known.mul-a1.result l ≡ a1 =
+        simd_mul64_rc known.splat-w1.result known.add.result known.mul-a1.result l known.mul-a1.ensures.value omega omega
+        ∙ ap (λ a. mul binary64 a (clane_f64 known.add.result l)) hw1
+        ∙ ap (mul binary64 w1_64) h1i1 in
+    let hql : clane_f64 known.wenoz5_recon_f64x4-ql.result l ≡ wenoz5_recon_spec qm2 qm1 qc qp1 qp2 (wenoz5_ind_spec tau5 b0) a1 (wenoz5_ind_spec tau5 b2) =
+        known.wenoz5_recon_f64x4-ql.ensures.value l lt
+        ∙ sym (wenoz5_recon_canon qm2 qm1 qc qp1 qp2 (lane_f64 known.wenoz5_ind_f64x4-ind0.result l) (lane_f64 known.mul-a1.result l) (lane_f64 known.wenoz5_ind_f64x4-ind2.result l))
+        ∙ ap (λ x. wenoz5_recon_spec qm2 qm1 qc qp1 qp2 x (clane_f64 known.mul-a1.result l) (clane_f64 known.wenoz5_ind_f64x4-ind2.result l)) hi0
+        ∙ ap (λ x. wenoz5_recon_spec qm2 qm1 qc qp1 qp2 (wenoz5_ind_spec tau5 b0) x (clane_f64 known.wenoz5_ind_f64x4-ind2.result l)) ha1
+        ∙ ap (wenoz5_recon_spec qm2 qm1 qc qp1 qp2 (wenoz5_ind_spec tau5 b0) a1) hi2 in
+    let hqr : clane_f64 known.wenoz5_recon_f64x4-qr.result l ≡ wenoz5_recon_spec qp2 qp1 qc qm1 qm2 (wenoz5_ind_spec tau5 b2) a1 (wenoz5_ind_spec tau5 b0) =
+        known.wenoz5_recon_f64x4-qr.ensures.value l lt
+        ∙ sym (wenoz5_recon_canon qp2 qp1 qc qm1 qm2 (lane_f64 known.wenoz5_ind_f64x4-ind2.result l) (lane_f64 known.mul-a1.result l) (lane_f64 known.wenoz5_ind_f64x4-ind0.result l))
+        ∙ ap (λ x. wenoz5_recon_spec qp2 qp1 qc qm1 qm2 x (clane_f64 known.mul-a1.result l) (clane_f64 known.wenoz5_ind_f64x4-ind0.result l)) hi2
+        ∙ ap (λ x. wenoz5_recon_spec qp2 qp1 qc qm1 qm2 (wenoz5_ind_spec tau5 b2) x (clane_f64 known.wenoz5_ind_f64x4-ind0.result l)) ha1
+        ∙ ap (wenoz5_recon_spec qp2 qp1 qc qm1 qm2 (wenoz5_ind_spec tau5 b2) a1) hi0 in
+    grind_qf only (hql, hqr)
+
+pub wenoz5_base-wenoz_base-preserved {𝓁} : needs.wenoz5_base-wenoz_base-preserved-goal {𝓁}
+wenoz5_base-wenoz_base-preserved known =
+    let i = known.wenoz_base.i in
+    let prev = known.wenoz_base.invariant.4 in
+    let blo = known.wenoz_base.invariant.5 in
+    let bhi = known.wenoz_base.invariant.6 in
+    ( omega
+    , omega
+    , omega (length-set known.wenoz_base.ql i known.wenoz5_scalar-l_val.result.0)
+    , omega (length-set known.wenoz_base.qr i known.wenoz5_scalar-l_val.result.1)
+    , λ k h2 hlt.
+        let c : (k < i) ⊎ (k ≡ i) = omega in
+        elim c [
+          | inl lt_i ↦ grind only (with_elements, elements, prev k h2 lt_i, lt_i)
+          | inr eq_i ↦
+              let hs = known.wenoz5_scalar-l_val.ensures.value in
+              let hql : lane_f64 (set known.wenoz_base.ql i known.wenoz5_scalar-l_val.result.0) k ≡ known.wenoz5_scalar-l_val.result.0 =
+                  grind only (elements, eq_i, known.wenoz_base.invariant.2, known.wenoz_base-test.is, known.end.is) in
+              let hqr : lane_f64 (set known.wenoz_base.qr i known.wenoz5_scalar-l_val.result.1) k ≡ known.wenoz5_scalar-l_val.result.1 =
+                  grind only (elements, eq_i, known.wenoz_base.invariant.3, known.wenoz_base-test.is, known.end.is) in
+              let em2 = elem_lane_f64 known.args.q.now (i - 2) (k - 2) known.element-q.value omega known.element-q.is in
+              let em1 = elem_lane_f64 known.args.q.now (i - 1) (k - 1) known.element-q-2.value omega known.element-q-2.is in
+              let ec = elem_lane_f64 known.args.q.now i k known.element-q-3.value eq_i known.element-q-3.is in
+              let ep1 = elem_lane_f64 known.args.q.now (i + 1) (k + 1) known.element-q-4.value omega known.element-q-4.is in
+              let ep2 = elem_lane_f64 known.args.q.now (i + 2) (k + 2) known.element-q-5.value omega known.element-q-5.is in
+              grind_qf only (ap canonicalize hql, ap canonicalize hqr, hs, em2, em1, ec, ep1, ep2)
+        ]
+    , λ k hlt2. grind only (with_elements, elements, blo k hlt2, known.wenoz_base.invariant.0, hlt2)
+    , λ k hge. grind only (with_elements, elements, bhi k hge, known.wenoz_base-test.is, hge)
+    )
+
+pub wenoz5_opt-wenoz_opt_main-preserved {𝓁} : needs.wenoz5_opt-wenoz_opt_main-preserved-goal {𝓁}
+wenoz5_opt-wenoz_opt_main-preserved known =
+    let i = known.wenoz_opt_main.i in
+    let prev = known.wenoz_opt_main.invariant.4 in
+    let blo = known.wenoz_opt_main.invariant.5 in
+    let bhi = known.wenoz_opt_main.invariant.6 in
+    ( omega
+    , omega
+    , omega
+    , omega
+    , λ k h2 hlt.
+        let c : (k < i) ⊎ (i ≤ k) = omega in
+        elim c [
+          | inl lt_i ↦
+              let p = prev k h2 lt_i in
+              let bl = ap canonicalize (known.store_f64x4.ensures.before k lt_i) in
+              let br = ap canonicalize (known.store_f64x4-then-n-ge5.ensures.before k lt_i) in
+              grind_qf only (p, bl, br)
+          | inr ge_i ↦
+              let l = k - i in
+              let hl : l < 4 = omega in
+              let hk : i + l ≡ k = omega only ge_i in
+              let hkm2 : (i - 2) + l ≡ k - 2 = omega in
+              let hkm1 : (i - 1) + l ≡ k - 1 = omega in
+              let hkp1 : (i + 1) + l ≡ k + 1 = omega in
+              let hkp2 : (i + 2) + l ≡ k + 2 = omega in
+              let hstl = ap (λ idx. clane_f64 known.borrow-store_f64x4.new idx) (sym hk) ∙ ap canonicalize (known.store_f64x4.ensures.inside l hl) in
+              let hstr = ap (λ idx. clane_f64 known.borrow-store_f64x4-then-n-ge5.new idx) (sym hk) ∙ ap canonicalize (known.store_f64x4-then-n-ge5.ensures.inside l hl) in
+              let hres = known.wenoz5_f64x4-vql.ensures.value l hl in
+              let lm2 = known.load_f64x4.ensures.value l hl ∙ ap (lane_f64 known.args.q.now) hkm2 in
+              let lm1 = known.load_f64x4-then-n-ge5.ensures.value l hl ∙ ap (lane_f64 known.args.q.now) hkm1 in
+              let lc = known.load_f64x4-then-n-ge5-2.ensures.value l hl ∙ ap (lane_f64 known.args.q.now) hk in
+              let lp1 = known.load_f64x4-then-n-ge5-3.ensures.value l hl ∙ ap (lane_f64 known.args.q.now) hkp1 in
+              let lp2 = known.load_f64x4-then-n-ge5-4.ensures.value l hl ∙ ap (lane_f64 known.args.q.now) hkp2 in
+              grind_qf only (hstl, hstr, hres, lm2, lm1, lc, lp1, lp2)
+        ]
+    , λ k hlt2.
+        let p = blo k hlt2 in
+        let bl = known.store_f64x4.ensures.before k (omega only (known.wenoz_opt_main.invariant.0, hlt2)) in
+        let br = known.store_f64x4-then-n-ge5.ensures.before k (omega only (known.wenoz_opt_main.invariant.0, hlt2)) in
+        (bl ∙ p.0, br ∙ p.1)
+    , λ k hge.
+        let p = bhi k hge in
+        let bl = known.store_f64x4.ensures.after k (omega only (known.wenoz_opt_main-test.is, hge)) in
+        let br = known.store_f64x4-then-n-ge5.ensures.after k (omega only (known.wenoz_opt_main-test.is, hge)) in
+        (bl ∙ p.0, br ∙ p.1)
+    )
+
+pub wenoz5_opt-wenoz_opt_tail-preserved {𝓁} : needs.wenoz5_opt-wenoz_opt_tail-preserved-goal {𝓁}
+wenoz5_opt-wenoz_opt_tail-preserved known =
+    let i = known.wenoz_opt_tail.i in
+    let prev = known.wenoz_opt_tail.invariant.4 in
+    let blo = known.wenoz_opt_tail.invariant.5 in
+    let bhi = known.wenoz_opt_tail.invariant.6 in
+    ( omega
+    , omega
+    , omega (length-set known.wenoz_opt_tail.ql i known.wenoz5_scalar-l_val.result.0)
+    , omega (length-set known.wenoz_opt_tail.qr i known.wenoz5_scalar-l_val.result.1)
+    , λ k h2 hlt.
+        let c : (k < i) ⊎ (k ≡ i) = omega in
+        elim c [
+          | inl lt_i ↦ grind only (with_elements, elements, prev k h2 lt_i, lt_i)
+          | inr eq_i ↦
+              let hs = known.wenoz5_scalar-l_val.ensures.value in
+              let hql : lane_f64 (set known.wenoz_opt_tail.ql i known.wenoz5_scalar-l_val.result.0) k ≡ known.wenoz5_scalar-l_val.result.0 =
+                  grind only (elements, eq_i, known.wenoz_opt_tail.invariant.2, known.wenoz_opt_tail-test.is, known.end.is) in
+              let hqr : lane_f64 (set known.wenoz_opt_tail.qr i known.wenoz5_scalar-l_val.result.1) k ≡ known.wenoz5_scalar-l_val.result.1 =
+                  grind only (elements, eq_i, known.wenoz_opt_tail.invariant.3, known.wenoz_opt_tail-test.is, known.end.is) in
+              let em2 = elem_lane_f64 known.args.q.now (i - 2) (k - 2) known.element-q.value omega known.element-q.is in
+              let em1 = elem_lane_f64 known.args.q.now (i - 1) (k - 1) known.element-q-2.value omega known.element-q-2.is in
+              let ec = elem_lane_f64 known.args.q.now i k known.element-q-3.value eq_i known.element-q-3.is in
+              let ep1 = elem_lane_f64 known.args.q.now (i + 1) (k + 1) known.element-q-4.value omega known.element-q-4.is in
+              let ep2 = elem_lane_f64 known.args.q.now (i + 2) (k + 2) known.element-q-5.value omega known.element-q-5.is in
+              grind_qf only (ap canonicalize hql, ap canonicalize hqr, hs, em2, em1, ec, ep1, ep2)
+        ]
+    , λ k hlt2. grind only (with_elements, elements, blo k hlt2, known.wenoz_opt_tail.invariant.0, hlt2)
+    , λ k hge. grind only (with_elements, elements, bhi k hge, known.wenoz_opt_tail-test.is, hge)
+    )
+
+-- ============================================================================
+-- 2. 2D MHD Constrained Transport Regime B Equivalence Proofs
+-- ============================================================================
+
+pub mhd_ct_bx_f64x4-returns {𝓁} : needs.mhd_ct_bx_f64x4-returns-goal {𝓁}
+mhd_ct_bx_f64x4-returns known l lt =
+    let b0 = lane_f64 known.args.b0 l in
+    let b1 = lane_f64 known.args.b1 l in
+    let elo = lane_f64 known.args.e_lo l in
+    let ehi = lane_f64 known.args.e_hi l in
+    let g0 = known.args.gam0 in
+    let g1 = known.args.gam1 in
+    let bdt = known.args.beta_dt in
+    let dy = known.args.dy in
+    let hg0 = splat_lane_eq 4 g0 known.splat-vg0.result l known.splat-vg0.ensures.value lt in
+    let hg1 = splat_lane_eq 4 g1 known.splat-vg1.result l known.splat-vg1.ensures.value lt in
+    let hbdt = splat_lane_eq 4 bdt known.splat-vbdt.result l known.splat-vbdt.ensures.value lt in
+    let hdy = splat_lane_eq 4 dy known.splat-vdy.result l known.splat-vdy.ensures.value lt in
+    let hm0 = simd_op64 (mul binary64) known.splat-vg0.result known.args.b0 known.mul.result l known.mul.ensures.value omega omega
+        ∙ ap (λ a. mul binary64 a b0) hg0 in
+    let hm1 = simd_op64 (mul binary64) known.splat-vg1.result known.args.b1 known.mul-2.result l known.mul-2.ensures.value omega omega
+        ∙ ap (λ a. mul binary64 a b1) hg1 in
+    let hval = simd_add64_cc known.mul.result known.mul-2.result known.add.result l known.add.ensures.value omega omega
+        ∙ ap (λ a. add binary64 a (clane_f64 known.mul-2.result l)) hm0
+        ∙ ap (add binary64 (mul binary64 g0 b0)) hm1 in
+    let hde = simd_op64 (sub binary64) known.args.e_hi known.args.e_lo known.sub.result l known.sub.ensures.value omega omega in
+    let hm3 = simd_mul64_rc known.splat-vbdt.result known.sub.result known.mul-3.result l known.mul-3.ensures.value omega omega
+        ∙ ap (λ a. mul binary64 a (clane_f64 known.sub.result l)) hbdt
+        ∙ ap (mul binary64 bdt) hde in
+    let hcurl = simd_div64_cr known.mul-3.result known.splat-vdy.result known.div.result l known.div.ensures.value omega omega
+        ∙ ap (λ a. div binary64 a (lane_f64 known.splat-vdy.result l)) hm3
+        ∙ ap (div binary64 (mul binary64 bdt (sub binary64 ehi elo))) hdy in
+    simd_sub64_cc known.add.result known.div.result known.sub-2.result l known.sub-2.ensures.value omega omega
+    ∙ ap (λ a. sub binary64 a (clane_f64 known.div.result l)) hval
+    ∙ ap (sub binary64 (add binary64 (mul binary64 g0 b0) (mul binary64 g1 b1))) hcurl
+
+pub mhd_ct_by_f64x4-returns {𝓁} : needs.mhd_ct_by_f64x4-returns-goal {𝓁}
+mhd_ct_by_f64x4-returns known l lt =
+    let b0 = lane_f64 known.args.b0 l in
+    let b1 = lane_f64 known.args.b1 l in
+    let elo = lane_f64 known.args.e_lo l in
+    let ehi = lane_f64 known.args.e_hi l in
+    let g0 = known.args.gam0 in
+    let g1 = known.args.gam1 in
+    let bdt = known.args.beta_dt in
+    let dx = known.args.dx in
+    let hg0 = splat_lane_eq 4 g0 known.splat-vg0.result l known.splat-vg0.ensures.value lt in
+    let hg1 = splat_lane_eq 4 g1 known.splat-vg1.result l known.splat-vg1.ensures.value lt in
+    let hbdt = splat_lane_eq 4 bdt known.splat-vbdt.result l known.splat-vbdt.ensures.value lt in
+    let hdx = splat_lane_eq 4 dx known.splat-vdx.result l known.splat-vdx.ensures.value lt in
+    let hm0 = simd_op64 (mul binary64) known.splat-vg0.result known.args.b0 known.mul.result l known.mul.ensures.value omega omega
+        ∙ ap (λ a. mul binary64 a b0) hg0 in
+    let hm1 = simd_op64 (mul binary64) known.splat-vg1.result known.args.b1 known.mul-2.result l known.mul-2.ensures.value omega omega
+        ∙ ap (λ a. mul binary64 a b1) hg1 in
+    let hval = simd_add64_cc known.mul.result known.mul-2.result known.add.result l known.add.ensures.value omega omega
+        ∙ ap (λ a. add binary64 a (clane_f64 known.mul-2.result l)) hm0
+        ∙ ap (add binary64 (mul binary64 g0 b0)) hm1 in
+    let hde = simd_op64 (sub binary64) known.args.e_hi known.args.e_lo known.sub.result l known.sub.ensures.value omega omega in
+    let hm3 = simd_mul64_rc known.splat-vbdt.result known.sub.result known.mul-3.result l known.mul-3.ensures.value omega omega
+        ∙ ap (λ a. mul binary64 a (clane_f64 known.sub.result l)) hbdt
+        ∙ ap (mul binary64 bdt) hde in
+    let hcurl = simd_div64_cr known.mul-3.result known.splat-vdx.result known.div.result l known.div.ensures.value omega omega
+        ∙ ap (λ a. div binary64 a (lane_f64 known.splat-vdx.result l)) hm3
+        ∙ ap (div binary64 (mul binary64 bdt (sub binary64 ehi elo))) hdx in
+    simd_add64_cc known.add.result known.div.result known.add-2.result l known.add-2.ensures.value omega omega
+    ∙ ap (λ a. add binary64 a (clane_f64 known.div.result l)) hval
+    ∙ ap (add binary64 (add binary64 (mul binary64 g0 b0) (mul binary64 g1 b1))) hcurl
+
+pub mhd_ct_2d_base-ct_by_base_j-preserved {𝓁} : needs.mhd_ct_2d_base-ct_by_base_j-preserved-goal {𝓁}
+mhd_ct_2d_base-ct_by_base_j-preserved known =
+    let j0 = known.ct_by_base_j.j in
+    let inv_i = known.ct_by_base_i.invariant in
+    ( omega
+    , grind only (known.ct_by_base_j.invariant.1, known.by_row.is, known.j.is)
+    , grind only (known.ct_by_base_j.invariant.2, known.ez_row.is, known.j.is, known.sx.is)
+    , inv_i.1
+    , λ jj ii hjj hii.
+        let sp : (jj < j0) ⊎ (jj ≡ j0) = omega only (hjj, known.j.is) in
+        elim sp [
+          | inl lt ↦ inv_i.2 jj ii lt hii
+          | inr eq ↦
+              let hcur = inv_i.3 ii (omega only (hii, known.ct_by_base_i-test.is)) in
+              grind_qf only (eq, hcur)
+        ]
+    )
+
+pub mhd_ct_2d_opt-ct_bx_opt_main-preserved {𝓁} : needs.mhd_ct_2d_opt-ct_bx_opt_main-preserved-goal {𝓁}
+mhd_ct_2d_opt-ct_bx_opt_main-preserved known =
+    let idx0 = known.ct_bx_opt_main.idx in
+    let prev = known.ct_bx_opt_main.invariant.2 in
+    ( omega
+    , omega
+    , λ k hlt.
+        let c : (k < idx0) ⊎ (idx0 ≤ k) = omega in
+        elim c [
+          | inl lt_i ↦ ap canonicalize (known.store_f64x4.ensures.before k lt_i) ∙ prev k lt_i
+          | inr ge_i ↦
+              let l = k - idx0 in
+              let hl : l < 4 = omega in
+              let hk : idx0 + l ≡ k = omega only ge_i in
+              let hksx : (idx0 + known.sx.result) + l ≡ k + (known.args.nx + 1) = omega only (ge_i, known.sx.is) in
+              let hst = ap (λ p. clane_f64 known.borrow-store_f64x4.new p) (sym hk) ∙ ap canonicalize (known.store_f64x4.ensures.inside l hl) in
+              let hres = known.mhd_ct_bx_f64x4-v.ensures.value l hl in
+              let l0 = known.load_f64x4.ensures.value l hl ∙ ap (lane_f64 known.args.bx0.now) hk in
+              let l1 = known.load_f64x4-2.ensures.value l hl ∙ ap (lane_f64 known.args.bx1.now) hk in
+              let l2 = known.load_f64x4-3.ensures.value l hl ∙ ap (lane_f64 known.args.ez.now) hk in
+              let l3 = known.load_f64x4-4.ensures.value l hl ∙ ap (lane_f64 known.args.ez.now) hksx in
+              grind_qf only (hst, hres, l0, l1, l2, l3)
+        ]
+    )
+
+pub mhd_ct_2d_opt-ct_by_opt_main-preserved {𝓁} : needs.mhd_ct_2d_opt-ct_by_opt_main-preserved-goal {𝓁}
+mhd_ct_2d_opt-ct_by_opt_main-preserved known =
+    let i0 = known.ct_by_opt_main.i in
+    let j0 = known.ct_by_opt_j.j in
+    let nx = known.args.nx in
+    let inv_j = known.ct_by_opt_j.invariant in
+    let inv_i = known.ct_by_opt_main.invariant in
+    ( omega
+    , omega only (known.store_f64x4-2.ensures.len, inv_i.1)
+    , λ jj ii hjj hii.
+        let hlt_b : jj * nx + ii < known.bidx.result =
+            let hcell = row_cell_lt_row jj j0 nx ii hjj hii in
+            omega only (hcell, inv_j.1, known.bidx.is) in
+        ap canonicalize (known.store_f64x4-2.ensures.before (jj * nx + ii) hlt_b) ∙ inv_i.2 jj ii hjj hii
+    , λ ii hlt.
+        let sp : (ii < i0) ⊎ (i0 ≤ ii) = omega in
+        elim sp [
+          | inl lt_i ↦
+              let hlt_b : j0 * nx + ii < known.bidx.result = omega only (lt_i, inv_j.1, known.bidx.is) in
+              ap canonicalize (known.store_f64x4-2.ensures.before (j0 * nx + ii) hlt_b) ∙ inv_i.3 ii lt_i
+          | inr ge_i ↦
+              let l = ii - i0 in
+              let hl : l < 4 = omega in
+              let hbk : known.bidx.result + l ≡ j0 * nx + ii = omega only (ge_i, inv_j.1, known.bidx.is) in
+              let hek : known.eidx.result + l ≡ j0 * (nx + 1) + ii = omega only (ge_i, inv_j.2, known.eidx.is) in
+              let hek1 : (known.eidx.result + 1) + l ≡ j0 * (nx + 1) + ii + 1 = omega only (ge_i, inv_j.2, known.eidx.is) in
+              let hst = ap (λ p. clane_f64 known.borrow-store_f64x4-2.new p) (sym hbk) ∙ ap canonicalize (known.store_f64x4-2.ensures.inside l hl) in
+              let hres = known.mhd_ct_by_f64x4-v.ensures.value l hl in
+              let l0 = known.load_f64x4-5.ensures.value l hl ∙ ap (lane_f64 known.args.by0.now) hbk in
+              let l1 = known.load_f64x4-6.ensures.value l hl ∙ ap (lane_f64 known.args.by1.now) hbk in
+              let l2 = known.load_f64x4-7.ensures.value l hl ∙ ap (lane_f64 known.args.ez.now) hek in
+              let l3 = known.load_f64x4-8.ensures.value l hl ∙ ap (lane_f64 known.args.ez.now) hek1 in
+              grind_qf only (hst, hres, l0, l1, l2, l3)
+        ]
+    )
+
+pub mhd_ct_2d_opt-ct_by_opt_j-preserved {𝓁} : needs.mhd_ct_2d_opt-ct_by_opt_j-preserved-goal {𝓁}
+mhd_ct_2d_opt-ct_by_opt_j-preserved known =
+    let j0 = known.ct_by_opt_j.j in
+    let inv_i = known.ct_by_opt_tail.invariant in
+    ( omega
+    , grind only (known.ct_by_opt_j.invariant.1, known.by_row.is, known.j.is)
+    , grind only (known.ct_by_opt_j.invariant.2, known.ez_row.is, known.j.is, known.sx.is)
+    , inv_i.1
+    , λ jj ii hjj hii.
+        let sp : (jj < j0) ⊎ (jj ≡ j0) = omega only (hjj, known.j.is) in
+        elim sp [
+          | inl lt ↦ inv_i.2 jj ii lt hii
+          | inr eq ↦
+              let hcur = inv_i.3 ii (omega only (hii, known.ct_by_opt_tail-test.is)) in
+              grind_qf only (eq, hcur)
+        ]
+    )
+
+-- ============================================================================
+-- 3. Ideal MHD Fast Magnetosonic Speed Regime B Equivalence Proofs
+-- ============================================================================
+
+pub mhd_fast_speed_f64x4-returns {𝓁} : needs.mhd_fast_speed_f64x4-returns-goal {𝓁}
+mhd_fast_speed_f64x4-returns known l lt =
+    let d = lane_f64 known.args.d l in
+    let p = lane_f64 known.args.p l in
+    let bx = lane_f64 known.args.bx l in
+    let by = lane_f64 known.args.by l in
+    let bz = lane_f64 known.args.bz l in
+    let g = known.args.gamma in
+    let hg = splat_lane_eq 4 g known.splat-vgamma.result l known.splat-vgamma.ensures.value lt in
+    let h4 = splat_lane_eq 4 four_64 known.splat-four.result l known.splat-four.ensures.value lt in
+    let hh = splat_lane_eq 4 half_64 known.splat-half.result l known.splat-half.ensures.value lt in
+    let asq = mul binary64 g p in
+    let hasq : clane_f64 known.mul-asq.result l ≡ asq =
+        simd_op64 (mul binary64) known.splat-vgamma.result known.args.p known.mul-asq.result l known.mul-asq.ensures.value omega omega
+        ∙ ap (λ a. mul binary64 a p) hg in
+    let hby2 = simd_op64 (mul binary64) known.args.by known.args.by known.mul.result l known.mul.ensures.value omega omega in
+    let hbz2 = simd_op64 (mul binary64) known.args.bz known.args.bz known.mul-2.result l known.mul-2.ensures.value omega omega in
+    let ct2 = add binary64 (mul binary64 by by) (mul binary64 bz bz) in
+    let hct2 : clane_f64 known.add-ct2.result l ≡ ct2 =
+        simd_add64_cc known.mul.result known.mul-2.result known.add-ct2.result l known.add-ct2.ensures.value omega omega
+        ∙ ap (λ a. add binary64 a (clane_f64 known.mul-2.result l)) hby2
+        ∙ ap (add binary64 (mul binary64 by by)) hbz2 in
+    let hbx2 = simd_op64 (mul binary64) known.args.bx known.args.bx known.mul-3.result l known.mul-3.ensures.value omega omega in
+    let b2 = add binary64 (mul binary64 bx bx) ct2 in
+    let hb2 : clane_f64 known.add-b2.result l ≡ b2 =
+        simd_add64_cc known.mul-3.result known.add-ct2.result known.add-b2.result l known.add-b2.ensures.value omega omega
+        ∙ ap (λ a. add binary64 a (clane_f64 known.add-ct2.result l)) hbx2
+        ∙ ap (add binary64 (mul binary64 bx bx)) hct2 in
+    let qsq = add binary64 b2 asq in
+    let hqsq : clane_f64 known.add-qsq.result l ≡ qsq =
+        simd_add64_cc known.add-b2.result known.mul-asq.result known.add-qsq.result l known.add-qsq.ensures.value omega omega
+        ∙ ap (λ a. add binary64 a (clane_f64 known.mul-asq.result l)) hb2
+        ∙ ap (add binary64 b2) hasq in
+    let tmp = sub binary64 b2 asq in
+    let htmp : clane_f64 known.sub-tmp.result l ≡ tmp =
+        simd_sub64_cc known.add-b2.result known.mul-asq.result known.sub-tmp.result l known.sub-tmp.ensures.value omega omega
+        ∙ ap (λ a. sub binary64 a (clane_f64 known.mul-asq.result l)) hb2
+        ∙ ap (sub binary64 b2) hasq in
+    let htmp2 = simd_mul64_cc known.sub-tmp.result known.sub-tmp.result known.mul-4.result l known.mul-4.ensures.value omega omega
+        ∙ ap (λ a. mul binary64 a (clane_f64 known.sub-tmp.result l)) htmp
+        ∙ ap (mul binary64 tmp) htmp in
+    let h4a = simd_mul64_rc known.splat-four.result known.mul-asq.result known.mul-5.result l known.mul-5.ensures.value omega omega
+        ∙ ap (λ a. mul binary64 a (clane_f64 known.mul-asq.result l)) h4
+        ∙ ap (mul binary64 four_64) hasq in
+    let h4act2 = simd_mul64_cc known.mul-5.result known.add-ct2.result known.mul-6.result l known.mul-6.ensures.value omega omega
+        ∙ ap (λ a. mul binary64 a (clane_f64 known.add-ct2.result l)) h4a
+        ∙ ap (mul binary64 (mul binary64 four_64 asq)) hct2 in
+    let disc = add binary64 (mul binary64 tmp tmp) (mul binary64 (mul binary64 four_64 asq) ct2) in
+    let hdisc : clane_f64 known.add-disc.result l ≡ disc =
+        simd_add64_cc known.mul-4.result known.mul-6.result known.add-disc.result l known.add-disc.ensures.value omega omega
+        ∙ ap (λ a. add binary64 a (clane_f64 known.mul-6.result l)) htmp2
+        ∙ ap (add binary64 (mul binary64 tmp tmp)) h4act2 in
+    let hsdisc : clane_f64 known.sqrt.result l ≡ sqrt binary64 disc =
+        simd_sqrt64 known.add-disc.result known.sqrt.result l known.sqrt.ensures.value omega
+        ∙ sym (sqrt-canon binary64 (lane_f64 known.add-disc.result l))
+        ∙ ap (sqrt binary64) hdisc in
+    let hsum = simd_add64_cc known.add-qsq.result known.sqrt.result known.add.result l known.add.ensures.value omega omega
+        ∙ ap (λ a. add binary64 a (clane_f64 known.sqrt.result l)) hqsq
+        ∙ ap (add binary64 qsq) hsdisc in
+    let hhalf = simd_mul64_rc known.splat-half.result known.add.result known.mul-7.result l known.mul-7.ensures.value omega omega
+        ∙ ap (λ a. mul binary64 a (clane_f64 known.add.result l)) hh
+        ∙ ap (mul binary64 half_64) hsum in
+    let hdiv = simd_div64_cr known.mul-7.result known.args.d known.div.result l known.div.ensures.value omega omega
+        ∙ ap (λ a. div binary64 a d) hhalf in
+    simd_sqrt64 known.div.result known.sqrt-2.result l known.sqrt-2.ensures.value omega
+    ∙ sym (sqrt-canon binary64 (lane_f64 known.div.result l))
+    ∙ ap (sqrt binary64) hdiv
+
+pub mhd_fast_speed_opt-fast_opt_main-preserved {𝓁} : needs.mhd_fast_speed_opt-fast_opt_main-preserved-goal {𝓁}
+mhd_fast_speed_opt-fast_opt_main-preserved known =
+    let i = known.fast_opt_main.i in
+    let prev = known.fast_opt_main.invariant.2 in
+    ( omega
+    , omega
+    , λ k hlt.
+        let c : (k < i) ⊎ (i ≤ k) = omega in
+        elim c [
+          | inl lt_i ↦ ap canonicalize (known.store_f64x4.ensures.before k lt_i) ∙ prev k lt_i
+          | inr ge_i ↦
+              let l = k - i in
+              let hl : l < 4 = omega in
+              let hk : i + l ≡ k = omega only ge_i in
+              let hst = ap (λ idx. clane_f64 known.borrow-store_f64x4.new idx) (sym hk) ∙ ap canonicalize (known.store_f64x4.ensures.inside l hl) in
+              let hres = known.mhd_fast_speed_f64x4-v.ensures.value l hl in
+              let l0 = known.load_f64x4.ensures.value l hl ∙ ap (lane_f64 known.args.d.now) hk in
+              let l1 = known.load_f64x4-2.ensures.value l hl ∙ ap (lane_f64 known.args.p.now) hk in
+              let l2 = known.load_f64x4-3.ensures.value l hl ∙ ap (lane_f64 known.args.bx.now) hk in
+              let l3 = known.load_f64x4-4.ensures.value l hl ∙ ap (lane_f64 known.args.by.now) hk in
+              let l4 = known.load_f64x4-5.ensures.value l hl ∙ ap (lane_f64 known.args.bz.now) hk in
+              grind_qf only (hst, hres, l0, l1, l2, l3, l4)
+        ]
+    )
+
+-- ============================================================================
+-- 4. Exact ℚ Physics & Numerical Analysis Theorems (0 axioms)
+-- ============================================================================
+
+pub wenoz5_beta0_nonneg_q : (qm2 qm1 qc : ℚ) → 𝟘 ≤ℚ wenoz5_beta0_q qm2 qm1 qc
+wenoz5_beta0_nonneg_q qm2 qm1 qc =
+    let da = (qm2 +ℚ qc) -ℚ two_q *ℚ qm1 in
+    let db = (qm2 +ℚ three_q *ℚ qc) -ℚ four_q *ℚ qm1 in
+    lin ((//_nonneg 13 12 ✕ square da) & (//_nonneg 1 4 ✕ square db)) (reify atom) unfold follows in tt
+
+pub wenoz5_beta1_nonneg_q : (qm1 qc qp1 : ℚ) → 𝟘 ≤ℚ wenoz5_beta1_q qm1 qc qp1
+wenoz5_beta1_nonneg_q qm1 qc qp1 =
+    let da = (qm1 +ℚ qp1) -ℚ two_q *ℚ qc in
+    let db = qm1 -ℚ qp1 in
+    lin ((//_nonneg 13 12 ✕ square da) & (//_nonneg 1 4 ✕ square db)) (reify atom) unfold follows in tt
+
+pub wenoz5_beta2_nonneg_q : (qc qp1 qp2 : ℚ) → 𝟘 ≤ℚ wenoz5_beta2_q qc qp1 qp2
+wenoz5_beta2_nonneg_q qc qp1 qp2 =
+    let da = (qp2 +ℚ qc) -ℚ two_q *ℚ qp1 in
+    let db = (qp2 +ℚ three_q *ℚ qc) -ℚ four_q *ℚ qp1 in
+    lin ((//_nonneg 13 12 ✕ square da) & (//_nonneg 1 4 ✕ square db)) (reify atom) unfold follows in tt
+
+rat_2_eq : two_q ≡ 𝟙 +ℚ 𝟙
+rat_2_eq =
+    let h1 : two_q *ℚ 𝟙 ≡ nat 2 = //-mul 2 1 omega in
+    (ring (reify atom) unfold alike in tt) ∙ h1 ∙ nat-add 1 1
+
+rat_3_eq : three_q ≡ 𝟙 +ℚ two_q
+rat_3_eq =
+    let h1 : three_q *ℚ 𝟙 ≡ nat 3 = //-mul 3 1 omega in
+    let h2 : nat 2 ≡ two_q = sym (//-mul 2 1 omega) ∙ (ring (reify atom) unfold alike in tt) in
+    (ring (reify atom) unfold alike in tt) ∙ h1 ∙ nat-add 1 2 ∙ ap (λ x. 𝟙 +ℚ x) h2
+
+rat_4_eq : four_q ≡ two_q +ℚ two_q
+rat_4_eq =
+    let h1 : four_q *ℚ 𝟙 ≡ nat 4 = //-mul 4 1 omega in
+    let h2 : nat 2 ≡ two_q = sym (//-mul 2 1 omega) ∙ (ring (reify atom) unfold alike in tt) in
+    (ring (reify atom) unfold alike in tt) ∙ h1 ∙ nat-add 2 2 ∙ ap (λ x. x +ℚ nat 2) h2 ∙ ap (λ x. two_q +ℚ x) h2
+
+rat_5_eq : five_q ≡ 𝟙 +ℚ four_q
+rat_5_eq =
+    let h1 : five_q *ℚ 𝟙 ≡ nat 5 = //-mul 5 1 omega in
+    let h4 : nat 4 ≡ four_q = sym (//-mul 4 1 omega) ∙ (ring (reify atom) unfold alike in tt) in
+    (ring (reify atom) unfold alike in tt) ∙ h1 ∙ nat-add 1 4 ∙ ap (λ x. 𝟙 +ℚ x) h4
+
+rat_6_eq : six_q ≡ two_q +ℚ four_q
+rat_6_eq =
+    let h1 : six_q *ℚ 𝟙 ≡ nat 6 = //-mul 6 1 omega in
+    let h2 : nat 2 ≡ two_q = sym (//-mul 2 1 omega) ∙ (ring (reify atom) unfold alike in tt) in
+    let h4 : nat 4 ≡ four_q = sym (//-mul 4 1 omega) ∙ (ring (reify atom) unfold alike in tt) in
+    (ring (reify atom) unfold alike in tt) ∙ h1 ∙ nat-add 2 4 ∙ ap (λ x. x +ℚ nat 4) h2 ∙ ap (λ x. two_q +ℚ x) h4
+
+rat_7_eq : seven_q ≡ 𝟙 +ℚ six_q
+rat_7_eq =
+    let h1 : seven_q *ℚ 𝟙 ≡ nat 7 = //-mul 7 1 omega in
+    let h6 : nat 6 ≡ six_q = sym (//-mul 6 1 omega) ∙ (ring (reify atom) unfold alike in tt) in
+    (ring (reify atom) unfold alike in tt) ∙ h1 ∙ nat-add 1 6 ∙ ap (λ x. 𝟙 +ℚ x) h6
+
+rat_11_eq : eleven_q ≡ four_q +ℚ seven_q
+rat_11_eq =
+    let h1 : eleven_q *ℚ 𝟙 ≡ nat 11 = //-mul 11 1 omega in
+    let h4 : nat 4 ≡ four_q = sym (//-mul 4 1 omega) ∙ (ring (reify atom) unfold alike in tt) in
+    let h7 : nat 7 ≡ seven_q = sym (//-mul 7 1 omega) ∙ (ring (reify atom) unfold alike in tt) in
+    (ring (reify atom) unfold alike in tt) ∙ h1 ∙ nat-add 4 7 ∙ ap (λ x. x +ℚ nat 7) h4 ∙ ap (λ x. four_q +ℚ x) h7
+
+rat_wsum_eq : (w0_q +ℚ w1_q) +ℚ w2_q ≡ 𝟙
+rat_wsum_eq =
+    let h0 : w0_q *ℚ nat 10 ≡ 𝟙 = //-mul 1 10 omega in
+    let h1 : w1_q *ℚ nat 10 ≡ nat 6 = //-mul 6 10 omega in
+    let h2 : w2_q *ℚ nat 10 ≡ nat 3 = //-mul 3 10 omega in
+    let h10 : 𝟙 +ℚ nat 6 +ℚ nat 3 ≡ nat 10 =
+        ap (λ x. x +ℚ nat 3) (sym (nat-add 1 6)) ∙ sym (nat-add 7 3) in
+    let hmul : ((w0_q +ℚ w1_q) +ℚ w2_q) *ℚ nat 10 ≡ nat 10 =
+        (ring (reify atom) unfold alike in tt)
+        ∙ ap (λ x. x +ℚ w1_q *ℚ nat 10 +ℚ w2_q *ℚ nat 10) h0
+        ∙ ap (λ x. 𝟙 +ℚ x +ℚ w2_q *ℚ nat 10) h1
+        ∙ ap (λ x. 𝟙 +ℚ nat 6 +ℚ x) h2
+        ∙ h10 in
+    let hinv : nat 10 *ℚ inv (nat 10) ≡ 𝟙 = mul-inv (nat 10) (λ h0z.
+        let h_10 : (1 // 10) *ℚ nat 10 ≡ 𝟙 = //-mul 1 10 omega in
+        let h_0 : (1 // 10) *ℚ nat 10 ≡ 𝟘 = ap (λ x. (1 // 10) *ℚ x) h0z ∙ (ring (reify atom) unfold alike in tt) in
+        zero-lt-one (subst (λ x. x ≤ℚ 𝟘) (sym h_0 ∙ h_10) (≤_refl 𝟘))) in
+    (ring (reify atom) unfold alike in tt)
+    ∙ ap (λ x. ((w0_q +ℚ w1_q) +ℚ w2_q) *ℚ x) (sym hinv)
+    ∙ (ring (reify atom) unfold alike in tt)
+    ∙ ap (λ x. x *ℚ inv (nat 10)) hmul
+    ∙ hinv
+
+pub wenoz5_const_pres_q : (q : ℚ)
+    → (wenoz5_beta0_q q q q ≡ 𝟘)
+      × (wenoz5_beta1_q q q q ≡ 𝟘)
+      × (wenoz5_beta2_q q q q ≡ 𝟘)
+      × (wenoz5_beta0_q q q q -ℚ wenoz5_beta2_q q q q ≡ 𝟘)
+      × (wenoz5_recon_q q q q q q 𝟘 𝟘 𝟘 ≡ q)
+wenoz5_const_pres_q q =
+    let h2 = rat_2_eq in
+    let h3 = rat_3_eq in
+    let h4 = rat_4_eq in
+    let h5 = rat_5_eq in
+    let h6 = rat_6_eq in
+    let h7 = rat_7_eq in
+    let h11 = rat_11_eq in
+    let hb0 : wenoz5_beta0_q q q q ≡ 𝟘 =
+        let da0 : (q +ℚ q) -ℚ two_q *ℚ q ≡ 𝟘 =
+            ap (λ x. (q +ℚ q) -ℚ x *ℚ q) h2 ∙ (ring (reify atom) unfold alike in tt) in
+        let db0 : (q +ℚ three_q *ℚ q) -ℚ four_q *ℚ q ≡ 𝟘 =
+            ap (λ x. (q +ℚ x *ℚ q) -ℚ four_q *ℚ q) h3
+            ∙ ap (λ x. (q +ℚ (𝟙 +ℚ two_q) *ℚ q) -ℚ x *ℚ q) h4
+            ∙ ap (λ x. (q +ℚ (𝟙 +ℚ x) *ℚ q) -ℚ (x +ℚ x) *ℚ q) h2
+            ∙ (ring (reify atom) unfold alike in tt) in
+        ap (λ x. beta_c0_q *ℚ (x *ℚ x) +ℚ beta_c1_q *ℚ (((q +ℚ three_q *ℚ q) -ℚ four_q *ℚ q) *ℚ ((q +ℚ three_q *ℚ q) -ℚ four_q *ℚ q))) da0
+        ∙ ap (λ x. beta_c0_q *ℚ (𝟘 *ℚ 𝟘) +ℚ beta_c1_q *ℚ (x *ℚ x)) db0
+        ∙ (ring (reify atom) unfold alike in tt) in
+    let hb1 : wenoz5_beta1_q q q q ≡ 𝟘 =
+        let da0 : (q +ℚ q) -ℚ two_q *ℚ q ≡ 𝟘 =
+            ap (λ x. (q +ℚ q) -ℚ x *ℚ q) h2 ∙ (ring (reify atom) unfold alike in tt) in
+        ap (λ x. beta_c0_q *ℚ (x *ℚ x) +ℚ beta_c1_q *ℚ ((q -ℚ q) *ℚ (q -ℚ q))) da0
+        ∙ (ring (reify atom) unfold alike in tt) in
+    let hb2 : wenoz5_beta2_q q q q ≡ 𝟘 = hb0 in
+    let htau : wenoz5_beta0_q q q q -ℚ wenoz5_beta2_q q q q ≡ 𝟘 =
+        ap (λ x. x -ℚ wenoz5_beta2_q q q q) hb0
+        ∙ ap (λ x. 𝟘 -ℚ x) hb2
+        ∙ (ring (reify atom) unfold alike in tt) in
+    let hf0 : (two_q *ℚ q -ℚ seven_q *ℚ q) +ℚ eleven_q *ℚ q ≡ six_q *ℚ q =
+        ap (λ x. (two_q *ℚ q -ℚ x *ℚ q) +ℚ eleven_q *ℚ q) h7
+        ∙ ap (λ x. (two_q *ℚ q -ℚ (𝟙 +ℚ six_q) *ℚ q) +ℚ x *ℚ q) h11
+        ∙ ap (λ x. (two_q *ℚ q -ℚ (𝟙 +ℚ six_q) *ℚ q) +ℚ (four_q +ℚ x) *ℚ q) h7
+        ∙ ap (λ x. (two_q *ℚ q -ℚ (𝟙 +ℚ x) *ℚ q) +ℚ (four_q +ℚ (𝟙 +ℚ x)) *ℚ q) h6
+        ∙ ap (λ x. (two_q *ℚ q -ℚ (𝟙 +ℚ (two_q +ℚ x)) *ℚ q) +ℚ (x +ℚ (𝟙 +ℚ (two_q +ℚ x))) *ℚ q) h4
+        ∙ ap (λ x. (x *ℚ q -ℚ (𝟙 +ℚ (x +ℚ (x +ℚ x))) *ℚ q) +ℚ ((x +ℚ x) +ℚ (𝟙 +ℚ (x +ℚ (x +ℚ x)))) *ℚ q) h2
+        ∙ (ring (reify atom) unfold alike in tt)
+        ∙ ap (λ x. x *ℚ q) (sym (
+            h6 ∙ ap (λ x. two_q +ℚ x) h4 ∙ ap (λ x. x +ℚ (x +ℚ x)) h2)) in
+    let hf1 : ((𝟘 -ℚ q) +ℚ five_q *ℚ q) +ℚ two_q *ℚ q ≡ six_q *ℚ q =
+        ap (λ x. ((𝟘 -ℚ q) +ℚ x *ℚ q) +ℚ two_q *ℚ q) h5
+        ∙ ap (λ x. ((𝟘 -ℚ q) +ℚ (𝟙 +ℚ x) *ℚ q) +ℚ two_q *ℚ q) h4
+        ∙ ap (λ x. ((𝟘 -ℚ q) +ℚ (𝟙 +ℚ (x +ℚ x)) *ℚ q) +ℚ x *ℚ q) h2
+        ∙ (ring (reify atom) unfold alike in tt)
+        ∙ ap (λ x. x *ℚ q) (sym (
+            h6 ∙ ap (λ x. two_q +ℚ x) h4 ∙ ap (λ x. x +ℚ (x +ℚ x)) h2)) in
+    let hf2 : (two_q *ℚ q +ℚ five_q *ℚ q) -ℚ q ≡ six_q *ℚ q =
+        ap (λ x. (two_q *ℚ q +ℚ x *ℚ q) -ℚ q) h5
+        ∙ ap (λ x. (two_q *ℚ q +ℚ (𝟙 +ℚ x) *ℚ q) -ℚ q) h4
+        ∙ ap (λ x. (x *ℚ q +ℚ (𝟙 +ℚ (x +ℚ x)) *ℚ q) -ℚ q) h2
+        ∙ (ring (reify atom) unfold alike in tt)
+        ∙ ap (λ x. x *ℚ q) (sym (
+            h6 ∙ ap (λ x. two_q +ℚ x) h4 ∙ ap (λ x. x +ℚ (x +ℚ x)) h2)) in
+    let h6_ne : ¬ (six_q ≡ 𝟘) = λ h6z.
+        let h16 : (1 // 6) *ℚ nat 6 ≡ 𝟙 = //-mul 1 6 omega in
+        let h6n : six_q ≡ nat 6 = (ring (reify atom) unfold alike in tt) ∙ //-mul 6 1 omega in
+        let h0 : (1 // 6) *ℚ nat 6 ≡ 𝟘 =
+            ap (λ x. (1 // 6) *ℚ x) (sym h6n ∙ h6z) ∙ (ring (reify atom) unfold alike in tt) in
+        zero-lt-one (subst (λ x. x ≤ℚ 𝟘) (sym h0 ∙ h16) (≤_refl 𝟘)) in
+    let h6_inv : six_q *ℚ inv six_q ≡ 𝟙 = mul-inv six_q h6_ne in
+    let hrecon : wenoz5_recon_q q q q q q 𝟘 𝟘 𝟘 ≡ q =
+        let hw = rat_wsum_eq in
+        let hnum :
+            (((two_q *ℚ q -ℚ seven_q *ℚ q) +ℚ eleven_q *ℚ q) *ℚ (w0_q *ℚ (𝟙 +ℚ 𝟘))
+             +ℚ (((𝟘 -ℚ q) +ℚ five_q *ℚ q) +ℚ two_q *ℚ q) *ℚ (w1_q *ℚ (𝟙 +ℚ 𝟘)))
+            +ℚ ((two_q *ℚ q +ℚ five_q *ℚ q) -ℚ q) *ℚ (w2_q *ℚ (𝟙 +ℚ 𝟘))
+            ≡ (six_q *ℚ q) *ℚ ((w0_q +ℚ w1_q) +ℚ w2_q) =
+            ap (λ x. (x *ℚ (w0_q *ℚ (𝟙 +ℚ 𝟘)) +ℚ (((𝟘 -ℚ q) +ℚ five_q *ℚ q) +ℚ two_q *ℚ q) *ℚ (w1_q *ℚ (𝟙 +ℚ 𝟘))) +ℚ ((two_q *ℚ q +ℚ five_q *ℚ q) -ℚ q) *ℚ (w2_q *ℚ (𝟙 +ℚ 𝟘))) hf0
+            ∙ ap (λ x. ((six_q *ℚ q) *ℚ (w0_q *ℚ (𝟙 +ℚ 𝟘)) +ℚ x *ℚ (w1_q *ℚ (𝟙 +ℚ 𝟘))) +ℚ ((two_q *ℚ q +ℚ five_q *ℚ q) -ℚ q) *ℚ (w2_q *ℚ (𝟙 +ℚ 𝟘))) hf1
+            ∙ ap (λ x. ((six_q *ℚ q) *ℚ (w0_q *ℚ (𝟙 +ℚ 𝟘)) +ℚ (six_q *ℚ q) *ℚ (w1_q *ℚ (𝟙 +ℚ 𝟘))) +ℚ x *ℚ (w2_q *ℚ (𝟙 +ℚ 𝟘))) hf2
+            ∙ (ring (reify atom) unfold alike in tt) in
+        let hden : six_q *ℚ ((w0_q *ℚ (𝟙 +ℚ 𝟘) +ℚ w1_q *ℚ (𝟙 +ℚ 𝟘)) +ℚ w2_q *ℚ (𝟙 +ℚ 𝟘)) ≡ six_q =
+            (ring (reify atom) unfold alike in tt)
+            ∙ ap (λ x. six_q *ℚ x) hw
+            ∙ (ring (reify atom) unfold alike in tt) in
+        ap (λ x. x /ℚ (six_q *ℚ ((w0_q *ℚ (𝟙 +ℚ 𝟘) +ℚ w1_q *ℚ (𝟙 +ℚ 𝟘)) +ℚ w2_q *ℚ (𝟙 +ℚ 𝟘)))) (hnum ∙ ap (λ x. (six_q *ℚ q) *ℚ x) hw)
+        ∙ ap (λ x. ((six_q *ℚ q) *ℚ 𝟙) /ℚ x) hden
+        ∙ (ring (reify atom) unfold alike in tt)
+        ∙ ap (λ x. q *ℚ x) h6_inv
+        ∙ (ring (reify atom) unfold alike in tt) in
+    (hb0, hb1, hb2, htau, hrecon)
+
+pub mhd_ct_div_free_q :
+    (bx0_lo bx0_hi bx1_lo bx1_hi by0_lo by0_hi by1_lo by1_hi : ℚ)
+    (e00 e10 e01 e11 gam0 gam1 beta_dt dx dy : ℚ)
+    → ¬ (dx ≡ 𝟘) → ¬ (dy ≡ 𝟘)
+    → mhd_ct_div_b_q
+        (mhd_ct_bx_q bx0_lo bx1_lo e00 e01 gam0 gam1 beta_dt dy)
+        (mhd_ct_bx_q bx0_hi bx1_hi e10 e11 gam0 gam1 beta_dt dy)
+        (mhd_ct_by_q by0_lo by1_lo e00 e10 gam0 gam1 beta_dt dx)
+        (mhd_ct_by_q by0_hi by1_hi e01 e11 gam0 gam1 beta_dt dx)
+        dx dy
+      ≡ gam0 *ℚ mhd_ct_div_b_q bx0_lo bx0_hi by0_lo by0_hi dx dy
+        +ℚ gam1 *ℚ mhd_ct_div_b_q bx1_lo bx1_hi by1_lo by1_hi dx dy
+mhd_ct_div_free_q bx0_lo bx0_hi bx1_lo bx1_hi by0_lo by0_hi by1_lo by1_hi
+    e00 e10 e01 e11 gam0 gam1 beta_dt dx dy _ _ =
+    ring (reify atom) unfold alike in tt
+
+pub mhd_ct_div_zero_preserved_q :
+    (bx0_lo bx0_hi bx1_lo bx1_hi by0_lo by0_hi by1_lo by1_hi : ℚ)
+    (e00 e10 e01 e11 gam0 gam1 beta_dt dx dy : ℚ)
+    → ¬ (dx ≡ 𝟘) → ¬ (dy ≡ 𝟘)
+    → mhd_ct_div_b_q bx0_lo bx0_hi by0_lo by0_hi dx dy ≡ 𝟘
+    → mhd_ct_div_b_q bx1_lo bx1_hi by1_lo by1_hi dx dy ≡ 𝟘
+    → mhd_ct_div_b_q
+        (mhd_ct_bx_q bx0_lo bx1_lo e00 e01 gam0 gam1 beta_dt dy)
+        (mhd_ct_bx_q bx0_hi bx1_hi e10 e11 gam0 gam1 beta_dt dy)
+        (mhd_ct_by_q by0_lo by1_lo e00 e10 gam0 gam1 beta_dt dx)
+        (mhd_ct_by_q by0_hi by1_hi e01 e11 gam0 gam1 beta_dt dx)
+        dx dy
+      ≡ 𝟘
+mhd_ct_div_zero_preserved_q bx0_lo bx0_hi bx1_lo bx1_hi by0_lo by0_hi by1_lo by1_hi
+    e00 e10 e01 e11 gam0 gam1 beta_dt dx dy hdx hdy hz0 hz1 =
+    mhd_ct_div_free_q bx0_lo bx0_hi bx1_lo bx1_hi by0_lo by0_hi by1_lo by1_hi
+        e00 e10 e01 e11 gam0 gam1 beta_dt dx dy hdx hdy
+    ∙ ap (λ x. gam0 *ℚ x +ℚ gam1 *ℚ mhd_ct_div_b_q bx1_lo bx1_hi by1_lo by1_hi dx dy) hz0
+    ∙ ap (λ x. gam0 *ℚ 𝟘 +ℚ gam1 *ℚ x) hz1
+    ∙ (ring (reify atom) unfold alike in tt)
+
+pub mhd_fast_disc_nonneg_q : (asq b1 ct2 : ℚ)
+    → 𝟘 ≤ℚ asq → 𝟘 ≤ℚ ct2
+    → 𝟘 ≤ℚ mhd_fast_disc_q asq b1 ct2
+mhd_fast_disc_nonneg_q asq b1 ct2 hasq hct2 =
+    let tmp = mhd_fast_tmp_q asq b1 ct2 in
+    lin (square tmp & (//_nonneg 4 1 ✕ hasq ✕ hct2)) (reify atom) unfold follows in tt
+
+pub mhd_fast_disc_eq_standard_q : (asq b1 ct2 : ℚ)
+    → mhd_fast_disc_q asq b1 ct2
+      ≡ mhd_fast_qsq_q asq b1 ct2 *ℚ mhd_fast_qsq_q asq b1 ct2 -ℚ (four_q *ℚ asq) *ℚ b1
+mhd_fast_disc_eq_standard_q asq b1 ct2 =
+    let h4 : four_q ≡ (𝟙 +ℚ 𝟙) +ℚ (𝟙 +ℚ 𝟙) =
+        rat_4_eq ∙ ap (λ x. x +ℚ two_q) rat_2_eq ∙ ap (λ x. (𝟙 +ℚ 𝟙) +ℚ x) rat_2_eq in
+    ap (λ x. mhd_fast_tmp_q asq b1 ct2 *ℚ mhd_fast_tmp_q asq b1 ct2 +ℚ (x *ℚ asq) *ℚ ct2) h4
+    ∙ (ring (reify atom) unfold alike in tt)
+    ∙ ap (λ x. mhd_fast_qsq_q asq b1 ct2 *ℚ mhd_fast_qsq_q asq b1 ct2 -ℚ (x *ℚ asq) *ℚ b1) (sym h4)
+
+pub mhd_fast_zero_b_q : (asq : ℚ)
+    → (mhd_fast_ct2_q 𝟘 𝟘 ≡ 𝟘)
+      × (mhd_fast_qsq_q asq (𝟘 *ℚ 𝟘) (mhd_fast_ct2_q 𝟘 𝟘) ≡ asq)
+      × (mhd_fast_tmp_q asq (𝟘 *ℚ 𝟘) (mhd_fast_ct2_q 𝟘 𝟘) ≡ 𝟘 -ℚ asq)
+      × (mhd_fast_disc_q asq (𝟘 *ℚ 𝟘) (mhd_fast_ct2_q 𝟘 𝟘) ≡ asq *ℚ asq)
+mhd_fast_zero_b_q asq =
+    ( ring (reify atom) unfold alike in tt
+    , ring (reify atom) unfold alike in tt
+    , ring (reify atom) unfold alike in tt
+    , ring (reify atom) unfold alike in tt
+    )
+
+-- ============================================================================
+-- 5. Regime C (ℝ) Forward Rounding-Error Bounds (`Near` / `Estimate`, 0 axioms)
+-- ============================================================================
+
+mod _ where
+  unfolding r_follows
+
+  two_64_near : Near (whole 2) 𝟘ℝ two_64 (whole 2)
+  unfolding val
+  two_64_near = (tt, linear tt (reify r_atom))
+
+  seven_64_near : Near (whole 7) 𝟘ℝ seven_64 (whole 7)
+  unfolding val
+  seven_64_near = (tt, linear tt (reify r_atom))
+
+  eleven_64_near : Near (whole 11) 𝟘ℝ eleven_64 (whole 11)
+  unfolding val
+  eleven_64_near = (tt, linear tt (reify r_atom))
+
+  -- 1. WENO-Z5 stencil quadratic polynomial `f0 = (2*qa - 7*qb) + 11*qc`:
+  --    total forward rounding error `≤ 49 * ulp binary64 * s` (tight: 48 rejected RED).
+  pub wenoz5_poly_near :
+      (qa qb qc : Float) (s : ℝ)
+      → IsFinite qa → IsFinite qb → IsFinite qc
+      → (real qa ≤± s) → (real qb ≤± s) → (real qc ≤± s)
+      → (tiny ≤ℝ s) × (whole 20 *ℝ s ≤ℝ huge)
+      → Near (whole 20 *ℝ s) (whole 49 *ℝ ulp binary64 *ℝ s)
+          (wenoz5_poly0_spec qa qb qc)
+          ((whole 2 *ℝ real qa -ℝ whole 7 *ℝ real qb) +ℝ whole 11 *ℝ real qc)
+  wenoz5_poly_near qa qb qc s fa fb fc ba bb bc range =
+      let est = est_add binary64
+          (est_sub binary64
+            (est_mul binary64 (given two_64_near) (given (Near-self s qa fa ba)))
+            (est_mul binary64 (given seven_64_near) (given (Near-self s qb fb bb))))
+          (est_mul binary64 (given eleven_64_near) (given (Near-self s qc fc bc))) in
+      check est (linear (ba &ℝ bb &ℝ bc &ℝ range) (reify r_atom))
+
+  -- 2. 2D Constrained Transport edge update `(gam0*b0 + gam1*b1) - c*(e_hi - e_lo)`:
+  --    total forward rounding error `≤ 6 * ulp binary64 * (sg*sb + sc*se)` (tight: 5 rejected RED).
+  pub mhd_ct_update_near :
+      (gam0 b0 gam1 b1 c e_hi e_lo : Float) (sg sb sc se : ℝ)
+      → IsFinite gam0 → IsFinite b0 → IsFinite gam1 → IsFinite b1
+      → IsFinite c → IsFinite e_hi → IsFinite e_lo
+      → (real gam0 ≤± sg) → (real b0 ≤± sb) → (real gam1 ≤± sg) → (real b1 ≤± sb)
+      → (real c ≤± sc) → (real e_hi ≤± se) → (real e_lo ≤± se)
+      → (tiny ≤ℝ sg *ℝ sb) × (tiny ≤ℝ se) × (tiny ≤ℝ sc *ℝ se)
+      → (whole 2 *ℝ se ≤ℝ huge) × (whole 2 *ℝ (sg *ℝ sb +ℝ sc *ℝ se) ≤ℝ huge)
+      → Near (whole 2 *ℝ (sg *ℝ sb +ℝ sc *ℝ se))
+          (whole 6 *ℝ ulp binary64 *ℝ (sg *ℝ sb +ℝ sc *ℝ se))
+          (sub binary64
+            (add binary64 (mul binary64 gam0 b0) (mul binary64 gam1 b1))
+            (mul binary64 c (sub binary64 e_hi e_lo)))
+          ((real gam0 *ℝ real b0 +ℝ real gam1 *ℝ real b1)
+            -ℝ real c *ℝ (real e_hi -ℝ real e_lo))
+  mhd_ct_update_near gam0 b0 gam1 b1 c e_hi e_lo sg sb sc se
+      fg0 fb0 fg1 fb1 fc fehi felo bg0 bb0 bg1 bb1 bc behi belo rlo rhi =
+      let est = est_sub binary64
+          (est_add binary64
+            (est_mul binary64 (given (Near-self sg gam0 fg0 bg0)) (given (Near-self sb b0 fb0 bb0)))
+            (est_mul binary64 (given (Near-self sg gam1 fg1 bg1)) (given (Near-self sb b1 fb1 bb1))))
+          (est_mul binary64
+            (given (Near-self sc c fc bc))
+            (est_sub binary64
+              (given (Near-self se e_hi fehi behi))
+              (given (Near-self se e_lo felo belo)))) in
+      check est (linear (bg0 &ℝ bb0 &ℝ bg1 &ℝ bb1 &ℝ bc &ℝ behi &ℝ belo &ℝ rlo &ℝ rhi) (reify r_atom))
+
+  -- 3. Ideal MHD fast speed wave-speed sum `qsq = ((bx^2) + (by^2 + bz^2)) + gamma*p`:
+  --    total forward rounding error `≤ ulp binary64 * (11*(sb*sb) + 2*(sg*sp))` (tight: 10 rejected RED).
+  pub mhd_fast_qsq_near :
+      (p bx by bz gamma : Float) (sb sg sp : ℝ)
+      → IsFinite p → IsFinite bx → IsFinite by → IsFinite bz → IsFinite gamma
+      → (real bx ≤± sb) → (real by ≤± sb) → (real bz ≤± sb)
+      → (real gamma ≤± sg) → (real p ≤± sp)
+      → (tiny ≤ℝ sb *ℝ sb) × (tiny ≤ℝ sg *ℝ sp)
+      → (whole 3 *ℝ (sb *ℝ sb) +ℝ sg *ℝ sp ≤ℝ huge)
+      → Near (whole 3 *ℝ (sb *ℝ sb) +ℝ sg *ℝ sp)
+          (ulp binary64 *ℝ (whole 11 *ℝ (sb *ℝ sb) +ℝ whole 2 *ℝ (sg *ℝ sp)))
+          (mhd_fast_qsq_spec p bx by bz gamma)
+          (((real bx *ℝ real bx) +ℝ (real by *ℝ real by +ℝ real bz *ℝ real bz))
+            +ℝ real gamma *ℝ real p)
+  mhd_fast_qsq_near p bx by bz gamma sb sg sp fp fbx fby fbz fg bbx bby bbz bg bp rlo rhi =
+      let asq = est_mul binary64
+          (given (Near-self sg gamma fg bg))
+          (given (Near-self sp p fp bp)) in
+      let ct2 = est_add binary64
+          (est_mul binary64 (given (Near-self sb by fby bby)) (given (Near-self sb by fby bby)))
+          (est_mul binary64 (given (Near-self sb bz fbz bbz)) (given (Near-self sb bz fbz bbz))) in
+      let b2 = est_add binary64
+          (est_mul binary64 (given (Near-self sb bx fbx bbx)) (given (Near-self sb bx fbx bbx)))
+          ct2 in
+      let est = est_add binary64 b2 asq in
+      check est (linear (bbx &ℝ bby &ℝ bbz &ℝ bg &ℝ bp &ℝ rlo &ℝ rhi) (reify r_atom))

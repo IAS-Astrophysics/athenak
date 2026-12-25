@@ -1,0 +1,143 @@
+// SPDX-License-Identifier: BSD-3-Clause
+#![targets("x86_64-linux")]
+#![total]
+
+#[unsafe(no_mangle)]
+pub extern "C" fn athenak_rattle_wenoz5_base(
+    q: &[f64],
+    ql: &mut [f64],
+    qr: &mut [f64],
+)
+    requires { (length ql.old ≡ length q.now) × (length qr.old ≡ length q.now) }
+    ensures { (length ql.new ≡ length q.now) × (length qr.new ≡ length q.now) }
+{
+    athenak_kernels::wenoz5_base(q, ql, qr);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn athenak_rattle_wenoz5_opt(
+    q: &[f64],
+    ql: &mut [f64],
+    qr: &mut [f64],
+)
+    requires { (length ql.old ≡ length q.now) × (length qr.old ≡ length q.now) }
+    ensures { (length ql.new ≡ length q.now) × (length qr.new ≡ length q.now) }
+{
+    athenak_kernels::wenoz5_opt(q, ql, qr);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn athenak_rattle_mhd_ct_2d_base(
+    bx0: &[f64],
+    bx1: &[f64],
+    by0: &[f64],
+    by1: &[f64],
+    ez: &[f64],
+    gam0: f64,
+    gam1: f64,
+    beta_dt: f64,
+    dx: f64,
+    dy: f64,
+    ny: usize,
+    nx: usize,
+    bx_out: &mut [f64],
+    by_out: &mut [f64],
+)
+    requires {
+        (length bx1.now ≡ length bx0.now)
+        × (length by1.now ≡ length by0.now)
+        × (length bx_out.old ≡ length bx0.now)
+        × (length by_out.old ≡ length by0.now)
+        × (length bx0.now ≡ ny * (nx + 1))
+        × (length by0.now ≡ (ny + 1) * nx)
+        × (length ez.now ≡ (ny + 1) * (nx + 1))
+    }
+    ensures {
+        (length bx_out.new ≡ length bx_out.old)
+        × (length by_out.new ≡ length by_out.old)
+    }
+{
+    athenak_kernels::mhd_ct_2d_base(
+        bx0, bx1, by0, by1, ez, gam0, gam1, beta_dt, dx, dy, ny, nx, bx_out, by_out,
+    );
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn athenak_rattle_mhd_ct_2d_opt(
+    bx0: &[f64],
+    bx1: &[f64],
+    by0: &[f64],
+    by1: &[f64],
+    ez: &[f64],
+    gam0: f64,
+    gam1: f64,
+    beta_dt: f64,
+    dx: f64,
+    dy: f64,
+    ny: usize,
+    nx: usize,
+    bx_out: &mut [f64],
+    by_out: &mut [f64],
+)
+    requires {
+        (length bx1.now ≡ length bx0.now)
+        × (length by1.now ≡ length by0.now)
+        × (length bx_out.old ≡ length bx0.now)
+        × (length by_out.old ≡ length by0.now)
+        × (length bx0.now ≡ ny * (nx + 1))
+        × (length by0.now ≡ (ny + 1) * nx)
+        × (length ez.now ≡ (ny + 1) * (nx + 1))
+    }
+    ensures {
+        (length bx_out.new ≡ length bx_out.old)
+        × (length by_out.new ≡ length by_out.old)
+    }
+{
+    athenak_kernels::mhd_ct_2d_opt(
+        bx0, bx1, by0, by1, ez, gam0, gam1, beta_dt, dx, dy, ny, nx, bx_out, by_out,
+    );
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn athenak_rattle_mhd_fast_speed_base(
+    d: &[f64],
+    p: &[f64],
+    bx: &[f64],
+    by: &[f64],
+    bz: &[f64],
+    gamma: f64,
+    cf: &mut [f64],
+)
+    requires {
+        (length p.now ≡ length d.now)
+        × (length bx.now ≡ length d.now)
+        × (length by.now ≡ length d.now)
+        × (length bz.now ≡ length d.now)
+        × (length cf.old ≡ length d.now)
+    }
+    ensures { length cf.new ≡ length d.now }
+{
+    athenak_kernels::mhd_fast_speed_base(d, p, bx, by, bz, gamma, cf);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn athenak_rattle_mhd_fast_speed_opt(
+    d: &[f64],
+    p: &[f64],
+    bx: &[f64],
+    by: &[f64],
+    bz: &[f64],
+    gamma: f64,
+    cf: &mut [f64],
+)
+    requires {
+        (length p.now ≡ length d.now)
+        × (length bx.now ≡ length d.now)
+        × (length by.now ≡ length d.now)
+        × (length bz.now ≡ length d.now)
+        × (length cf.old ≡ length d.now)
+    }
+    ensures { length cf.new ≡ length d.now }
+{
+    athenak_kernels::mhd_fast_speed_opt(d, p, bx, by, bz, gamma, cf);
+}
