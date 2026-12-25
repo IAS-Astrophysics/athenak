@@ -1429,6 +1429,36 @@ void ComputeMhdMu(DvceArray5D<Real> &dv, int base_slot, Mesh *pm) {
   pm->pmb_pack->pdyngr->ChemicalPotentials(dv, base_slot);
 }
 
+// DynGRMHD FOFC/floor activity over the last step (4 slots), T-floor energy per baryon
+void ComputeMhdFloorDiag(DvceArray5D<Real> &dv, int base_slot, Mesh *pm) {
+  using FD = mhd::MHD;
+  auto *pdyngr = pm->pmb_pack->pdyngr;
+  const Real e_conv = pdyngr->GetBaryonMass()*
+      pdyngr->GetCodeUnitSystem().EnergyDensityConversion(pdyngr->GetEOSUnitSystem());
+  auto fd_ = pm->pmb_pack->pmhd->floor_diag;
+  auto u0_ = pm->pmb_pack->pmhd->u0;
+  int nmb = pm->pmb_pack->nmb_thispack;
+  int n1 = dv.extent_int(4), n2 = dv.extent_int(3), n3 = dv.extent_int(2);
+  par_for("mhd_floor_diag", DevExeSpace(), 0, (nmb-1), 0, n3-1, 0, n2-1, 0, n1-1,
+  KOKKOS_LAMBDA(int m, int k, int j, int i) {
+    for (int n = 0; n < FD::FD_TCLAMP; ++n) {
+      dv(m,base_slot+n,k,j,i) = fd_(m,n,k,j,i);
+    }
+    const Real de = fd_(m,FD::FD_TCLAMP,k,j,i);
+    dv(m,base_slot+FD::FD_TCLAMP,k,j,i) = (de != 0.0) ? de/u0_(m,IDN,k,j,i)*e_conv : 0.0;
+  });
+}
+
+void SelectMhdFloorDiag(Mesh *pm) {
+  auto *pmhd = pm->pmb_pack->pmhd;
+  int nmb = std::max((pm->pmb_pack->nmb_thispack), (pm->nmb_maxperrank));
+  auto &indcs = pm->mb_indcs;
+  int ncells1 = indcs.nx1 + 2*(indcs.ng);
+  int ncells2 = (indcs.nx2 > 1)? (indcs.nx2 + 2*(indcs.ng)) : 1;
+  int ncells3 = (indcs.nx3 > 1)? (indcs.nx3 + 2*(indcs.ng)) : 1;
+  Kokkos::realloc(pmhd->floor_diag, nmb, mhd::MHD::N_FD, ncells3, ncells2, ncells1);
+}
+
 // DynGRMHD convective-stability diagnostics (9 slots)
 void ComputeMhdStability(DvceArray5D<Real> &dv, int base_slot, Mesh *pm) {
   pm->pmb_pack->pdyngr->StabilityCriteria(dv, base_slot);

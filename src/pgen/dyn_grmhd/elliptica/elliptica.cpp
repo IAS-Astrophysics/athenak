@@ -396,11 +396,9 @@ void SetupSystem(ParameterInput *pin, Mesh* pmy_mesh_) {
       }
     }
 
-    // Transition-EOS composition seed (Xn, Xp, Xa, Xh, Ah, E_B):
+    // Transition-EOS composition seed (Xn, Xp, Xa, Xh, Yh = Xh/Ah):
     // mass fractions from the cold table as a function of rho,
-    // renormalized to sum(X) = 1, with E_B = 0 the most-bound
-    // (Fe-56) reference of the transition EOS's baryon mass,
-    // which the EOS then fills in at runtime. Outside the stars (rho zeroed
+    // renormalized to sum(X) = 1. Outside the stars (rho zeroed
     // above, including the BH interior for BHNS), or for tables without the
     // composition channels, fall back to free nucleons consistent with Ye.
     if (seed_comp) {
@@ -420,8 +418,7 @@ void SetupSystem(ParameterInput *pin, Mesh* pmy_mesh_) {
       host_w0(m, IYF + SCXP, k, j, i) = xp;
       host_w0(m, IYF + SCXA, k, j, i) = xa;
       host_w0(m, IYF + SCXH, k, j, i) = xh;
-      host_w0(m, IYF + SCAH, k, j, i) = ah;
-      host_w0(m, IYF + SCEB, k, j, i) = 0.0;
+      host_w0(m, IYF + SCYH, k, j, i) = (xh > 0.0 && ah > 0.0) ? xh/ah : 0.0;
     }
 
     // Before we store the velocity, we need to make sure it's physical
@@ -962,6 +959,9 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
   int ncells2 = (indcs.nx2 > 1) ? (indcs.nx2 + 2*ng) : 1;
   int ncells3 = (indcs.nx3 > 1) ? (indcs.nx3 + 2*ng) : 1;
 
+  // Cold start: pressure from the evolution EOS at this temperature instead of the 1D table
+  const Real t_init = pin->GetOrAddReal("problem", "init_temperature", -1.0);
+  if (t_init > 0.0) { pmbp->pdyngr->SetPressureFromTemperature(t_init); }
   pmbp->pdyngr->PrimToConInit(
     0, (ncells1 - 1), 0, (ncells2 - 1), 0, (ncells3 - 1));
   switch (indcs.ng) {
@@ -998,6 +998,9 @@ void EllipticaSystemHistory(HistoryData *pdata, Mesh *pm) {
   auto *prhine = pm->pmb_pack->prhine;
   const bool has_rhine = (prhine != nullptr);
   auto aux_ = has_rhine ? prhine->aux : DvceArray5D<Real>();
+  // RHINE rate columns leave out the cells inside the horizon
+  const bool excise_ = pm->pmb_pack->pcoord->coord_data.bh_excise;
+  auto &inhor_ = pm->pmb_pack->pcoord->in_horizon;
 
   // Select the number of outputs and create labels for them.
   int nh = 0;
@@ -1015,6 +1018,11 @@ void EllipticaSystemHistory(HistoryData *pdata, Mesh *pm) {
     pdata->label[nh++] = "rh-qreent";
     pdata->label[nh++] = "nse-qdot";
     pdata->label[nh++] = "m-nonNSE";
+    pdata->label[nh++] = "mex";
+    pdata->label[nh++] = "mw-nonNSE";
+    pdata->label[nh++] = "mex-w";
+    pdata->label[nh++] = "rh-qswitch";
+    pdata->label[nh++] = "rh-jexit";
   }
   pdata->nhist = nh;
 
@@ -1071,7 +1079,7 @@ void EllipticaSystemHistory(HistoryData *pdata, Mesh *pm) {
       j += js;
       Real vol = size.d_view(m).dx1*size.d_view(m).dx2*size.d_view(m).dx3;
 
-      if (has_rhine) {
+      if (has_rhine && !(excise_ && inhor_(m, k, j, i))) {
         mb_qdot += vol*aux_(m, rhine::A_QDOT, k, j, i);
         mb_lnu  += vol*aux_(m, rhine::A_LNU,  k, j, i);
       }
@@ -1116,13 +1124,40 @@ void EllipticaSystemHistory(HistoryData *pdata, Mesh *pm) {
         k += ks;
         j += js;
         Real vol = size.d_view(m).dx1*size.d_view(m).dx2*size.d_view(m).dx3;
-        mb_qphys  += vol*aux_(m, rhine::A_QPHYS,  k, j, i);
-        mb_qexit  += vol*aux_(m, rhine::A_QEXIT,  k, j, i);
-        mb_qreent += vol*aux_(m, rhine::A_QREENT, k, j, i);
-        mb_qnse   += vol*aux_(m, rhine::A_QNSE,   k, j, i);
+        const Real volq = (excise_ && inhor_(m, k, j, i)) ? 0.0 : vol;
+        mb_qphys  += volq*aux_(m, rhine::A_QPHYS,  k, j, i);
+        mb_qexit  += volq*aux_(m, rhine::A_QEXIT,  k, j, i);
+        mb_qreent += volq*aux_(m, rhine::A_QREENT, k, j, i);
+        mb_qnse   += volq*aux_(m, rhine::A_QNSE,   k, j, i);
         if (aux_(m, rhine::A_TRANS, k, j, i) < 1.0) { mb_mnon += vol*u0_(m, IDN, k, j, i); }
       },
       qphys, qexit, qreent, qnse, m_nonnse);
+  }
+
+  // int D m(X), the (1-w)-weighted mass and m(X), branch-switch heating, exit jump
+  Real mex = 0.0, mw = 0.0, mexw = 0.0, qsw = 0.0, jexit = 0.0;
+  if (has_rhine) {
+    Kokkos::parallel_reduce(
+      "EllipticaHistRhineW", Kokkos::RangePolicy<>(DevExeSpace(), 0, nmkji),
+      KOKKOS_LAMBDA(const int &idx, Real &mb_mex, Real &mb_mw, Real &mb_mexw,
+                    Real &mb_qsw, Real &mb_jexit) {
+        int m = (idx) / nkji;
+        int k = (idx - m * nkji) / nji;
+        int j = (idx - m * nkji - k * nji) / nx1;
+        int i = (idx - m * nkji - k * nji - j * nx1) + is;
+        k += ks;
+        j += js;
+        Real vol = size.d_view(m).dx1*size.d_view(m).dx2*size.d_view(m).dx3;
+        const Real omw = 1.0 - aux_(m, rhine::A_TRANS, k, j, i);
+        const Real dm = vol*u0_(m, IDN, k, j, i)*aux_(m, rhine::A_MEX, k, j, i);
+        mb_mex   += dm;
+        mb_mw    += vol*u0_(m, IDN, k, j, i)*omw;
+        mb_mexw  += dm*omw;
+        const Real volq = (excise_ && inhor_(m, k, j, i)) ? 0.0 : vol;
+        mb_qsw   += volq*aux_(m, rhine::A_QSW, k, j, i);
+        mb_jexit += volq*aux_(m, rhine::A_JEXIT, k, j, i);
+      },
+      mex, mw, mexw, qsw, jexit);
   }
 
   // Currently AthenaK only supports MPI_SUM operations between ranks, but we
@@ -1162,6 +1197,11 @@ void EllipticaSystemHistory(HistoryData *pdata, Mesh *pm) {
     pdata->hdata[n++] = qreent;
     pdata->hdata[n++] = qnse;
     pdata->hdata[n++] = m_nonnse;
+    pdata->hdata[n++] = mex;
+    pdata->hdata[n++] = mw;
+    pdata->hdata[n++] = mexw;
+    pdata->hdata[n++] = qsw;
+    pdata->hdata[n++] = jexit;
   }
 }
 

@@ -118,24 +118,20 @@ TaskStatus RadiationM1::TimeUpdate_(Driver *d, int stage) {
   auto &HybridsjFunc_ = pmy_pack->pradm1->HybridsjFunc;
 
   Real mb{};
-  // Charged-current mirror (see below): number of MHD scalars, and the mass
-  // excess the n <-> p transfer moves per unit Ye. Zero unless the EOS carries
-  // the composition's mass excess in an advected scalar.
+  // Charged-current mirror (see below): number of MHD scalars.
   int nscal_ = 0;
-  Real dEB_dYe = 0.0;
   if (ismhd || ishydro) {
     Primitive::EOS<EOSPolicy, ErrorPolicy> &eos =
         static_cast<dyngr::DynGRMHDPS<EOSPolicy, ErrorPolicy> *>(
             pmy_pack->pdyngr)
             ->eos.ps.GetEOSMutable();
     mb = eos.GetBaryonMass();
-    dEB_dYe = eos.GetMassExcessPerYe();
   }
   if (ismhd) {
     nscal_ = pmy_pack->pmhd->nscalars;
   }
   // Compile-time: only an EOS with an out-of-NSE half advects the composition,
-  // and only there do SCXN/SCXP/SCEB mean what the mirror assumes.
+  // and only there do SCXN/SCXP mean what the mirror assumes.
   constexpr bool mirror_composition =
       std::is_base_of_v<SupportsTransition, EOSPolicy>;
   const bool do_mirror = mirror_composition && (nscal_ >= SCNVAR) &&
@@ -708,17 +704,11 @@ TaskStatus RadiationM1::TimeUpdate_(Driver *d, int stage) {
         // Captures convert free neutrons <-> protons, so the mass fractions
         // must follow Ye where matter is out of NSE; in NSE the RHINE resync
         // overwrites them, so no gating on the transition weight is needed.
-        //
-        // E_B is the composition's mass excess per baryon in units of mb
-        // (mbar = mb*(1 + E_B)). Out of NSE nothing else in the energy depends
-        // on it, so without this term the c2p turns the reaction's Q-value
-        // straight into temperature. An electron capture (dYe < 0) raises
-        // E_B and cools.
+        // The EOS derives E_B from the composition, so the c2p books the Q-value.
         if (do_mirror && params_.backreact && stage == 2 && ismhd_ &&
             nspecies_ > 1 && dDYe_tot != 0.0) {
           umhd0_(m, IYF + SCXN, k, j, i) -= dDYe_tot;
           umhd0_(m, IYF + SCXP, k, j, i) += dDYe_tot;
-          umhd0_(m, IYF + SCEB, k, j, i) += dEB_dYe * dDYe_tot;
 
           // The transfer itself conserves sum(X) exactly, but it can drive Xn
           // or Xp negative in matter that has almost none of one of them --

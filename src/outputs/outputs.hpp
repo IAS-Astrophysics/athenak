@@ -150,6 +150,8 @@ void ComputeMhdKJxB(DvceArray5D<Real>& dv, int base_slot, Mesh* pm);
 void ComputeMhdCurvPerp(DvceArray5D<Real>& dv, int base_slot, Mesh* pm);
 void ComputeMhdJcon(DvceArray5D<Real>& dv, int base_slot, Mesh* pm);
 void SelectMhdJcon(Mesh* pm);   // on_select hook for mhd_jcon
+void ComputeMhdFloorDiag(DvceArray5D<Real>& dv, int base_slot, Mesh* pm);
+void SelectMhdFloorDiag(Mesh* pm);  // on_select hook for mhd_floor_diag
 void ComputeMhdSgs(DvceArray5D<Real>& dv, int base_slot, Mesh* pm);
 void ComputeMhdDynamoKs(DvceArray5D<Real>& dv, int base_slot, Mesh* pm);
 void ComputeRadCoord(DvceArray5D<Real>& dv, int base_slot, Mesh* pm);

@@ -7,9 +7,10 @@
 //  \brief Unit test for EOSTransition (CompOSE + Helmholtz blend).
 //
 //  Sweeps (n, T, Ye) across the joint table range -- Helmholtz low-density edge,
-//  the freeze-out strip, and the CompOSE interior -- and checks that P, e, cs are
-//  finite and that the temperature is recovered from the energy. Requires both a
-//  CompOSE .athtab (with composition channels) and a Helmholtz .athtab.
+//  the freeze-out strip, and the CompOSE interior -- for free nucleons and for
+//  A = 100, Z/A = 0.4 nuclei, and checks that P, e, cs are finite and that the
+//  temperature is recovered from the energy. Requires both a CompOSE .athtab (with
+//  composition channels) and a Helmholtz .athtab.
 
 #include <iostream>
 #include <limits>
@@ -111,8 +112,10 @@ void PerformTransitionTests(Mesh *pmesh, ParameterInput *pin) {
   bool global_success = true;
 
   Kokkos::parallel_reduce("eos_transition_test",
-  Kokkos::RangePolicy<>(DevExeSpace(), 0, nkji),
-  KOKKOS_LAMBDA(const int &idx, bool &success) {
+  Kokkos::RangePolicy<>(DevExeSpace(), 0, 2*nkji),
+  KOKKOS_LAMBDA(const int &idx_c, bool &success) {
+    const int ic = idx_c/nkji;
+    const int idx = idx_c - ic*nkji;
     int in = idx/nji;
     int iY = (idx - in*nji)/ni;
     const int iT = (idx - in*nji - iY*ni);
@@ -121,15 +124,22 @@ void PerformTransitionTests(Mesh *pmesh, ParameterInput *pin) {
     Real T  = logs.exp2_(lTmin + iT*dlT);
     Real Ye = Ymin + iY*dY;
 
-    // Free-nucleon composition consistent with Ye (sanitized internally).
+    // Free nucleons (ic = 0), or Z/A = 0.4 nuclei with the rest of the charge in free
+    // nucleons (ic = 1).
     Real Y[MAX_SPECIES] = {0.0};
     Y[SCYE] = Ye;
-    Y[SCXN] = 1.0 - Ye;
-    Y[SCXP] = Ye;
+    if (ic == 0) {
+      Y[SCXN] = 1.0 - Ye;
+      Y[SCXP] = Ye;
+      Y[SCXH] = 0.0;
+      Y[SCYH] = 0.0;
+    } else {
+      Y[SCXH] = (Ye < 0.4) ? Ye/0.4 : (1.0 - Ye)/0.6;
+      Y[SCXN] = (Ye < 0.4) ? 1.0 - Y[SCXH] : 0.0;
+      Y[SCXP] = (Ye < 0.4) ? 0.0 : 1.0 - Y[SCXH];
+      Y[SCYH] = Y[SCXH]/100.0;
+    }
     Y[SCXA] = 0.0;
-    Y[SCXH] = 0.0;
-    Y[SCAH] = 1.0;
-    Y[SCEB] = 0.0;
 
     Real P  = eos.GetPressure(n, T, Y);
     Real e  = eos.GetEnergy(n, T, Y);
@@ -137,8 +147,8 @@ void PerformTransitionTests(Mesh *pmesh, ParameterInput *pin) {
 
     if (!Kokkos::isfinite(P) || !Kokkos::isfinite(e) || !Kokkos::isfinite(cs) ||
         P <= 0.0 || e <= 0.0 || cs < 0.0 || cs > 1.0) {
-      Kokkos::printf("Non-physical thermodynamics at n=%.6e T=%.6e Ye=%.6e: "
-                     "P=%.6e e=%.6e cs=%.6e\n", n, T, Ye, P, e, cs);
+      Kokkos::printf("Non-physical thermodynamics at n=%.6e T=%.6e Ye=%.6e comp=%d: "
+                     "P=%.6e e=%.6e cs=%.6e\n", n, T, Ye, ic, P, e, cs);
       success = false;
       return;
     }
@@ -146,8 +156,8 @@ void PerformTransitionTests(Mesh *pmesh, ParameterInput *pin) {
     Real T_test = eos.GetTemperatureFromE(n, e, Y);
     Real error = T_test/T - 1.0;
     if (Kokkos::fabs(error) > tol) {
-      Kokkos::printf("Temperature poorly recovered at n=%.6e T=%.6e Ye=%.6e: "
-                     "T_test=%.6e error=%.6e\n", n, T, Ye, T_test, error);
+      Kokkos::printf("Temperature poorly recovered at n=%.6e T=%.6e Ye=%.6e comp=%d: "
+                     "T_test=%.6e error=%.6e\n", n, T, Ye, ic, T_test, error);
       success = false;
     }
   }, Kokkos::LAnd<bool>(global_success));

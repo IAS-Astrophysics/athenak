@@ -99,7 +99,7 @@ void ShareMassFractionWeight(Real *wthe, const int imf, const int nmf) {
 //!        fluxes agree to roundoff of the mass flux.
 //!
 //! Blending two equal fluxes changes nothing, so such a weight carries no constraint.
-//! It can still come out as zero for a species sitting at its bound (X = 0, Ah = 1)
+//! It can still come out as zero for a species sitting at its bound (X = 0, Y_h = 0)
 //! and undershooting it by roundoff, and the shared mass-fraction weight would then
 //! take the whole block to first order.
 
@@ -184,6 +184,7 @@ void DynGRMHDPS<EOSPolicy, ErrorPolicy>::FOFC(Driver *pdriver, int stage) {
     auto fofc_scal_ = pmy_pack->pmhd->fofc_scal;
 
     bool &max_ = enforce_maximum;
+    bool &max_scal_ = enforce_maximum_scalar;
     Real Rmax = std::numeric_limits<Real>::max();
     Real &dmp_M_ = dmp_M;
 
@@ -233,7 +234,7 @@ void DynGRMHDPS<EOSPolicy, ErrorPolicy>::FOFC(Driver *pdriver, int stage) {
           }
         }
         // Enforce maximum principle for scalar
-        if (nscal_ > 0) {
+        if (nscal_ > 0 && max_scal_) {
           for (int n = 0; n < nscal_; ++n) {
             Real varmax = eos_min_Y(n);
             Real varmin = eos_max_Y(n);
@@ -258,8 +259,10 @@ void DynGRMHDPS<EOSPolicy, ErrorPolicy>::FOFC(Driver *pdriver, int stage) {
           if ( utest_(m,IDN,k,j,i) > 0 ) {
             Real min_Y_ = eos_min_Y(n);
             Real max_Y_ = eos_max_Y(n);
-            if ( utest_(m,IDN,k,j,i) * min_Y_ > utest_(m,nmhd_+n,k,j,i) ||
-                 utest_(m,IDN,k,j,i) * max_Y_ < utest_(m,nmhd_+n,k,j,i) ) {
+            // roundoff undershoots of a species at its bound do not flag
+            const Real tol = 1.0e-14*utest_(m,IDN,k,j,i);
+            if ( utest_(m,IDN,k,j,i) * min_Y_ - tol > utest_(m,nmhd_+n,k,j,i) ||
+                 utest_(m,IDN,k,j,i) * max_Y_ + tol < utest_(m,nmhd_+n,k,j,i) ) {
               fofc_scal_(m,n,k,j,i) = true;
             }
           } else {
@@ -288,6 +291,30 @@ void DynGRMHDPS<EOSPolicy, ErrorPolicy>::FOFC(Driver *pdriver, int stage) {
         bcctest_(m,IBY,k,j,i) -= dtodx3*(e1x3_(m,k+1,j,i) - e1x3_(m,k,j,i));
       }
     });
+
+    // Count the DMP and scalar flags in active cells (the C2P test below skips DMP cells)
+    {
+      auto fd_ = pmy_pack->pmhd->floor_diag;
+      const bool diag_ = fd_.size() > 0;
+      const int ni = ie - is + 1, nji = (je - js + 1)*ni, nkji = (ke - ks + 1)*nji;
+      int ndmp = 0, nscalf = 0;
+      Kokkos::parallel_reduce("FOFC-count",
+          Kokkos::RangePolicy<>(DevExeSpace(), 0, nmb*nkji),
+      KOKKOS_LAMBDA(const int idx, int &sdmp, int &sscal) {
+        const int m = idx/nkji;
+        const int k = (idx%nkji)/nji + ks, j = (idx%nji)/ni + js, i = idx%ni + is;
+        bool scal = false;
+        for (int n = 0; n < nscal_; ++n) { scal = scal || fofc_scal_(m,n,k,j,i); }
+        sdmp += fofc_(m,k,j,i);
+        sscal += scal;
+        if (diag_) {
+          fd_(m,mhd::MHD::FD_DMP,k,j,i) += fofc_(m,k,j,i);
+          fd_(m,mhd::MHD::FD_SCAL,k,j,i) += scal;
+        }
+      }, Kokkos::Sum<int>(ndmp), Kokkos::Sum<int>(nscalf));
+      pmy_pack->pmesh->ecounter.nfofc_dmp += ndmp;
+      pmy_pack->pmesh->ecounter.nfofc_scal += nscalf;
+    }
 
     // Test whether conversion to primitives requires floors
     // Note b0 and w0 passed to function, but not used/changed.

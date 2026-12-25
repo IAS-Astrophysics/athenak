@@ -127,7 +127,15 @@ class PrimitiveSolverHydro {
     if constexpr (
          std::is_same_v<Primitive::EOSTransition<Primitive::NormalLogs>, EOSPolicy> ||
          std::is_same_v<Primitive::EOSTransition<Primitive::NQTLogs>, EOSPolicy>) {
-      ps.GetEOSMutable().SetNSpecies(pin->GetOrAddInteger(block, "nscalars", 7));
+      const int nscal = pin->GetOrAddInteger(block, "nscalars", SCNVAR);
+      if (nscal > SCNVAR) {
+        std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
+                  << std::endl << "The transition EOS takes at most " << SCNVAR
+                  << " scalars (Ye, Xn, Xp, Xa, Xh, Yh), got nscalars = " << nscal
+                  << ". E_B is no longer a scalar." << std::endl;
+        std::exit(EXIT_FAILURE);
+      }
+      ps.GetEOSMutable().SetNSpecies(nscal);
       std::string units = pin->GetOrAddString(block, "units", "geometric_solar");
       if (!units.compare("geometric_solar")) {
         ps.GetEOSMutable().SetCodeUnitSystem(Primitive::MakeGeometricSolar());
@@ -158,9 +166,30 @@ class PrimitiveSolverHydro {
             pin->GetOrAddReal(block, "helm_T_ramp_dec", 0.5));
       }
 
-      // Ion Coulomb (OCP) correction of the Helmholtz branch.
+      // Ion Coulomb correction of the Helmholtz branch: OCP fit (thermal) or the static
+      // Wigner-Seitz lattice term.
       ps.GetEOSMutable().SetHelmholtzCoulomb(
-          pin->GetOrAddBoolean(block, "helm_coulomb", true));
+          pin->GetOrAddBoolean(block, "helm_coulomb", true),
+          pin->GetOrAddBoolean(block, "eir_coulomb_thermal", false));
+      // Heavy-nucleus excitation energy of the Helmholtz branch.
+      ps.GetEOSMutable().SetHelmholtzExcitation(
+          pin->GetOrAddBoolean(block, "eir_excitation", true),
+          pin->GetOrAddReal(block, "eir_exc_k_a", 5.7),
+          pin->GetOrAddReal(block, "eir_exc_d", 11.9));
+      // Nucleon mean field C (n_n^2 + n_p^2)/2 + C_np n_n n_p of the Helmholtz branch
+      // [MeV fm^3].
+      ps.GetEOSMutable().SetHelmholtzNucleonC(
+          pin->GetOrAddReal(block, "eir_nucleon_C", 0.0),
+          pin->GetOrAddReal(block, "eir_nucleon_C_np", 0.0));
+      // Heavy-nucleus liquid-drop coefficients of the mass excess m(X) [MeV].
+      Primitive::NuclearMass nm;
+      nm.vol  = pin->GetOrAddReal(block, "nuclear_mass_vol", nm.vol);
+      nm.surf = pin->GetOrAddReal(block, "nuclear_mass_surf", nm.surf);
+      nm.coul = pin->GetOrAddReal(block, "nuclear_mass_coul", nm.coul);
+      nm.sym  = pin->GetOrAddReal(block, "nuclear_mass_sym", nm.sym);
+      nm.ssym = pin->GetOrAddReal(block, "nuclear_mass_ssym", nm.ssym);
+      nm.cdif = pin->GetOrAddReal(block, "nuclear_mass_cdif", nm.cdif);
+      ps.GetEOSMutable().SetNuclearMass(nm);
 
       // Optional explicit transition strip (else defaults are used).
       if (pin->DoesParameterExist(block, "transition_n_start")) {
@@ -174,6 +203,10 @@ class PrimitiveSolverHydro {
       // Read the CompOSE (NSE) and Helmholtz (out-of-NSE) tables.
       std::string fname = pin->GetString(block, "table");
       std::string helm_fname = pin->GetString(block, "helm_table");
+      // helm_interp = bilinear (per channel, helm_table is an .athtab file) or
+      // biquintic (Timmes' Hermite scheme, helm_table is helm_table.dat)
+      ps.GetEOSMutable().SetHelmholtzInterpolation(
+          pin->GetOrAddString(block, "helm_interp", "bilinear"));
       // Reference baryon mass; the default is the Fe-56 mass per baryon, so that
       // E_B = 0 is the most bound state (GR-Athena++ hydro/bmass).
       Real bmass = pin->GetOrAddReal(block, "bmass", 930.4117);
@@ -184,11 +217,15 @@ class PrimitiveSolverHydro {
       // Keep the value in use in the parameters for restarts.
       pin->GetOrAddReal(block, "helm_n_max", ps.GetEOS().GetHelmholtzNMax());
 
-      // Hand the table validity edges to the transition-aware error policy.
+      // Hand the table validity edges to the transition-aware error policy (T in
+      // code units).
       if constexpr (std::is_same_v<Primitive::ResetFloorTransition, ErrorPolicy>) {
         Real ld_n, hd_n, ld_t, hd_t;
         ps.GetEOS().GetTableBoundaries(ld_n, hd_n, ld_t, hd_t);
-        ps.GetEOSMutable().SetTableBoundaries(ld_n, hd_n, ld_t, hd_t);
+        auto &eos = ps.GetEOSMutable();
+        const Real t_conv =
+            eos.GetEOSUnitSystem().TemperatureConversion(eos.GetCodeUnitSystem());
+        eos.SetTableBoundaries(ld_n, hd_n, ld_t*t_conv, hd_t*t_conv);
       }
     }
   }
@@ -198,6 +235,7 @@ class PrimitiveSolverHydro {
   MeshBlockPack* pmy_pack;
   unsigned int nerrs;
   unsigned int errcap;
+  Real tclamp_e_dmax, tclamp_e_dmax2;  // density bounds of eos_tclamp_e_lo, _lo2
   Kokkos::View<int, DevMemSpace> nprinted;
 
   PrimitiveSolverHydro(std::string block, MeshBlockPack *pp, ParameterInput *pin) :
@@ -211,6 +249,9 @@ class PrimitiveSolverHydro {
     ps.tol = pin->GetOrAddReal(block, "c2p_tol", 1e-15);
     ps.GetRootSolverMutable().iterations = pin->GetOrAddInteger(block, "c2p_iter", 50);
     errcap = pin->GetOrAddInteger(block, "c2perrs", 1000);
+    // defaults 1e12 and 1e10 g/cm^3 in geometric solar units
+    tclamp_e_dmax = pin->GetOrAddReal(block, "tclamp_e_dmax", 1.619e-6);
+    tclamp_e_dmax2 = pin->GetOrAddReal(block, "tclamp_e_dmax2", 1.619e-8);
 
     // Calculate maximum allowed velocity
     Real Wmax = pin->GetOrAddReal(block, "gamma_max", 50.0);
@@ -234,11 +275,6 @@ class PrimitiveSolverHydro {
           def = 1.0 - Y_atm[SCYE];
         } else if (n == SCXP) {
           def = Y_atm[SCYE];
-        } else if (n == SCAH) {
-          def = 1.0;
-        } else if (n == SCEB) {
-          Real hi;
-          ps.GetEOS().BindingScalarBounds(Y_atm, def, hi);
         }
       }
       ps.GetEOSMutable().SetSpeciesAtmosphere(pin->GetOrAddReal(
@@ -247,13 +283,12 @@ class PrimitiveSolverHydro {
     }
     if constexpr (is_transition) {
       if (nspec >= SCNVAR) {
-        Real eb_lo, eb_hi;
-        ps.GetEOS().BindingScalarBounds(Y_atm, eb_lo, eb_hi);
         const Real tol  = 1e-5;
         const Real sumX = Y_atm[SCXN] + Y_atm[SCXP] + Y_atm[SCXA] + Y_atm[SCXH];
         const Real q_h  = Y_atm[SCYE] - Y_atm[SCXP] - 0.5*Y_atm[SCXA];
-        if (fabs(sumX - 1.0) > tol || q_h < -tol || q_h > 0.5*Y_atm[SCXH] + tol ||
-            Y_atm[SCEB] < eb_lo - tol || Y_atm[SCEB] > eb_hi + tol) {
+        const bool bad_yh = Y_atm[SCYH] > Y_atm[SCXH] + tol ||
+                            Y_atm[SCYH] < Y_atm[SCXH]/300.0 - tol;
+        if (fabs(sumX - 1.0) > tol || q_h < -tol || q_h > 0.5*Y_atm[SCXH] + tol || bad_yh) {
           std::cout.precision(10);
           std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
                     << std::endl << "Inconsistent atmosphere composition (" << block
@@ -261,8 +296,9 @@ class PrimitiveSolverHydro {
                     << "  Xn + Xp + Xa + Xh = " << sumX << " (must be 1)" << std::endl
                     << "  charge of heavy nuclei Ye - Xp - Xa/2 = " << q_h
                     << " (must be in [0, Xh/2] = [0, " << 0.5*Y_atm[SCXH] << "])"
-                    << std::endl << "  binding scalar s" << SCEB << " = " << Y_atm[SCEB]
-                    << " (must be in [" << eb_lo << ", " << eb_hi << "])" << std::endl;
+                    << std::endl << "  heavy nuclei per baryon Y_h = s" << SCYH << " = "
+                    << Y_atm[SCYH] << " (must be in [Xh/300, Xh] = [" << Y_atm[SCXH]/300.0
+                    << ", " << Y_atm[SCXH] << "])" << std::endl;
           std::exit(EXIT_FAILURE);
         }
       }
@@ -422,11 +458,14 @@ class PrimitiveSolverHydro {
                   DvceArray5D<Real> &bcc0, DvceArray5D<Real> &prim,
                   DvceArray5D<Real> &temperature,
                   const int il, const int iu, const int jl, const int ju,
-                  const int kl, const int ku, bool floors_only=false) {
+                  const int kl, const int ku, bool floors_only=false,
+                  Real tclamp_weight=1.0) {
     int &nhyd = pmy_pack->pmhd->nmhd;
     int &nscal = pmy_pack->pmhd->nscalars;
     int &nmb = pmy_pack->nmb_thispack;
     auto &fofc_ = pmy_pack->pmhd->fofc;
+    auto fd_ = pmy_pack->pmhd->floor_diag;
+    const bool diag_ = fd_.size() > 0;
 
     // Some problem-specific parameters
     auto &excise = pmy_pack->pcoord->coord_data.bh_excise;
@@ -442,11 +481,11 @@ class PrimitiveSolverHydro {
 
     auto &indcs = pmy_pack->pmesh->mb_indcs;
     int &is = indcs.is;
-    //int &ie = indcs.ie;
+    int &ie = indcs.ie;
     int &js = indcs.js;
-    //int &je = indcs.je;
+    int &je = indcs.je;
     int &ks = indcs.ks;
-    //int &ke = indcs.ke;
+    int &ke = indcs.ke;
     auto &size = pmy_pack->pmb->mb_size;
 
     const int ni = (iu - il + 1);
@@ -472,9 +511,14 @@ class PrimitiveSolverHydro {
 
     // FIXME(JMF): We can short-circuit the primitive solve if FOFC is already enabled
     // due to a maximum principle violation.
-    int count_errs=0;
+    int count_errs=0, count_tclamp=0;
+    Real e_tclamp=0.0, e_tclamp_tab=0.0, e_tclamp_lo=0.0, e_tclamp_lo2=0.0;
+    const Real d_lo = tclamp_e_dmax, d_lo2 = tclamp_e_dmax2;
+    auto &in_horizon_ = pmy_pack->pcoord->in_horizon;
+    const Real t_atm = ps.GetEOS().GetTemperatureFloor();
     Kokkos::parallel_reduce("pshyd_c2p",Kokkos::RangePolicy<>(DevExeSpace(), 0, nmkji),
-    KOKKOS_LAMBDA(const int &idx, int &sumerrs) {
+    KOKKOS_LAMBDA(const int &idx, int &sumerrs, int &sumtclamp, Real &sumetclamp,
+                  Real &sumetab, Real &sumelo, Real &sumelo2) {
       int m = (idx)/nkji;
       int k = (idx - m*nkji)/nji;
       int j = (idx - m*nkji - k*nji)/ni;
@@ -559,6 +603,7 @@ class PrimitiveSolverHydro {
             result.cons_floor = false;
             result.prim_floor = false;
             result.cons_adjusted = true;
+            result.temp_floor = false;
             ps_.PrimToCon(prim_pt, cons_pt, b3u, g3d);
           } else {
             result = ps_.ConToPrim(prim_pt, cons_pt, b3u, g3d, g3u);
@@ -570,6 +615,10 @@ class PrimitiveSolverHydro {
 
       if (result.error != Primitive::Error::SUCCESS && floors_only) {
         fofc_(m,k,j,i) = true;
+        if (i >= is && i <= ie && j >= js && j <= je && k >= ks && k <= ke) {
+          sumerrs++;
+          if (diag_) fd_(m,mhd::MHD::FD_C2P,k,j,i) += 1.0;
+        }
       } else if (!floors_only) {
         if (result.error != Primitive::Error::SUCCESS && (nerrs_ + sumerrs < errcap_)) {
           sumerrs++;
@@ -588,7 +637,7 @@ class PrimitiveSolverHydro {
           Real &x3max = size.d_view(m).x3max;
           Real x3v = CellCenterX(k-ks, indcs.nx3, x3min, x3max);
 
-          // mass fractions of all scalars (the transition EOS also needs Xn..E_B to
+          // mass fractions of all scalars (the transition EOS also needs Xn..Yh to
           // replay the state; unused slots print as 0)
           Real Yp[MAX_SPECIES];
           for (int n = 0; n < MAX_SPECIES; n++) {
@@ -606,7 +655,7 @@ class PrimitiveSolverHydro {
                  "    Sz  = %.17g\n"
                  "    tau = %.17g\n"
                  "    Dye = %.17g\n"
-                 "    Y   = {%.17g, %.17g, %.17g, %.17g, %.17g, %.17g, %.17g}\n"
+                 "    Y   = {%.17g, %.17g, %.17g, %.17g, %.17g, %.17g}\n"
                  "    Bx  = %.17g\n"
                  "    By  = %.17g\n"
                  "    Bz  = %.17g\n"
@@ -622,7 +671,7 @@ class PrimitiveSolverHydro {
                  x1v, x2v, x3v,
                  cons_pt_old[CDN], cons_pt_old[CSX], cons_pt_old[CSY], cons_pt_old[CSZ],
                  cons_pt_old[CTA], cons_pt_old[CYD],
-                 Yp[0], Yp[1], Yp[2], Yp[3], Yp[4], Yp[5], Yp[6],
+                 Yp[0], Yp[1], Yp[2], Yp[3], Yp[4], Yp[5],
                  b3u[IBX], b3u[IBY], b3u[IBZ], detg,
                  g3d[S11], g3d[S12], g3d[S13], g3d[S22], g3d[S23], g3d[S33],
                  adm.alpha(m, k, j, i),
@@ -652,6 +701,23 @@ class PrimitiveSolverHydro {
         }
 
         temperature(m,0,k,j,i) = prim_pt[PTM];
+
+        // Temperature floors in active cells and the energy they inject; the count
+        // skips roundoff-level resets (|dtau| <= 1e-12 D).
+        if (result.temp_floor && !result.cons_floor && i >= is && i <= ie &&
+            j >= js && j <= je && k >= ks && k <= ke) {
+          const Real dtau = cons_pt[CTA] - cons_pt_old[CTA];
+          const Real de = tclamp_weight*dtau*sdetg;
+          sumtclamp += (fabs(dtau) > 1.0e-12*cons_pt_old[CDN]);
+          const Real dev = de*size.d_view(m).dx1*size.d_view(m).dx2*size.d_view(m).dx3;
+          sumetclamp += dev;
+          if (prim_pt[PTM] > 1.5*t_atm) { sumetab += dev; }
+          if (!(excise && in_horizon_(m,k,j,i))) {
+            if (prim_pt[PRH]*mb < d_lo) { sumelo += dev; }
+            if (prim_pt[PRH]*mb < d_lo2) { sumelo2 += dev; }
+          }
+          if (diag_) fd_(m,mhd::MHD::FD_TCLAMP,k,j,i) += de;
+        }
 
         // If the conservative variables were floored or adjusted for consistency,
         // we need to copy the conserved variables, too.
@@ -692,13 +758,21 @@ class PrimitiveSolverHydro {
           }
         }
       }
-    }, Kokkos::Sum<int>(count_errs));
+    }, Kokkos::Sum<int>(count_errs), Kokkos::Sum<int>(count_tclamp),
+       Kokkos::Sum<Real>(e_tclamp), Kokkos::Sum<Real>(e_tclamp_tab),
+       Kokkos::Sum<Real>(e_tclamp_lo), Kokkos::Sum<Real>(e_tclamp_lo2));
 
     if (floors_only) {
       ps.GetEOSMutable().SetPrimitiveFloorFailure(prim_failure);
       ps.GetEOSMutable().SetConservedFloorFailure(cons_failure);
+      pmy_pack->pmesh->ecounter.nfofc += count_errs;
     } else {
       nerrs += count_errs;
+      pmy_pack->pmesh->ecounter.neos_tclamp += count_tclamp;
+      pmy_pack->pmesh->ecounter.eos_tclamp_e += e_tclamp;
+      pmy_pack->pmesh->ecounter.eos_tclamp_e_tab += e_tclamp_tab;
+      pmy_pack->pmesh->ecounter.eos_tclamp_e_lo += e_tclamp_lo;
+      pmy_pack->pmesh->ecounter.eos_tclamp_e_lo2 += e_tclamp_lo2;
     }
     if (count_errs > 0) {
       Kokkos::deep_copy(nprinted, 0);

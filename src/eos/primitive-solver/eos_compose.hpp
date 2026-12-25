@@ -25,6 +25,7 @@
 #include "../../athena.hpp"
 #include "../../bns_nurates_fdi_ns.hpp"
 #include "ps_types.hpp"
+#include "nuclear_mass.hpp"
 #include "eos_policy_interface.hpp"
 #include "unit_system.hpp"
 #include "logs.hpp"
@@ -56,7 +57,7 @@ class EOSCompOSE : public EOSPolicyInterface, public LogPolicy, public SupportsE
     ECYP    = 8,   //! Y[p], proton fraction
     ECXA    = 9,   //! X[He4] (+ optional light nuclei)
     ECXH    = 10,  //! X_h = A_N * Y[N], heavy-nucleus mass fraction
-    ECAN    = 11,  //! A[N]
+    ECYH    = 11,  //! Y_h = X_h/A[N], heavy nuclei per baryon
     ECZN    = 12,  //! Z[N]
     ECDU    = 13,  //! effective nucleon potential difference dU [MeV]
     ECNVARS = 14
@@ -169,8 +170,12 @@ class EOSCompOSE : public EOSPolicyInterface, public LogPolicy, public SupportsE
   KOKKOS_INLINE_FUNCTION Real FrXh(Real n, Real T, Real *Y) const {
     return eval_at_nty(ECXH, n, T, Y[0]);
   }
+  KOKKOS_INLINE_FUNCTION Real FrYh(Real n, Real T, Real *Y) const {
+    return eval_at_nty(ECYH, n, T, Y[0]);
+  }
+  //! X_h/Y_h of the interpolated channels: a Y-weighted mean of the node A[N]
   KOKKOS_INLINE_FUNCTION Real AN(Real n, Real T, Real *Y) const {
-    return eval_at_nty(ECAN, n, T, Y[0]);
+    return heavy_a(FrXh(n, T, Y), FrYh(n, T, Y));
   }
   KOKKOS_INLINE_FUNCTION Real ZN(Real n, Real T, Real *Y) const {
     return eval_at_nty(ECZN, n, T, Y[0]);
@@ -268,6 +273,8 @@ class EOSCompOSE : public EOSPolicyInterface, public LogPolicy, public SupportsE
     assert (m_initialized);
     return eval_at_nty(ECDU, n, T, Y[0]);
   }
+
+  KOKKOS_INLINE_FUNCTION bool HasDU() const { return m_has_dU; }
 
   /// Calculate the proton fraction
   KOKKOS_INLINE_FUNCTION Real ProtonFraction(Real n, Real T, Real *Y) const {

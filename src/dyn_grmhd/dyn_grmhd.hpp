@@ -107,6 +107,7 @@ class DynGRMHD {
   virtual TaskStatus NSEResync(Driver* pdrive, int stage) = 0;
   virtual void ConToPrimBC(int is, int ie, int js, int je, int ks, int ke) = 0;
   virtual void PrimToConInit(int is, int ie, int js, int je, int ks, int ke) = 0;
+  virtual void SetPressureFromTemperature(Real T) = 0;
   virtual void ConvertInternalEnergyToPressure(int is, int ie,
                                                int js, int je, int ks, int ke) = 0;
 
@@ -131,6 +132,7 @@ class DynGRMHD {
   // convert between code units and EOS (nuclear) units.
   virtual Primitive::UnitSystem GetCodeUnitSystem() = 0;
   virtual Primitive::UnitSystem GetEOSUnitSystem() = 0;
+  virtual Real GetBaryonMass() = 0;
 
   // DynGRMHD policies
   DynGRMHD_RSolver rsolver_method;
@@ -165,6 +167,7 @@ class DynGRMHD {
   MeshBlockPack *pmy_pack;  // ptr to MeshBlockPack containing this Hydro
   int scratch_level;        // GPU scratch level for flux and source calculations
   bool enforce_maximum;     // enforce local maximum principle during FOFC
+  bool enforce_maximum_scalar;  // include the scalars in that test
   Real dmp_M;               // threshold multiplier for discrete maximum principle.
   bool fixed_evolution;     // Disable mhd evolution
   bool nse_resync_after_integrator = false;  // NSEResync runs after the integrator
@@ -215,9 +218,12 @@ class DynGRMHDPS : public DynGRMHD {
   virtual void QueueDynGRMHDTasks();
 
   virtual TaskStatus ConToPrim(Driver* pdrive, int stage);
+  // C2P outside the RK stages (after the operator-split update)
+  TaskStatus ConToPrimPostStep(Driver* pdrive, int stage) { return ConToPrim(pdrive, 0); }
   virtual TaskStatus NSEResync(Driver* pdrive, int stage);
   virtual void ConToPrimBC(int is, int ie, int js, int je, int ks, int ke);
   virtual void PrimToConInit(int is, int ie, int js, int je, int ks, int ke);
+  virtual void SetPressureFromTemperature(Real T);
   virtual void ConvertInternalEnergyToPressure(int is, int ie,
                                                int js, int je, int ks, int ke);
 
@@ -234,6 +240,8 @@ class DynGRMHDPS : public DynGRMHD {
   virtual Primitive::UnitSystem GetEOSUnitSystem() {
     return eos.ps.GetEOSMutable().GetEOSUnitSystem();
   }
+
+  virtual Real GetBaryonMass() { return eos.ps.GetEOS().GetBaryonMass(); }
 
   template<int NGHOST>
   void AddCoordTermsEOS(const DvceArray5D<Real> &w0, const DvceArray5D<Real> &bcc0,

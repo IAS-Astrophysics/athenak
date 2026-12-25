@@ -76,6 +76,7 @@ void EOSCompOSE<LogPolicy>::ReadTableFromFile(std::string fname) {
     // the table allows. This is because a lot of the interpolation operations need
     // n[i], n[i+1], yq[j], and yq[j+1], where i and j are the indices providing the
     // nearest table values at or below a specified i and yq.
+    Real grid_drift = 0.0;
     { // read nb
       Real * table_nb = table["nb"];
 
@@ -86,6 +87,10 @@ void EOSCompOSE<LogPolicy>::ReadTableFromFile(std::string fname) {
       m_id_log_nb = 1.0/(host_log_nb(1) - host_log_nb(0));
       min_n = table_nb[0];
       max_n = table_nb[m_nn-1];
+      for (size_t in=0; in<m_nn; ++in) {
+        grid_drift = Kokkos::fmax(grid_drift, Kokkos::fabs(
+            (host_log_nb(in) - host_log_nb(0))*m_id_log_nb - static_cast<Real>(in)));
+      }
     }
 
     { // read yq
@@ -108,6 +113,21 @@ void EOSCompOSE<LogPolicy>::ReadTableFromFile(std::string fname) {
       m_id_log_t = 1.0/(host_log_t(1) - host_log_t(0));
       min_T = table_t[0];
       max_T = table_t[m_nt-1];
+      for (size_t it=0; it<m_nt; ++it) {
+        grid_drift = Kokkos::fmax(grid_drift, Kokkos::fabs(
+            (host_log_t(it) - host_log_t(0))*m_id_log_t - static_cast<Real>(it)));
+      }
+    }
+
+    // The cell lookup assumes nb and T nodes uniform in this LogPolicy's log2_
+    if (grid_drift > 1e-3) {
+      std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__ << "\n"
+                << "EOSCompOSE: the nb/T grid of " << fname << " is not uniform in "
+                << (std::is_same_v<LogPolicy, NQTLogs> ? "NQT" : "true") << " log2 (off "
+                << "by " << grid_drift << " cells). use_NQT = true needs a table gridded "
+                << "uniformly in NQT log2 (*_NQT.athtab), use_NQT = false a standard one."
+                << std::endl;
+      std::exit(EXIT_FAILURE);
     }
 
     { // Read Q1 -> log(P)
@@ -265,11 +285,11 @@ void EOSCompOSE<LogPolicy>::ReadTableFromFile(std::string fname) {
     } else {
       std::cout << "CompOSE table " << fname << ": composition channels absent ("
                 << missing << "); NSE composition unavailable." << std::endl;
-      for (int v : {ECXA, ECXH, ECAN, ECZN}) {
+      for (int v : {ECXA, ECXH, ECYH, ECZN}) {
         for (size_t in=0; in<m_nn; ++in) {
           for (size_t iy=0; iy<m_ny; ++iy) {
             for (size_t it=0; it<m_nt; ++it) {
-              host_table(v,in,iy,it) = (v == ECAN) ? 1.0 : 0.0;
+              host_table(v,in,iy,it) = 0.0;
             }
           }
         }
@@ -326,13 +346,13 @@ void EOSCompOSE<LogPolicy>::ReadTableFromFile(std::string fname) {
       }
     }
 
-    if (m_has_composition) { // A[N] -> ECAN
+    if (m_has_composition) { // A[N] -> ECYH (A for now, Y_h below)
       Real * d = table["A[N]"];
       for (size_t in=0; in<m_nn; ++in) {
         for (size_t iy=0; iy<m_ny; ++iy) {
           for (size_t it=0; it<m_nt; ++it) {
             size_t iflat = it + m_nt*(iy + m_ny*in);
-            host_table(ECAN,in,iy,it) = fmax(1.0, d[iflat]);
+            host_table(ECYH,in,iy,it) = fmax(1.0, d[iflat]);
           }
         }
       }
@@ -375,13 +395,15 @@ void EOSCompOSE<LogPolicy>::ReadTableFromFile(std::string fname) {
       m_has_dU = false;
     }
 
-    if (m_has_composition) { // Y[N] with A[N] -> ECXH = A_N * Y_N
+    if (m_has_composition) { // Y[N] with A[N] -> ECXH = A_N * Y_N, ECYH = ECXH/A_N
       Real * d = table["Y[N]"];
       for (size_t in=0; in<m_nn; ++in) {
         for (size_t iy=0; iy<m_ny; ++iy) {
           for (size_t it=0; it<m_nt; ++it) {
             size_t iflat = it + m_nt*(iy + m_ny*in);
-            host_table(ECXH,in,iy,it) = clamp01(host_table(ECAN,in,iy,it)*d[iflat]);
+            const Real a = host_table(ECYH,in,iy,it);
+            host_table(ECXH,in,iy,it) = clamp01(a*d[iflat]);
+            host_table(ECYH,in,iy,it) = host_table(ECXH,in,iy,it)/a;
           }
         }
       }

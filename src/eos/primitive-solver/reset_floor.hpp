@@ -31,7 +31,8 @@ class ResetFloor : public ErrorPolicyInterface {
     adjust_conserved = true;
   }
 
-  /// Floor for primitive variables
+  /// Floor for primitive variables. The temperature floor matches T_atm within
+  /// roundoff, so a state the EOS inversion clamped to T_atm counts as floored.
   KOKKOS_INLINE_FUNCTION bool PrimitiveFloor(Real& n, Real v[3], Real& T, Real *Y,
                                              int n_species) const {
     if (n < n_atm*n_threshold) {
@@ -44,7 +45,7 @@ class ResetFloor : public ErrorPolicyInterface {
         Y[i] = Y_atm[i];
       }
       return true;
-    } else if (T < T_atm) {
+    } else if (T <= T_atm*(1.0 + 1.0e-12)) {
       T = T_atm;
       return true;
     }
