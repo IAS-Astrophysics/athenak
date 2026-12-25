@@ -184,6 +184,7 @@ void DynGRMHDPS<EOSPolicy, ErrorPolicy>::FOFC(Driver *pdriver, int stage) {
     auto fofc_scal_ = pmy_pack->pmhd->fofc_scal;
 
     bool &max_ = enforce_maximum;
+    bool &max_scal_ = enforce_maximum_scalar;
     Real Rmax = std::numeric_limits<Real>::max();
     Real &dmp_M_ = dmp_M;
 
@@ -233,7 +234,7 @@ void DynGRMHDPS<EOSPolicy, ErrorPolicy>::FOFC(Driver *pdriver, int stage) {
           }
         }
         // Enforce maximum principle for scalar
-        if (nscal_ > 0) {
+        if (nscal_ > 0 && max_scal_) {
           for (int n = 0; n < nscal_; ++n) {
             Real varmax = eos_min_Y(n);
             Real varmin = eos_max_Y(n);
