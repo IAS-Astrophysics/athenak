@@ -1,0 +1,243 @@
+-- SPDX-License-Identifier: BSD-3-Clause
+-- Specifications for `athenak_kernels` (Regime B bit-exact WENO-Z5, 2D MHD Constrained Transport,
+-- Ideal MHD Fast Magnetosonic Speed, plus exact ℚ physics/numerical models).
+
+pub from Rattle.dsp_core.specs.Lanes use clane_f64, lane_f64, zero64
+from RattleIeee.Arithmetic use add, div, mul, sqrt, sub
+from RattleIeee.Bits use of_bits
+pub from RattleIeee.Float use Float, binary64, canonicalize, with_sign
+from reals.Rational.Rat use ℚ, 𝟘, 𝟙, ◌*◌ as ◌*ℚ◌, ◌+◌ as ◌+ℚ◌, ◌-◌ as ◌-ℚ◌, ◌//◌, ◌/◌ as ◌/ℚ◌
+from std.Bool use false
+
+-- ============================================================================
+-- Exact IEEE-754 binary64 constants matching AthenaK upstream & oracle
+-- ============================================================================
+
+abbrev pub beta_c0_64 : Float
+beta_c0_64 = of_bits binary64 0x3ff1555555555555
+
+abbrev pub beta_c1_64 : Float
+beta_c1_64 = of_bits binary64 0x3fd0000000000000
+
+abbrev pub epsl_64 : Float
+epsl_64 = of_bits binary64 0x37364cfda3281e39
+
+abbrev pub neg_one_64 : Float
+neg_one_64 = of_bits binary64 0xbff0000000000000
+
+abbrev pub one_64 : Float
+one_64 = of_bits binary64 0x3ff0000000000000
+
+abbrev pub two_64 : Float
+two_64 = of_bits binary64 0x4000000000000000
+
+abbrev pub three_64 : Float
+three_64 = of_bits binary64 0x4008000000000000
+
+abbrev pub four_64 : Float
+four_64 = of_bits binary64 0x4010000000000000
+
+abbrev pub five_64 : Float
+five_64 = of_bits binary64 0x4014000000000000
+
+abbrev pub six_64 : Float
+six_64 = of_bits binary64 0x4018000000000000
+
+abbrev pub seven_64 : Float
+seven_64 = of_bits binary64 0x401c000000000000
+
+abbrev pub eleven_64 : Float
+eleven_64 = of_bits binary64 0x4026000000000000
+
+abbrev pub w0_64 : Float
+w0_64 = of_bits binary64 0x3fb999999999999a
+
+abbrev pub w1_64 : Float
+w1_64 = of_bits binary64 0x3fe3333333333333
+
+abbrev pub w2_64 : Float
+w2_64 = of_bits binary64 0x3fd3333333333333
+
+abbrev pub half_64 : Float
+half_64 = of_bits binary64 0x3fe0000000000000
+
+-- ============================================================================
+-- 1. WENO-Z5 Reconstruction (src/reconstruct/wenoz.hpp:28-83, Regime B 0 ULP)
+-- ============================================================================
+
+abbrev pub wenoz5_beta_end_spec : Float → Float → Float → Float
+wenoz5_beta_end_spec q_end q_mid q_c =
+    let da = sub binary64 (add binary64 q_end q_c) (mul binary64 two_64 q_mid) in
+    let db = sub binary64 (add binary64 q_end (mul binary64 three_64 q_c)) (mul binary64 four_64 q_mid) in
+    add binary64 (mul binary64 beta_c0_64 (mul binary64 da da)) (mul binary64 beta_c1_64 (mul binary64 db db))
+
+abbrev pub wenoz5_beta1_spec : Float → Float → Float → Float
+wenoz5_beta1_spec qm1 qc qp1 =
+    let da = sub binary64 (add binary64 qm1 qp1) (mul binary64 two_64 qc) in
+    let db = sub binary64 qm1 qp1 in
+    add binary64 (mul binary64 beta_c0_64 (mul binary64 da da)) (mul binary64 beta_c1_64 (mul binary64 db db))
+
+abbrev pub wenoz5_ind_spec : Float → Float → Float
+wenoz5_ind_spec tau5 beta =
+    let r = div binary64 tau5 (add binary64 beta epsl_64) in
+    mul binary64 r r
+
+abbrev pub wenoz5_poly0_spec : Float → Float → Float → Float
+wenoz5_poly0_spec qa qb qc =
+    add binary64 (sub binary64 (mul binary64 two_64 qa) (mul binary64 seven_64 qb)) (mul binary64 eleven_64 qc)
+
+abbrev pub wenoz5_recon_spec :
+    Float → Float → Float → Float → Float → Float → Float → Float → Float
+wenoz5_recon_spec qa qb qc qd qe ind_a a1 ind_c =
+    let f0 = wenoz5_poly0_spec qa qb qc in
+    let f1 = add binary64 (add binary64 (mul binary64 neg_one_64 qb) (mul binary64 five_64 qc)) (mul binary64 two_64 qd) in
+    let f2 = sub binary64 (add binary64 (mul binary64 two_64 qc) (mul binary64 five_64 qd)) qe in
+    let a0 = mul binary64 w0_64 (add binary64 one_64 ind_a) in
+    let a2 = mul binary64 w2_64 (add binary64 one_64 ind_c) in
+    let asum = mul binary64 six_64 (add binary64 (add binary64 a0 a1) a2) in
+    div binary64 (add binary64 (add binary64 (mul binary64 f0 a0) (mul binary64 f1 a1)) (mul binary64 f2 a2)) asum
+
+abbrev pub wenoz5_spec : Float → Float → Float → Float → Float → Float × Float
+wenoz5_spec qm2 qm1 qc qp1 qp2 =
+    let beta0 = wenoz5_beta_end_spec qm2 qm1 qc in
+    let beta1 = wenoz5_beta1_spec qm1 qc qp1 in
+    let beta2 = wenoz5_beta_end_spec qp2 qp1 qc in
+    let tau5 = with_sign false (sub binary64 beta0 beta2) in
+    let ind0 = wenoz5_ind_spec tau5 beta0 in
+    let ind1 = wenoz5_ind_spec tau5 beta1 in
+    let ind2 = wenoz5_ind_spec tau5 beta2 in
+    let a1 = mul binary64 w1_64 (add binary64 one_64 ind1) in
+    ( wenoz5_recon_spec qm2 qm1 qc qp1 qp2 ind0 a1 ind2
+    , wenoz5_recon_spec qp2 qp1 qc qm1 qm2 ind2 a1 ind0
+    )
+
+-- ============================================================================
+-- 2. 2D MHD Constrained Transport Update (src/mhd/mhd_ct.cpp:45-65, Regime B)
+-- ============================================================================
+
+abbrev pub mhd_ct_bx_spec : Float → Float → Float → Float → Float → Float → Float → Float → Float
+mhd_ct_bx_spec b0 b1 e_lo e_hi gam0 gam1 beta_dt dy =
+    sub binary64
+        (add binary64 (mul binary64 gam0 b0) (mul binary64 gam1 b1))
+        (div binary64 (mul binary64 beta_dt (sub binary64 e_hi e_lo)) dy)
+
+abbrev pub mhd_ct_by_spec : Float → Float → Float → Float → Float → Float → Float → Float → Float
+mhd_ct_by_spec b0 b1 e_lo e_hi gam0 gam1 beta_dt dx =
+    add binary64
+        (add binary64 (mul binary64 gam0 b0) (mul binary64 gam1 b1))
+        (div binary64 (mul binary64 beta_dt (sub binary64 e_hi e_lo)) dx)
+
+-- ============================================================================
+-- 3. Ideal MHD Fast Magnetosonic Speed (src/eos/eos.hpp:50-57, Regime B)
+-- ============================================================================
+
+abbrev pub mhd_fast_qsq_spec : Float → Float → Float → Float → Float → Float
+mhd_fast_qsq_spec p bx by bz gamma =
+    let asq = mul binary64 gamma p in
+    let ct2 = add binary64 (mul binary64 by by) (mul binary64 bz bz) in
+    add binary64 (add binary64 (mul binary64 bx bx) ct2) asq
+
+abbrev pub mhd_fast_speed_spec : Float → Float → Float → Float → Float → Float → Float
+mhd_fast_speed_spec d p bx by bz gamma =
+    let asq = mul binary64 gamma p in
+    let ct2 = add binary64 (mul binary64 by by) (mul binary64 bz bz) in
+    let b2 = add binary64 (mul binary64 bx bx) ct2 in
+    let qsq = add binary64 b2 asq in
+    let tmp = sub binary64 b2 asq in
+    let disc = add binary64 (mul binary64 tmp tmp) (mul binary64 (mul binary64 four_64 asq) ct2) in
+    sqrt binary64 (div binary64 (mul binary64 half_64 (add binary64 qsq (sqrt binary64 disc))) d)
+
+-- ============================================================================
+-- 4. Exact Rational (ℚ) Mathematical Models for Physics & Numerical Theorems
+-- ============================================================================
+
+abbrev pub two_q : ℚ
+two_q = 2 // 1
+
+abbrev pub three_q : ℚ
+three_q = 3 // 1
+
+abbrev pub four_q : ℚ
+four_q = 4 // 1
+
+abbrev pub five_q : ℚ
+five_q = 5 // 1
+
+abbrev pub six_q : ℚ
+six_q = 6 // 1
+
+abbrev pub seven_q : ℚ
+seven_q = 7 // 1
+
+abbrev pub eleven_q : ℚ
+eleven_q = 11 // 1
+
+abbrev pub beta_c0_q : ℚ
+beta_c0_q = 13 // 12
+
+abbrev pub beta_c1_q : ℚ
+beta_c1_q = 1 // 4
+
+abbrev pub w0_q : ℚ
+w0_q = 1 // 10
+
+abbrev pub w1_q : ℚ
+w1_q = 6 // 10
+
+abbrev pub w2_q : ℚ
+w2_q = 3 // 10
+
+abbrev pub wenoz5_beta0_q : ℚ → ℚ → ℚ → ℚ
+wenoz5_beta0_q qm2 qm1 qc =
+    let da = (qm2 +ℚ qc) -ℚ two_q *ℚ qm1 in
+    let db = (qm2 +ℚ three_q *ℚ qc) -ℚ four_q *ℚ qm1 in
+    beta_c0_q *ℚ (da *ℚ da) +ℚ beta_c1_q *ℚ (db *ℚ db)
+
+abbrev pub wenoz5_beta1_q : ℚ → ℚ → ℚ → ℚ
+wenoz5_beta1_q qm1 qc qp1 =
+    let da = (qm1 +ℚ qp1) -ℚ two_q *ℚ qc in
+    let db = qm1 -ℚ qp1 in
+    beta_c0_q *ℚ (da *ℚ da) +ℚ beta_c1_q *ℚ (db *ℚ db)
+
+abbrev pub wenoz5_beta2_q : ℚ → ℚ → ℚ → ℚ
+wenoz5_beta2_q qc qp1 qp2 =
+    let da = (qp2 +ℚ qc) -ℚ two_q *ℚ qp1 in
+    let db = (qp2 +ℚ three_q *ℚ qc) -ℚ four_q *ℚ qp1 in
+    beta_c0_q *ℚ (da *ℚ da) +ℚ beta_c1_q *ℚ (db *ℚ db)
+
+abbrev pub wenoz5_recon_q : ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ
+wenoz5_recon_q qa qb qc qd qe ind_a ind_b ind_c =
+    let f0 = (two_q *ℚ qa -ℚ seven_q *ℚ qb) +ℚ eleven_q *ℚ qc in
+    let f1 = ((𝟘 -ℚ qb) +ℚ five_q *ℚ qc) +ℚ two_q *ℚ qd in
+    let f2 = (two_q *ℚ qc +ℚ five_q *ℚ qd) -ℚ qe in
+    let a0 = w0_q *ℚ (𝟙 +ℚ ind_a) in
+    let a1 = w1_q *ℚ (𝟙 +ℚ ind_b) in
+    let a2 = w2_q *ℚ (𝟙 +ℚ ind_c) in
+    let asum = six_q *ℚ ((a0 +ℚ a1) +ℚ a2) in
+    ((f0 *ℚ a0 +ℚ f1 *ℚ a1) +ℚ f2 *ℚ a2) /ℚ asum
+
+abbrev pub mhd_ct_bx_q : ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ
+mhd_ct_bx_q b0 b1 e_lo e_hi gam0 gam1 beta_dt dy =
+    (gam0 *ℚ b0 +ℚ gam1 *ℚ b1) -ℚ (beta_dt *ℚ (e_hi -ℚ e_lo)) /ℚ dy
+
+abbrev pub mhd_ct_by_q : ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ
+mhd_ct_by_q b0 b1 e_lo e_hi gam0 gam1 beta_dt dx =
+    (gam0 *ℚ b0 +ℚ gam1 *ℚ b1) +ℚ (beta_dt *ℚ (e_hi -ℚ e_lo)) /ℚ dx
+
+abbrev pub mhd_ct_div_b_q : ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ
+mhd_ct_div_b_q bx_lo bx_hi by_lo by_hi dx dy =
+    (bx_hi -ℚ bx_lo) /ℚ dx +ℚ (by_hi -ℚ by_lo) /ℚ dy
+
+abbrev pub mhd_fast_ct2_q : ℚ → ℚ → ℚ
+mhd_fast_ct2_q by bz = by *ℚ by +ℚ bz *ℚ bz
+
+abbrev pub mhd_fast_qsq_q : ℚ → ℚ → ℚ → ℚ
+mhd_fast_qsq_q asq b1 ct2 = (b1 +ℚ ct2) +ℚ asq
+
+abbrev pub mhd_fast_tmp_q : ℚ → ℚ → ℚ → ℚ
+mhd_fast_tmp_q asq b1 ct2 = (b1 +ℚ ct2) -ℚ asq
+
+abbrev pub mhd_fast_disc_q : ℚ → ℚ → ℚ → ℚ
+mhd_fast_disc_q asq b1 ct2 =
+    let tmp = mhd_fast_tmp_q asq b1 ct2 in
+    tmp *ℚ tmp +ℚ (four_q *ℚ asq) *ℚ ct2

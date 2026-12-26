@@ -1,0 +1,263 @@
+-- SPDX-License-Identifier: BSD-3-Clause
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.athenak_kernels.crate.given use
+    mhd_ct_2d_base-given, mhd_ct_2d_opt-given,
+    mhd_fast_speed_base-given, mhd_fast_speed_opt-given,
+    wenoz5_base-given, wenoz5_opt-given
+from Rattle.athenak_kernels.specs use
+    clane_f64, lane_f64, mhd_ct_bx_spec, mhd_ct_by_spec, mhd_fast_speed_spec, wenoz5_spec
+from native.List use length
+from std.Path use ◌≡◌
+
+-- ============================================================================
+-- 1. WENO-Z5 invariants
+-- ============================================================================
+
+abbrev pub wenoz5_base {𝓁} : wenoz5_base-given {𝓁, _}
+wenoz5_base = record {
+  wenoz_base = λ now.
+      (2 ≤ now.i)
+      × (now.i ≤ now.end)
+      × (length now.ql.old ≡ now.n)
+      × (length now.qr.old ≡ now.n)
+      × ((k : ℕ) → 2 ≤ k → k < now.i →
+          (clane_f64 now.ql.old k, clane_f64 now.qr.old k)
+              ≡ wenoz5_spec
+                  (lane_f64 now.q.now (k - 2))
+                  (lane_f64 now.q.now (k - 1))
+                  (lane_f64 now.q.now k)
+                  (lane_f64 now.q.now (k + 1))
+                  (lane_f64 now.q.now (k + 2)))
+      × ((k : ℕ) → k < 2 →
+          (lane_f64 now.ql.old k ≡ lane_f64 now.args.ql.old k)
+          × (lane_f64 now.qr.old k ≡ lane_f64 now.args.qr.old k))
+      × ((k : ℕ) → now.end ≤ k →
+          (lane_f64 now.ql.old k ≡ lane_f64 now.args.ql.old k)
+          × (lane_f64 now.qr.old k ≡ lane_f64 now.args.qr.old k));
+  wenoz_base-measure = λ now. now.end - now.i;
+}
+
+abbrev pub wenoz5_opt {𝓁} : wenoz5_opt-given {𝓁, _}
+wenoz5_opt = record {
+  wenoz_opt_main = λ now.
+      (2 ≤ now.i)
+      × (now.i ≤ now.end)
+      × (length now.ql.old ≡ now.n)
+      × (length now.qr.old ≡ now.n)
+      × ((k : ℕ) → 2 ≤ k → k < now.i →
+          (clane_f64 now.ql.old k, clane_f64 now.qr.old k)
+              ≡ wenoz5_spec
+                  (lane_f64 now.q.now (k - 2))
+                  (lane_f64 now.q.now (k - 1))
+                  (lane_f64 now.q.now k)
+                  (lane_f64 now.q.now (k + 1))
+                  (lane_f64 now.q.now (k + 2)))
+      × ((k : ℕ) → k < 2 →
+          (lane_f64 now.ql.old k ≡ lane_f64 now.args.ql.old k)
+          × (lane_f64 now.qr.old k ≡ lane_f64 now.args.qr.old k))
+      × ((k : ℕ) → now.end ≤ k →
+          (lane_f64 now.ql.old k ≡ lane_f64 now.args.ql.old k)
+          × (lane_f64 now.qr.old k ≡ lane_f64 now.args.qr.old k));
+  wenoz_opt_main-measure = λ now. now.end - now.i;
+  wenoz_opt_tail = λ now.
+      (2 ≤ now.i)
+      × (now.i ≤ now.end)
+      × (length now.ql.old ≡ now.n)
+      × (length now.qr.old ≡ now.n)
+      × ((k : ℕ) → 2 ≤ k → k < now.i →
+          (clane_f64 now.ql.old k, clane_f64 now.qr.old k)
+              ≡ wenoz5_spec
+                  (lane_f64 now.q.now (k - 2))
+                  (lane_f64 now.q.now (k - 1))
+                  (lane_f64 now.q.now k)
+                  (lane_f64 now.q.now (k + 1))
+                  (lane_f64 now.q.now (k + 2)))
+      × ((k : ℕ) → k < 2 →
+          (lane_f64 now.ql.old k ≡ lane_f64 now.args.ql.old k)
+          × (lane_f64 now.qr.old k ≡ lane_f64 now.args.qr.old k))
+      × ((k : ℕ) → now.end ≤ k →
+          (lane_f64 now.ql.old k ≡ lane_f64 now.args.ql.old k)
+          × (lane_f64 now.qr.old k ≡ lane_f64 now.args.qr.old k));
+  wenoz_opt_tail-measure = λ now. now.end - now.i;
+}
+
+-- ============================================================================
+-- 2. 2D MHD Constrained Transport invariants
+-- ============================================================================
+
+abbrev pub mhd_ct_2d_base {𝓁} : mhd_ct_2d_base-given {𝓁, _}
+mhd_ct_2d_base = record {
+  ct_bx_base = λ now.
+      (now.idx ≤ now.nbx)
+      × (length now.bx_out.old ≡ now.nbx)
+      × ((k : ℕ) → k < now.idx →
+          clane_f64 now.bx_out.old k
+              ≡ mhd_ct_bx_spec
+                  (lane_f64 now.bx0.now k)
+                  (lane_f64 now.bx1.now k)
+                  (lane_f64 now.ez.now k)
+                  (lane_f64 now.ez.now (k + (now.args.nx + 1)))
+                  now.args.gam0 now.args.gam1 now.args.beta_dt now.args.dy);
+  ct_bx_base-measure = λ now. now.nbx - now.idx;
+  ct_by_base_j = λ now.
+      (now.j ≤ now.sy)
+      × (now.by_row ≡ now.j * now.args.nx)
+      × (now.ez_row ≡ now.j * (now.args.nx + 1))
+      × (length now.by_out.old ≡ length now.by0.now)
+      × ((jj : ℕ) → (ii : ℕ) → jj < now.j → ii < now.args.nx →
+          clane_f64 now.by_out.old (jj * now.args.nx + ii)
+              ≡ mhd_ct_by_spec
+                  (lane_f64 now.by0.now (jj * now.args.nx + ii))
+                  (lane_f64 now.by1.now (jj * now.args.nx + ii))
+                  (lane_f64 now.ez.now (jj * (now.args.nx + 1) + ii))
+                  (lane_f64 now.ez.now (jj * (now.args.nx + 1) + ii + 1))
+                  now.args.gam0 now.args.gam1 now.args.beta_dt now.args.dx);
+  ct_by_base_j-measure = λ now. now.sy - now.j;
+  ct_by_base_i = λ now.
+      (now.i ≤ now.args.nx)
+      × (length now.by_out.old ≡ length now.by0.now)
+      × ((jj : ℕ) → (ii : ℕ) → jj < now.j → ii < now.args.nx →
+          clane_f64 now.by_out.old (jj * now.args.nx + ii)
+              ≡ mhd_ct_by_spec
+                  (lane_f64 now.by0.now (jj * now.args.nx + ii))
+                  (lane_f64 now.by1.now (jj * now.args.nx + ii))
+                  (lane_f64 now.ez.now (jj * (now.args.nx + 1) + ii))
+                  (lane_f64 now.ez.now (jj * (now.args.nx + 1) + ii + 1))
+                  now.args.gam0 now.args.gam1 now.args.beta_dt now.args.dx)
+      × ((ii : ℕ) → ii < now.i →
+          clane_f64 now.by_out.old (now.j * now.args.nx + ii)
+              ≡ mhd_ct_by_spec
+                  (lane_f64 now.by0.now (now.j * now.args.nx + ii))
+                  (lane_f64 now.by1.now (now.j * now.args.nx + ii))
+                  (lane_f64 now.ez.now (now.j * (now.args.nx + 1) + ii))
+                  (lane_f64 now.ez.now (now.j * (now.args.nx + 1) + ii + 1))
+                  now.args.gam0 now.args.gam1 now.args.beta_dt now.args.dx);
+  ct_by_base_i-measure = λ now. now.args.nx - now.i;
+}
+
+abbrev pub mhd_ct_2d_opt {𝓁} : mhd_ct_2d_opt-given {𝓁, _}
+mhd_ct_2d_opt = record {
+  ct_bx_opt_main = λ now.
+      (now.idx ≤ now.nbx)
+      × (length now.bx_out.old ≡ now.nbx)
+      × ((k : ℕ) → k < now.idx →
+          clane_f64 now.bx_out.old k
+              ≡ mhd_ct_bx_spec
+                  (lane_f64 now.bx0.now k)
+                  (lane_f64 now.bx1.now k)
+                  (lane_f64 now.ez.now k)
+                  (lane_f64 now.ez.now (k + (now.args.nx + 1)))
+                  now.args.gam0 now.args.gam1 now.args.beta_dt now.args.dy);
+  ct_bx_opt_main-measure = λ now. now.nbx - now.idx;
+  ct_bx_opt_tail = λ now.
+      (now.idx ≤ now.nbx)
+      × (length now.bx_out.old ≡ now.nbx)
+      × ((k : ℕ) → k < now.idx →
+          clane_f64 now.bx_out.old k
+              ≡ mhd_ct_bx_spec
+                  (lane_f64 now.bx0.now k)
+                  (lane_f64 now.bx1.now k)
+                  (lane_f64 now.ez.now k)
+                  (lane_f64 now.ez.now (k + (now.args.nx + 1)))
+                  now.args.gam0 now.args.gam1 now.args.beta_dt now.args.dy);
+  ct_bx_opt_tail-measure = λ now. now.nbx - now.idx;
+  ct_by_opt_j = λ now.
+      (now.j ≤ now.sy)
+      × (now.by_row ≡ now.j * now.args.nx)
+      × (now.ez_row ≡ now.j * (now.args.nx + 1))
+      × (length now.by_out.old ≡ length now.by0.now)
+      × ((jj : ℕ) → (ii : ℕ) → jj < now.j → ii < now.args.nx →
+          clane_f64 now.by_out.old (jj * now.args.nx + ii)
+              ≡ mhd_ct_by_spec
+                  (lane_f64 now.by0.now (jj * now.args.nx + ii))
+                  (lane_f64 now.by1.now (jj * now.args.nx + ii))
+                  (lane_f64 now.ez.now (jj * (now.args.nx + 1) + ii))
+                  (lane_f64 now.ez.now (jj * (now.args.nx + 1) + ii + 1))
+                  now.args.gam0 now.args.gam1 now.args.beta_dt now.args.dx);
+  ct_by_opt_j-measure = λ now. now.sy - now.j;
+  ct_by_opt_main = λ now.
+      (now.i ≤ now.args.nx)
+      × (length now.by_out.old ≡ length now.by0.now)
+      × ((jj : ℕ) → (ii : ℕ) → jj < now.j → ii < now.args.nx →
+          clane_f64 now.by_out.old (jj * now.args.nx + ii)
+              ≡ mhd_ct_by_spec
+                  (lane_f64 now.by0.now (jj * now.args.nx + ii))
+                  (lane_f64 now.by1.now (jj * now.args.nx + ii))
+                  (lane_f64 now.ez.now (jj * (now.args.nx + 1) + ii))
+                  (lane_f64 now.ez.now (jj * (now.args.nx + 1) + ii + 1))
+                  now.args.gam0 now.args.gam1 now.args.beta_dt now.args.dx)
+      × ((ii : ℕ) → ii < now.i →
+          clane_f64 now.by_out.old (now.j * now.args.nx + ii)
+              ≡ mhd_ct_by_spec
+                  (lane_f64 now.by0.now (now.j * now.args.nx + ii))
+                  (lane_f64 now.by1.now (now.j * now.args.nx + ii))
+                  (lane_f64 now.ez.now (now.j * (now.args.nx + 1) + ii))
+                  (lane_f64 now.ez.now (now.j * (now.args.nx + 1) + ii + 1))
+                  now.args.gam0 now.args.gam1 now.args.beta_dt now.args.dx);
+  ct_by_opt_main-measure = λ now. now.args.nx - now.i;
+  ct_by_opt_tail = λ now.
+      (now.i ≤ now.args.nx)
+      × (length now.by_out.old ≡ length now.by0.now)
+      × ((jj : ℕ) → (ii : ℕ) → jj < now.j → ii < now.args.nx →
+          clane_f64 now.by_out.old (jj * now.args.nx + ii)
+              ≡ mhd_ct_by_spec
+                  (lane_f64 now.by0.now (jj * now.args.nx + ii))
+                  (lane_f64 now.by1.now (jj * now.args.nx + ii))
+                  (lane_f64 now.ez.now (jj * (now.args.nx + 1) + ii))
+                  (lane_f64 now.ez.now (jj * (now.args.nx + 1) + ii + 1))
+                  now.args.gam0 now.args.gam1 now.args.beta_dt now.args.dx)
+      × ((ii : ℕ) → ii < now.i →
+          clane_f64 now.by_out.old (now.j * now.args.nx + ii)
+              ≡ mhd_ct_by_spec
+                  (lane_f64 now.by0.now (now.j * now.args.nx + ii))
+                  (lane_f64 now.by1.now (now.j * now.args.nx + ii))
+                  (lane_f64 now.ez.now (now.j * (now.args.nx + 1) + ii))
+                  (lane_f64 now.ez.now (now.j * (now.args.nx + 1) + ii + 1))
+                  now.args.gam0 now.args.gam1 now.args.beta_dt now.args.dx);
+  ct_by_opt_tail-measure = λ now. now.args.nx - now.i;
+}
+
+-- ============================================================================
+-- 3. Ideal MHD Fast Magnetosonic Speed invariants
+-- ============================================================================
+
+abbrev pub mhd_fast_speed_base {𝓁} : mhd_fast_speed_base-given {𝓁, _}
+mhd_fast_speed_base = record {
+  fast_base = λ now.
+      (now.i ≤ now.n)
+      × (length now.cf.old ≡ now.n)
+      × ((k : ℕ) → k < now.i →
+          clane_f64 now.cf.old k
+              ≡ mhd_fast_speed_spec
+                  (lane_f64 now.d.now k) (lane_f64 now.p.now k)
+                  (lane_f64 now.bx.now k) (lane_f64 now.by.now k) (lane_f64 now.bz.now k)
+                  now.args.gamma);
+  fast_base-measure = λ now. now.n - now.i;
+}
+
+abbrev pub mhd_fast_speed_opt {𝓁} : mhd_fast_speed_opt-given {𝓁, _}
+mhd_fast_speed_opt = record {
+  fast_opt_main = λ now.
+      (now.i ≤ now.n)
+      × (length now.cf.old ≡ now.n)
+      × ((k : ℕ) → k < now.i →
+          clane_f64 now.cf.old k
+              ≡ mhd_fast_speed_spec
+                  (lane_f64 now.d.now k) (lane_f64 now.p.now k)
+                  (lane_f64 now.bx.now k) (lane_f64 now.by.now k) (lane_f64 now.bz.now k)
+                  now.args.gamma);
+  fast_opt_main-measure = λ now. now.n - now.i;
+  fast_opt_tail = λ now.
+      (now.i ≤ now.n)
+      × (length now.cf.old ≡ now.n)
+      × ((k : ℕ) → k < now.i →
+          clane_f64 now.cf.old k
+              ≡ mhd_fast_speed_spec
+                  (lane_f64 now.d.now k) (lane_f64 now.p.now k)
+                  (lane_f64 now.bx.now k) (lane_f64 now.by.now k) (lane_f64 now.bz.now k)
+                  now.args.gamma);
+  fast_opt_tail-measure = λ now. now.n - now.i;
+}
