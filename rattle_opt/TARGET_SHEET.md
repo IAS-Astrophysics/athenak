@@ -40,6 +40,6 @@
 
 ## 4. Execution Matrix & Stack Budget
 - **Native:** x86-64 Linux (AMD Ryzen 9 7900X3D 12-Core Processor, GCC 16.2.1, Clang 23.1.5, Zig 0.17.1)
-- **Bazel Setup:** Bazel `8.4.2`, `module(name = "athenak_rattle_opt")`, `@rattle` (`/home/offlineartisan/rattle/rattle`), `@rattle_dsp_proofs` (`/home/offlineartisan/rattle/proofs`), Rust `nightly/2026-08-15`
+- **Bazel Setup:** Bazel `8.4.2`, `module(name = "athenak_rattle_opt")`, `@rattle` (`$RATTLE_DSP/rattle`), `@rattle_dsp_proofs` (`$RATTLE_DSP/proofs`), Rust `nightly/2026-08-15`
 - **Role of Rattle:** 0-axiom `#![total]` proved x86-64 kernels (`libathenak_rattle.so`, `o3 = True, whole_program = True`) bridged via `athenak_bridge` -> `//athenak_kernels:athenak_kernels`.
 - **Stack Budget:** `<= 256 B` static frame per kernel.
