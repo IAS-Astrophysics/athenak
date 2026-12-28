@@ -48,18 +48,18 @@ TaskStatus MHD::RKUpdate(Driver *pdriver, int stage) {
   par_for("mhd_update",DevExeSpace(),0,nmb1,0,nv1,ks,ke,js,je,is,ie,
   KOKKOS_LAMBDA(const int m, const int n, const int k, const int j, const int i) {
     // compute dF1/dx1
-    Real divf = (flx1(m,n,k,j,i+1) - flx1(m,n,k,j,i))/mbsize.d_view(m).dx1;
+    Real divf = (flx1(m,n,k,j,i+1) - flx1(m,n,k,j,i))/mbsize.view_device()(m).dx1;
 
     // Add dF2/dx2
     // Fluxes must be summed in pairs to symmetrize round-off error in each dir
     if (multi_d) {
-      divf += (flx2(m,n,k,j+1,i) - flx2(m,n,k,j,i))/mbsize.d_view(m).dx2;
+      divf += (flx2(m,n,k,j+1,i) - flx2(m,n,k,j,i))/mbsize.view_device()(m).dx2;
     }
 
     // Add dF3/dx3
     // Fluxes must be summed in pairs to symmetrize round-off error in each dir
     if (three_d) {
-      divf += (flx3(m,n,k+1,j,i) - flx3(m,n,k,j,i))/mbsize.d_view(m).dx3;
+      divf += (flx3(m,n,k+1,j,i) - flx3(m,n,k,j,i))/mbsize.view_device()(m).dx3;
     }
 
     u0_(m,n,k,j,i) = gam0*u0_(m,n,k,j,i) + gam1*u1_(m,n,k,j,i) - beta_dt*divf;

@@ -423,7 +423,7 @@ class EOSCompOSE : public EOSPolicyInterface, public LogPolicy, public SupportsE
     weight_idx_ln(&wn0, &wn1, &in, log_n);
     weight_idx_yq(&wy0, &wy1, &iy, Yq);
 
-    auto f = [=](int it){
+    auto f = [=, this](int it){
       Real var_pt =
         wn0 * (wy0 * m_table(iv, in+0, iy+0, it)  +
                wy1 * m_table(iv, in+0, iy+1, it)) +

@@ -722,7 +722,8 @@ void ProblemGenerator::OutputErrors(ParameterInput *pin, Mesh *pm) {
       k += ks;
       j += js;
 
-      Real vol = size.d_view(m).dx1*size.d_view(m).dx2*size.d_view(m).dx3;
+      Real vol =
+          size.view_device()(m).dx1*size.view_device()(m).dx2*size.view_device()(m).dx3;
 
       // conserved variables:
       array_sum::GlobalSum evars;
@@ -786,7 +787,8 @@ void ProblemGenerator::OutputErrors(ParameterInput *pin, Mesh *pm) {
       k += ks;
       j += js;
 
-      Real vol = size.d_view(m).dx1*size.d_view(m).dx2*size.d_view(m).dx3;
+      Real vol =
+          size.view_device()(m).dx1*size.view_device()(m).dx2*size.view_device()(m).dx3;
 
       // conserved variables:
       array_sum::GlobalSum evars;

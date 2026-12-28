@@ -68,11 +68,11 @@ void GaussLegendreGrid::InitializeAngleAndWeights() {
   // order for storing angle, first theta, then phi
   for (int n=0; n<nangles; ++n) {
     // save the weights
-    int_weights.h_view(n) =  roots_and_weights[1][n%ntheta]*M_PI/ntheta;
+    int_weights.view_host()(n) =  roots_and_weights[1][n%ntheta]*M_PI/ntheta;
     // calculate theta
-    polar_pos.h_view(n,0) = acos(roots_and_weights[0][n%ntheta]);
+    polar_pos.view_host()(n,0) = acos(roots_and_weights[0][n%ntheta]);
     // calculate phi
-    polar_pos.h_view(n,1) = 2*M_PI/(2*ntheta)*(n/ntheta);
+    polar_pos.view_host()(n,1) = 2*M_PI/(2*ntheta)*(n/ntheta);
   }
 
   // sync to device
@@ -85,11 +85,11 @@ void GaussLegendreGrid::InitializeAngleAndWeights() {
 
 void GaussLegendreGrid::InitializeRadius() {
   for (int n=0; n<nangles; ++n) {
-    Real &theta = polar_pos.h_view(n,0);
-    Real &phi = polar_pos.h_view(n,1);
-    cart_pos.h_view(n,0) = radius*cos(phi)*sin(theta);
-    cart_pos.h_view(n,1) = radius*sin(phi)*sin(theta);
-    cart_pos.h_view(n,2) = radius*cos(theta);
+    Real &theta = polar_pos.view_host()(n,0);
+    Real &phi = polar_pos.view_host()(n,1);
+    cart_pos.view_host()(n,0) = radius*cos(phi)*sin(theta);
+    cart_pos.view_host()(n,1) = radius*sin(phi)*sin(theta);
+    cart_pos.view_host()(n,2) = radius*cos(theta);
   }
   cart_pos.template modify<HostMemSpace>();
   cart_pos.template sync<DevExeSpace>();
@@ -109,37 +109,37 @@ void GaussLegendreGrid::SetInterpolationIndices() {
   auto &iindcs = interp_indcs;
   for (int n=0; n<=nang1; ++n) {
     // indices default to -1 if angle does not reside in this MeshBlockPack
-    iindcs.h_view(n,0) = -1;
-    iindcs.h_view(n,1) = -1;
-    iindcs.h_view(n,2) = -1;
-    iindcs.h_view(n,3) = -1;
+    iindcs.view_host()(n,0) = -1;
+    iindcs.view_host()(n,1) = -1;
+    iindcs.view_host()(n,2) = -1;
+    iindcs.view_host()(n,3) = -1;
     for (int m=0; m<=nmb1; ++m) {
       // extract MeshBlock bounds
-      Real &x1min = size.h_view(m).x1min;
-      Real &x1max = size.h_view(m).x1max;
-      Real &x2min = size.h_view(m).x2min;
-      Real &x2max = size.h_view(m).x2max;
-      Real &x3min = size.h_view(m).x3min;
-      Real &x3max = size.h_view(m).x3max;
+      Real &x1min = size.view_host()(m).x1min;
+      Real &x1max = size.view_host()(m).x1max;
+      Real &x2min = size.view_host()(m).x2min;
+      Real &x2max = size.view_host()(m).x2max;
+      Real &x3min = size.view_host()(m).x3min;
+      Real &x3max = size.view_host()(m).x3max;
 
       // extract MeshBlock grid cell spacings
-      Real &dx1 = size.h_view(m).dx1;
-      Real &dx2 = size.h_view(m).dx2;
-      Real &dx3 = size.h_view(m).dx3;
+      Real &dx1 = size.view_host()(m).dx1;
+      Real &dx2 = size.view_host()(m).dx2;
+      Real &dx3 = size.view_host()(m).dx3;
 
       // Save MeshBlock and zone indicies for nearest position to spherical patch center
       // if this angle position resides in this MeshBlock. NOTE: the upper bounds are
       // exclusive so that a point landing exactly on a MeshBlock face is owned by
       // exactly one block, and the search stops at the first match.
-      if ((rcoord.h_view(n,0) >= x1min && rcoord.h_view(n,0) < x1max) &&
-          (rcoord.h_view(n,1) >= x2min && rcoord.h_view(n,1) < x2max) &&
-          (rcoord.h_view(n,2) >= x3min && rcoord.h_view(n,2) < x3max)) {
-        iindcs.h_view(n,0) = m;
-        iindcs.h_view(n,1) = static_cast<int>(std::floor((rcoord.h_view(n,0)-
+      if ((rcoord.view_host()(n,0) >= x1min && rcoord.view_host()(n,0) < x1max) &&
+          (rcoord.view_host()(n,1) >= x2min && rcoord.view_host()(n,1) < x2max) &&
+          (rcoord.view_host()(n,2) >= x3min && rcoord.view_host()(n,2) < x3max)) {
+        iindcs.view_host()(n,0) = m;
+        iindcs.view_host()(n,1) = static_cast<int>(std::floor((rcoord.view_host()(n,0)-
                                                           (x1min+dx1/2.0))/dx1));
-        iindcs.h_view(n,2) = static_cast<int>(std::floor((rcoord.h_view(n,1)-
+        iindcs.view_host()(n,2) = static_cast<int>(std::floor((rcoord.view_host()(n,1)-
                                                           (x2min+dx2/2.0))/dx2));
-        iindcs.h_view(n,3) = static_cast<int>(std::floor((rcoord.h_view(n,2)-
+        iindcs.view_host()(n,3) = static_cast<int>(std::floor((rcoord.view_host()(n,2)-
                                                           (x3min+dx3/2.0))/dx3));
         break;
       }
@@ -190,47 +190,47 @@ void GaussLegendreGrid::SetInterpolationWeights() {
   auto &iwghts = interp_wghts;
   for (int n=0; n<nangles; ++n) {
     // extract indices
-    int &ii0 = iindcs.h_view(n,0);
-    int &ii1 = iindcs.h_view(n,1);
-    int &ii2 = iindcs.h_view(n,2);
-    int &ii3 = iindcs.h_view(n,3);
+    int &ii0 = iindcs.view_host()(n,0);
+    int &ii1 = iindcs.view_host()(n,1);
+    int &ii2 = iindcs.view_host()(n,2);
+    int &ii3 = iindcs.view_host()(n,3);
 
     if (ii0==-1) {  // angle not on this rank
       for (int i=0; i<2*ng; ++i) {
-        iwghts.h_view(n,i,0) = 0.0;
-        iwghts.h_view(n,i,1) = 0.0;
-        iwghts.h_view(n,i,2) = 0.0;
+        iwghts.view_host()(n,i,0) = 0.0;
+        iwghts.view_host()(n,i,1) = 0.0;
+        iwghts.view_host()(n,i,2) = 0.0;
       }
     } else {
       // extract spherical grid positions
-      Real &x0 = cart_pos.h_view(n,0);
-      Real &y0 = cart_pos.h_view(n,1);
-      Real &z0 = cart_pos.h_view(n,2);
+      Real &x0 = cart_pos.view_host()(n,0);
+      Real &y0 = cart_pos.view_host()(n,1);
+      Real &z0 = cart_pos.view_host()(n,2);
 
       // extract MeshBlock bounds
-      Real &x1min = size.h_view(ii0).x1min;
-      Real &x1max = size.h_view(ii0).x1max;
-      Real &x2min = size.h_view(ii0).x2min;
-      Real &x2max = size.h_view(ii0).x2max;
-      Real &x3min = size.h_view(ii0).x3min;
-      Real &x3max = size.h_view(ii0).x3max;
+      Real &x1min = size.view_host()(ii0).x1min;
+      Real &x1max = size.view_host()(ii0).x1max;
+      Real &x2min = size.view_host()(ii0).x2min;
+      Real &x2max = size.view_host()(ii0).x2max;
+      Real &x3min = size.view_host()(ii0).x3min;
+      Real &x3max = size.view_host()(ii0).x3max;
 
       // set interpolation weights
       for (int i=0; i<2*ng; ++i) {
-        iwghts.h_view(n,i,0) = 1.;
-        iwghts.h_view(n,i,1) = 1.;
-        iwghts.h_view(n,i,2) = 1.;
+        iwghts.view_host()(n,i,0) = 1.;
+        iwghts.view_host()(n,i,1) = 1.;
+        iwghts.view_host()(n,i,2) = 1.;
         for (int j=0; j<2*ng; ++j) {
           if (j != i) {
             Real x1vpi1 = CellCenterX(ii1-ng+i+1, indcs.nx1, x1min, x1max);
             Real x1vpj1 = CellCenterX(ii1-ng+j+1, indcs.nx1, x1min, x1max);
-            iwghts.h_view(n,i,0) *= (x0-x1vpj1)/(x1vpi1-x1vpj1);
+            iwghts.view_host()(n,i,0) *= (x0-x1vpj1)/(x1vpi1-x1vpj1);
             Real x2vpi1 = CellCenterX(ii2-ng+i+1, indcs.nx2, x2min, x2max);
             Real x2vpj1 = CellCenterX(ii2-ng+j+1, indcs.nx2, x2min, x2max);
-            iwghts.h_view(n,i,1) *= (y0-x2vpj1)/(x2vpi1-x2vpj1);
+            iwghts.view_host()(n,i,1) *= (y0-x2vpj1)/(x2vpi1-x2vpj1);
             Real x3vpi1 = CellCenterX(ii3-ng+i+1, indcs.nx3, x3min, x3max);
             Real x3vpj1 = CellCenterX(ii3-ng+j+1, indcs.nx3, x3min, x3max);
-            iwghts.h_view(n,i,2) *= (z0-x3vpj1)/(x3vpi1-x3vpj1);
+            iwghts.view_host()(n,i,2) *= (z0-x3vpj1)/(x3vpi1-x3vpj1);
           }
         }
       }
@@ -264,24 +264,26 @@ void GaussLegendreGrid::InterpolateToSphere(int var_ind, DvceArray5D<Real> &val)
   auto &ivals = interp_vals;
   par_for("int2sph",DevExeSpace(),0,nang1,
   KOKKOS_LAMBDA(int n) {
-    int &ii0 = iindcs.d_view(n,0);
-    int &ii1 = iindcs.d_view(n,1);
-    int &ii2 = iindcs.d_view(n,2);
-    int &ii3 = iindcs.d_view(n,3);
+    int &ii0 = iindcs.view_device()(n,0);
+    int &ii1 = iindcs.view_device()(n,1);
+    int &ii2 = iindcs.view_device()(n,2);
+    int &ii3 = iindcs.view_device()(n,3);
 
     if (ii0==-1) {  // angle not on this rank
-      ivals.d_view(n) = 0.0;
+      ivals.view_device()(n) = 0.0;
     } else {
       Real int_value = 0.0;
       for (int i=0; i<2*ng; i++) {
         for (int j=0; j<2*ng; j++) {
           for (int k=0; k<2*ng; k++) {
-            Real iwght = iwghts.d_view(n,i,0)*iwghts.d_view(n,j,1)*iwghts.d_view(n,k,2);
+            Real iwght =
+                iwghts.view_device()(n,i,0)*iwghts.view_device()(n,j,1)*
+                    iwghts.view_device()(n,k,2);
             int_value += iwght*val(ii0,v,ii3-(ng-k-ks)+1,ii2-(ng-j-js)+1,ii1-(ng-i-is)+1);
           }
         }
       }
-      ivals.d_view(n) = int_value;
+      ivals.view_device()(n) = int_value;
     }
   });
 

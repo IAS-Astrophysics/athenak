@@ -153,7 +153,7 @@ void Conduction::AddHeatFluxIso(const DvceArray5D<Real> &w0, const EOS_Data &eos
   KOKKOS_LAMBDA(const int m, const int k, const int j, const int i) {
     Real tempr = w0(m,IEN,k,j,i  )/w0(m,IDN,k,j,i  );
     Real templ = w0(m,IEN,k,j,i-1)/w0(m,IDN,k,j,i-1);
-    Real dtempdx = (tempr - templ) * gm1 / size.d_view(m).dx1;
+    Real dtempdx = (tempr - templ) * gm1 / size.view_device()(m).dx1;
     Real densf = 0.5*(w0(m,IDN,k,j,i) + w0(m,IDN,k,j,i-1));
     flx1(m,IEN,k,j,i) -= alpha_ * densf * dtempdx;
   });
@@ -165,7 +165,7 @@ void Conduction::AddHeatFluxIso(const DvceArray5D<Real> &w0, const EOS_Data &eos
   KOKKOS_LAMBDA(const int m, const int k, const int j, const int i) {
     Real tempr = w0(m,IEN,k,j  ,i)/w0(m,IDN,k,j  ,i);
     Real templ = w0(m,IEN,k,j-1,i)/w0(m,IDN,k,j-1,i);
-    Real dtempdx = (tempr - templ) * gm1 / size.d_view(m).dx2;
+    Real dtempdx = (tempr - templ) * gm1 / size.view_device()(m).dx2;
     Real densf = 0.5*(w0(m,IDN,k,j,i) + w0(m,IDN,k,j-1,i));
     flx2(m,IEN,k,j,i) -= alpha_ * densf * dtempdx;
   });
@@ -177,7 +177,7 @@ void Conduction::AddHeatFluxIso(const DvceArray5D<Real> &w0, const EOS_Data &eos
   KOKKOS_LAMBDA(const int m, const int k, const int j, const int i) {
     Real tempr = w0(m,IEN,k  ,j,i)/w0(m,IDN,k  ,j,i);
     Real templ = w0(m,IEN,k-1,j,i)/w0(m,IDN,k-1,j,i);
-    Real dtempdx = (tempr - templ) * gm1 / size.d_view(m).dx3;
+    Real dtempdx = (tempr - templ) * gm1 / size.view_device()(m).dx3;
     Real densf = 0.5*(w0(m,IDN,k,j,i) + w0(m,IDN,k-1,j,i));
     flx3(m,IEN,k,j,i) -= alpha_ * densf * dtempdx;
   });
@@ -227,7 +227,7 @@ void Conduction::AddHeatFluxSpitzer(const DvceArray5D<Real> &w0, const EOS_Data 
     Real pres_r = w0(m,IEN,k,j,i)*gm1;
     Real kappaf = 0.5*(TempDepKappa(temp_unit*temp_l,kappaceil)+
                   TempDepKappa(temp_unit*temp_r,kappaceil))/kappa_unit;
-    Real dtempdx1 = (temp_r-temp_l)/size.d_view(m).dx1;
+    Real dtempdx1 = (temp_r-temp_l)/size.view_device()(m).dx1;
     Real hflx = kappaf*dtempdx1;
     // Saturation of thermal conduction by harmonic mean
     if (sat_hflux_) {
@@ -238,7 +238,8 @@ void Conduction::AddHeatFluxSpitzer(const DvceArray5D<Real> &w0, const EOS_Data 
         temp_rl = w0(m,IEN,k,j-1,i)/w0(m,IDN,k,j-1,i)*gm1;
         temp_rr = w0(m,IEN,k,j+1,i)/w0(m,IDN,k,j+1,i)*gm1;
         dtempdx2 = VanLeerLimiter4State(temp_rr-temp_r,temp_r-temp_rl,
-                                        temp_lr-temp_l,temp_l-temp_ll)/size.d_view(m).dx2;
+                                        temp_lr-temp_l,
+                                            temp_l-temp_ll)/size.view_device()(m).dx2;
       }
       if (three_d) {
         temp_ll = w0(m,IEN,k-1,j,i-1)/w0(m,IDN,k-1,j,i-1)*gm1;
@@ -246,7 +247,7 @@ void Conduction::AddHeatFluxSpitzer(const DvceArray5D<Real> &w0, const EOS_Data 
         temp_rl = w0(m,IEN,k-1,j,i)/w0(m,IDN,k-1,j,i)*gm1;
         temp_rr = w0(m,IEN,k+1,j,i)/w0(m,IDN,k+1,j,i)*gm1;
         dtempdx3 = VL4Limiter(temp_rr-temp_r,temp_r-temp_rl,
-                              temp_lr-temp_l,temp_l-temp_ll)/size.d_view(m).dx3;
+                              temp_lr-temp_l,temp_l-temp_ll)/size.view_device()(m).dx3;
       }
       Real tempgrad = sqrt(SQR(dtempdx1)+SQR(dtempdx2)+SQR(dtempdx3));
       Real pres_cs = 0.5*(pres_l*sqrt(temp_l)+pres_r*sqrt(temp_r));
@@ -270,7 +271,7 @@ void Conduction::AddHeatFluxSpitzer(const DvceArray5D<Real> &w0, const EOS_Data 
     pres_r = w0(m,IEN,k,j,i)*gm1;
     Real kappaf = 0.5*(TempDepKappa(temp_unit*temp_l,kappaceil)+
                   TempDepKappa(temp_unit*temp_r,kappaceil))/kappa_unit;
-    Real dtempdx2 = (temp_r-temp_l)/size.d_view(m).dx2;
+    Real dtempdx2 = (temp_r-temp_l)/size.view_device()(m).dx2;
     Real hflx = kappaf*dtempdx2;
     // Saturation of thermal conduction
     if (sat_hflux_) {
@@ -280,14 +281,14 @@ void Conduction::AddHeatFluxSpitzer(const DvceArray5D<Real> &w0, const EOS_Data 
       temp_rl = w0(m,IEN,k,j,i-1)/w0(m,IDN,k,j,i-1)*gm1;
       temp_rr = w0(m,IEN,k,j,i+1)/w0(m,IDN,k,j,i+1)*gm1;
       dtempdx1 = VL4Limiter(temp_rr-temp_r,temp_r-temp_rl,
-                            temp_lr-temp_l,temp_l-temp_ll)/size.d_view(m).dx1;
+                            temp_lr-temp_l,temp_l-temp_ll)/size.view_device()(m).dx1;
       if (three_d) {
         temp_ll = w0(m,IEN,k-1,j-1,i)/w0(m,IDN,k-1,j-1,i)*gm1;
         temp_lr = w0(m,IEN,k+1,j-1,i)/w0(m,IDN,k+1,j-1,i)*gm1;
         temp_rl = w0(m,IEN,k-1,j,i)/w0(m,IDN,k-1,j,i)*gm1;
         temp_rr = w0(m,IEN,k+1,j,i)/w0(m,IDN,k+1,j,i)*gm1;
         dtempdx3 = VL4Limiter(temp_rr-temp_r,temp_r-temp_rl,
-                              temp_lr-temp_l,temp_l-temp_ll)/size.d_view(m).dx3;
+                              temp_lr-temp_l,temp_l-temp_ll)/size.view_device()(m).dx3;
       }
       Real tempgrad = sqrt(SQR(dtempdx1)+SQR(dtempdx2)+SQR(dtempdx3));
       Real pres_cs = 0.5*(pres_l*sqrt(temp_l)+pres_r*sqrt(temp_r));
@@ -311,7 +312,7 @@ void Conduction::AddHeatFluxSpitzer(const DvceArray5D<Real> &w0, const EOS_Data 
     pres_r = w0(m,IEN,k,j,i)*gm1;
     Real kappaf = 0.5*(TempDepKappa(temp_unit*temp_l,kappaceil)+
                   TempDepKappa(temp_unit*temp_r,kappaceil))/kappa_unit;
-    Real dtempdx3 = (temp_r-temp_l)/size.d_view(m).dx3;
+    Real dtempdx3 = (temp_r-temp_l)/size.view_device()(m).dx3;
     Real hflx = kappaf*dtempdx3;
     // Saturation of thermal conduction
     if (sat_hflux_) {
@@ -321,13 +322,13 @@ void Conduction::AddHeatFluxSpitzer(const DvceArray5D<Real> &w0, const EOS_Data 
       temp_rl = w0(m,IEN,k,j,i-1)/w0(m,IDN,k,j,i-1)*gm1;
       temp_rr = w0(m,IEN,k,j,i+1)/w0(m,IDN,k,j,i+1)*gm1;
       dtempdx1 = VL4Limiter(temp_rr-temp_r,temp_r-temp_rl,
-                            temp_lr-temp_l,temp_l-temp_ll)/size.d_view(m).dx1;
+                            temp_lr-temp_l,temp_l-temp_ll)/size.view_device()(m).dx1;
       temp_ll = w0(m,IEN,k-1,j-1,i)/w0(m,IDN,k-1,j-1,i)*gm1;
       temp_lr = w0(m,IEN,k-1,j+1,i)/w0(m,IDN,k-1,j+1,i)*gm1;
       temp_rl = w0(m,IEN,k,j-1,i)/w0(m,IDN,k,j-1,i)*gm1;
       temp_rr = w0(m,IEN,k,j+1,i)/w0(m,IDN,k,j+1,i)*gm1;
       dtempdx2 = VL4Limiter(temp_rr-temp_r,temp_r-temp_rl,
-                            temp_lr-temp_l,temp_l-temp_ll)/size.d_view(m).dx2;
+                            temp_lr-temp_l,temp_l-temp_ll)/size.view_device()(m).dx2;
       Real tempgrad = sqrt(SQR(dtempdx1)+SQR(dtempdx2)+SQR(dtempdx3));
       Real pres_cs = 0.5*(pres_l*sqrt(temp_l)+pres_r*sqrt(temp_r));
       Real sat_fac = 1.0/(1.0+kappaf*tempgrad/(1.5*pres_cs));
@@ -385,14 +386,14 @@ void Conduction::NewTimeStep(const DvceArray5D<Real> &w0, const EOS_Data &eos_da
     j += js;
 
     Real row_sum = 0.5*(w0_(m,IDN,k,j,i-1) + 2.0*w0_(m,IDN,k,j,i) +
-                        w0_(m,IDN,k,j,i+1))/SQR(size.d_view(m).dx1);
+                        w0_(m,IDN,k,j,i+1))/SQR(size.view_device()(m).dx1);
     if (multi_d) {
       row_sum += 0.5*(w0_(m,IDN,k,j-1,i) + 2.0*w0_(m,IDN,k,j,i) +
-                     w0_(m,IDN,k,j+1,i))/SQR(size.d_view(m).dx2);
+                     w0_(m,IDN,k,j+1,i))/SQR(size.view_device()(m).dx2);
     }
     if (three_d) {
       row_sum += 0.5*(w0_(m,IDN,k-1,j,i) + 2.0*w0_(m,IDN,k,j,i) +
-                     w0_(m,IDN,k+1,j,i))/SQR(size.d_view(m).dx3);
+                     w0_(m,IDN,k+1,j,i))/SQR(size.view_device()(m).dx3);
     }
 //    if (spitzer_) {
 //      Real temp = w0(m,IEN,k,j,i)/w0(m,IDN,k,j,i)*gm1;

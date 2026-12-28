@@ -92,39 +92,39 @@ class TabulatedEOS {
     test_field(table.HasField("nb"), "nb");
     Real * table_nb = table["nb"];
     for (size_t in = 0; in < m_nn; in++) {
-      //m_log_rho.h_view(in) = log(table_nb[in]*mb*ener_to_geo);
-      m_log_rho.h_view(in) = log(table_nb[in]*mb*
+      //m_log_rho.view_host()(in) = log(table_nb[in]*mb*ener_to_geo);
+      m_log_rho.view_host()(in) = log(table_nb[in]*mb*
                                  unit_nuc.MassDensityConversion(unit_geo));
     }
-    dlrho = m_log_rho.h_view(1)-m_log_rho.h_view(0);
-    lrho_min = m_log_rho.h_view(0);
-    lrho_max = m_log_rho.h_view(m_nn-1);
+    dlrho = m_log_rho.view_host()(1)-m_log_rho.view_host()(0);
+    lrho_min = m_log_rho.view_host()(0);
+    lrho_max = m_log_rho.view_host()(m_nn-1);
 
     // Read pressure
     test_field(table.HasField("Q1"), "Q1");
     Real * table_Q1 = table["Q1"];
     for (size_t in = 0; in < m_nn; in++) {
-      m_log_p.h_view(in) = log(table_Q1[in]*table_nb[in]*
+      m_log_p.view_host()(in) = log(table_Q1[in]*table_nb[in]*
                                 unit_nuc.EnergyDensityConversion(unit_geo));
     }
-    lP_min = m_log_p.h_view(0);
-    lP_max = m_log_p.h_view(m_nn-1);
+    lP_min = m_log_p.view_host()(0);
+    lP_max = m_log_p.view_host()(m_nn-1);
 
     // Read energy
     test_field(table.HasField("Q7"), "Q7");
     Real * table_Q7 = table["Q7"];
     for (size_t in = 0; in < m_nn; in++) {
-      m_log_e.h_view(in) = log(mb*(table_Q7[in] + 1.)*table_nb[in]*
+      m_log_e.view_host()(in) = log(mb*(table_Q7[in] + 1.)*table_nb[in]*
                                     unit_nuc.EnergyDensityConversion(unit_geo));
     }
-    le_min = m_log_e.h_view(0);
-    le_max = m_log_e.h_view(m_nn-1);
+    le_min = m_log_e.view_host()(0);
+    le_max = m_log_e.view_host()(m_nn-1);
 
     // Read electron fraction (optional)
     if (has_ye) {
       Real * table_ye = table["Y[e]"];
       for (size_t in = 0; in < m_nn; in++) {
-        m_ye.h_view(in) = table_ye[in];
+        m_ye.view_host()(in) = table_ye[in];
       }
     }
 
@@ -155,8 +155,8 @@ class TabulatedEOS {
     }
     int lb = static_cast<int>((lrho-lrho_min)/dlrho);
     int ub = lb + 1;
-    auto& lrho_view = GetView<loc>(m_log_rho);
-    auto& lp_view = GetView<loc>(m_log_p);
+    const auto& lrho_view = GetView<loc>(m_log_rho);
+    const auto& lp_view = GetView<loc>(m_log_p);
     return exp(Interpolate(lrho, lrho_view(lb), lrho_view(ub), lp_view(lb), lp_view(ub)));
   }
 
@@ -169,8 +169,8 @@ class TabulatedEOS {
     }
     int lb = static_cast<int>((lrho-lrho_min)/dlrho);
     int ub = lb + 1;
-    auto& lrho_view = GetView<loc>(m_log_rho);
-    auto& le_view = GetView<loc>(m_log_e);
+    const auto& lrho_view = GetView<loc>(m_log_rho);
+    const auto& le_view = GetView<loc>(m_log_e);
     return exp(Interpolate(lrho, lrho_view(lb), lrho_view(ub), le_view(lb), le_view(ub)));
   }
 
@@ -197,8 +197,8 @@ class TabulatedEOS {
     }
     int lb = static_cast<int>((lrho-lrho_min)/dlrho);
     int ub = lb + 1;
-    auto& lrho_view = GetView<loc>(m_log_rho);
-    auto& ye_view = GetView<loc>(m_ye);
+    const auto& lrho_view = GetView<loc>(m_log_rho);
+    const auto& ye_view = GetView<loc>(m_ye);
     return Interpolate(lrho, lrho_view(lb), lrho_view(ub), ye_view(lb), ye_view(ub));
   }
 
@@ -216,11 +216,11 @@ class TabulatedEOS {
  private:
   template<LocationTag loc>
   KOKKOS_INLINE_FUNCTION
-  auto& GetView(const DualArray1D<Real>& arr) const {
+  decltype(auto) GetView(const DualArray1D<Real>& arr) const {
     if constexpr (loc == LocationTag::Host) {
-      return arr.h_view;
+      return arr.view_host();
     } else {
-      return arr.d_view;
+      return arr.view_device();
     }
   }
 
@@ -230,8 +230,8 @@ class TabulatedEOS {
   Real GetRhoFromVar(Real var, const DualArray1D<Real>& arr_var) const {
     int lb = 0;
     int ub = m_nn-1;
-    auto& v_view = GetView<loc>(arr_var);
-    auto& lrho_view = GetView<loc>(m_log_rho);
+    const auto& v_view = GetView<loc>(arr_var);
+    const auto& lrho_view = GetView<loc>(m_log_rho);
     // Do a binary search for the lower and upper indices of arr_var
     while (ub - lb > 1) {
       int idx = (lb + ub)/2;

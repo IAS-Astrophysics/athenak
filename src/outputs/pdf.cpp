@@ -274,7 +274,8 @@ void PDFOutput::LoadOutputData(Mesh *pm) {
       }
     }
     auto res = scatter.access();
-    Real weight = size.d_view(m).dx1*size.d_view(m).dx2*size.d_view(m).dx3;
+    Real weight =
+        size.view_device()(m).dx1*size.view_device()(m).dx2*size.view_device()(m).dx3;
     weight *= mass_weighted == false
               ? 1.0
               : u0_(m, IDN, k, j, i);

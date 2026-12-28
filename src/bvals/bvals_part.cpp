@@ -36,9 +36,9 @@ void UpdateGID(int &newgid, NeighborBlock nghbr, int myrank, int *pcounter,
 #if MPI_PARALLEL_ENABLED
   if (nghbr.rank != myrank) {
     int index = Kokkos::atomic_fetch_add(pcounter,1);
-    slist.d_view(index).prtcl_indx = p;
-    slist.d_view(index).dest_gid   = nghbr.gid;
-    slist.d_view(index).dest_rank  = nghbr.rank;
+    slist.view_device()(index).prtcl_indx = p;
+    slist.view_device()(index).dest_gid   = nghbr.gid;
+    slist.view_device()(index).dest_rank  = nghbr.rank;
   }
 #endif
   return;
@@ -68,25 +68,28 @@ TaskStatus ParticlesBoundaryValues::SetNewPrtclGID() {
   Kokkos::realloc(sendlist, static_cast<int>(0.1*npart));
   par_for("part_update",DevExeSpace(),0,(npart-1), KOKKOS_LAMBDA(const int p) {
     int m = pi(PGID,p) - gids;
-    int mylevel = mblev.d_view(m);
+    int mylevel = mblev.view_device()(m);
     Real x1 = pr(IPX,p);
     Real x2 = pr(IPY,p);
     Real x3 = pr(IPZ,p);
 
     // length of MeshBlock in each direction
-    Real lx = (mbsize.d_view(m).x1max - mbsize.d_view(m).x1min);
-    Real ly = (mbsize.d_view(m).x2max - mbsize.d_view(m).x2min);
-    Real lz = (mbsize.d_view(m).x3max - mbsize.d_view(m).x3min);
+    Real lx = (mbsize.view_device()(m).x1max - mbsize.view_device()(m).x1min);
+    Real ly = (mbsize.view_device()(m).x2max - mbsize.view_device()(m).x2min);
+    Real lz = (mbsize.view_device()(m).x3max - mbsize.view_device()(m).x3min);
 
     // integer offset of particle relative to center of MeshBlock (-1,0,+1)
-    int ix = static_cast<int>((x1 - mbsize.d_view(m).x1min + lx)/lx) - 1;
-    int iy = static_cast<int>((x2 - mbsize.d_view(m).x2min + ly)/ly) - 1;
-    int iz = static_cast<int>((x3 - mbsize.d_view(m).x3min + lz)/lz) - 1;
+    int ix = static_cast<int>((x1 - mbsize.view_device()(m).x1min + lx)/lx) - 1;
+    int iy = static_cast<int>((x2 - mbsize.view_device()(m).x2min + ly)/ly) - 1;
+    int iz = static_cast<int>((x3 - mbsize.view_device()(m).x3min + lz)/lz) - 1;
 
     // sublock indices for faces and edges with S/AMR
-    int fx = (x1 < 0.5*(mbsize.d_view(m).x1min + mbsize.d_view(m).x1max))? 0 : 1;
-    int fy = (x2 < 0.5*(mbsize.d_view(m).x2min + mbsize.d_view(m).x2max))? 0 : 1;
-    int fz = (x3 < 0.5*(mbsize.d_view(m).x3min + mbsize.d_view(m).x3max))? 0 : 1;
+    int fx = (x1 < 0.5*(mbsize.view_device()(m).x1min + mbsize.view_device()(m).x1max))?
+        0 : 1;
+    int fy = (x2 < 0.5*(mbsize.view_device()(m).x2min + mbsize.view_device()(m).x2max))?
+        0 : 1;
+    int fz = (x3 < 0.5*(mbsize.view_device()(m).x3min + mbsize.view_device()(m).x3max))?
+        0 : 1;
     fy = multi_d ? fy : 0;
     fz = three_d ? fz : 0;
 
@@ -96,59 +99,61 @@ TaskStatus ParticlesBoundaryValues::SetNewPrtclGID() {
         if (iy == 0) {
           // x1 face
           int indx = NeighborIndex(ix,0,0,0,0);           // neighbor at same level
-          if (nghbr.d_view(m,indx).lev > mylevel) {       // neighbor at finer level
+          // neighbor at finer level
+          if (nghbr.view_device()(m,indx).lev > mylevel) {
             indx = NeighborIndex(ix,0,0,fy,fz);
           }
-          while (nghbr.d_view(m,indx).gid < 0) {indx++;}  // neighbor at coarser level
-          UpdateGID(pi(PGID,p), nghbr.d_view(m,indx), myrank, pcounter, psendl, p);
+          // neighbor at coarser level
+          while (nghbr.view_device()(m,indx).gid < 0) {indx++;}
+          UpdateGID(pi(PGID,p), nghbr.view_device()(m,indx), myrank, pcounter, psendl, p);
         } else if (ix == 0) {
           // x2 face
           int indx = NeighborIndex(0,iy,0,0,0);
-          if (nghbr.d_view(m,indx).lev > mylevel) {
+          if (nghbr.view_device()(m,indx).lev > mylevel) {
             indx = NeighborIndex(0,iy,0,fx,fz);
           }
-          while (nghbr.d_view(m,indx).gid < 0) {indx++;}
-          UpdateGID(pi(PGID,p), nghbr.d_view(m,indx), myrank, pcounter, psendl, p);
+          while (nghbr.view_device()(m,indx).gid < 0) {indx++;}
+          UpdateGID(pi(PGID,p), nghbr.view_device()(m,indx), myrank, pcounter, psendl, p);
         } else {
           // x1x2 edge
           int indx = NeighborIndex(ix,iy,0,0,0);
-          if (nghbr.d_view(m,indx).lev > mylevel) {
+          if (nghbr.view_device()(m,indx).lev > mylevel) {
             indx = NeighborIndex(ix,iy,0,fz,0);
           }
-          while (nghbr.d_view(m,indx).gid < 0) {indx++;}
-          UpdateGID(pi(PGID,p), nghbr.d_view(m,indx), myrank, pcounter, psendl, p);
+          while (nghbr.view_device()(m,indx).gid < 0) {indx++;}
+          UpdateGID(pi(PGID,p), nghbr.view_device()(m,indx), myrank, pcounter, psendl, p);
         }
       } else if (iy == 0) {
         if (ix == 0) {
           // x3 face
           int indx = NeighborIndex(0,0,iz,0,0);
-          if (nghbr.d_view(m,indx).lev > mylevel) {
+          if (nghbr.view_device()(m,indx).lev > mylevel) {
             indx = NeighborIndex(0,0,iz,fx,fy);
           }
-          while (nghbr.d_view(m,indx).gid < 0) {indx++;}
-          UpdateGID(pi(PGID,p), nghbr.d_view(m,indx), myrank, pcounter, psendl, p);
+          while (nghbr.view_device()(m,indx).gid < 0) {indx++;}
+          UpdateGID(pi(PGID,p), nghbr.view_device()(m,indx), myrank, pcounter, psendl, p);
         } else {
           // x3x1 edge
           int indx = NeighborIndex(ix,0,iz,0,0);
-          if (nghbr.d_view(m,indx).lev > mylevel) {
+          if (nghbr.view_device()(m,indx).lev > mylevel) {
             indx = NeighborIndex(ix,0,iz,fy,0);
           }
-          while (nghbr.d_view(m,indx).gid < 0) {indx++;}
-          UpdateGID(pi(PGID,p), nghbr.d_view(m,indx), myrank, pcounter, psendl, p);
+          while (nghbr.view_device()(m,indx).gid < 0) {indx++;}
+          UpdateGID(pi(PGID,p), nghbr.view_device()(m,indx), myrank, pcounter, psendl, p);
         }
       } else {
         if (ix == 0) {
           // x2x3 edge
           int indx = NeighborIndex(0,iy,iz,0,0);
-          if (nghbr.d_view(m,indx).lev > mylevel) {
+          if (nghbr.view_device()(m,indx).lev > mylevel) {
             indx = NeighborIndex(0,iy,iz,fx,0);
           }
-          while (nghbr.d_view(m,indx).gid < 0) {indx++;}
-          UpdateGID(pi(PGID,p), nghbr.d_view(m,indx), myrank, pcounter, psendl, p);
+          while (nghbr.view_device()(m,indx).gid < 0) {indx++;}
+          UpdateGID(pi(PGID,p), nghbr.view_device()(m,indx), myrank, pcounter, psendl, p);
         } else {
           // corners
           int indx = NeighborIndex(ix,iy,iz,0,0);
-          UpdateGID(pi(PGID,p), nghbr.d_view(m,indx), myrank, pcounter, psendl, p);
+          UpdateGID(pi(PGID,p), nghbr.view_device()(m,indx), myrank, pcounter, psendl, p);
         }
       }
 
@@ -187,7 +192,7 @@ TaskStatus ParticlesBoundaryValues::CountSendsAndRecvs() {
 #if MPI_PARALLEL_ENABLED
   // Sort sendlist on host by destrank.
   namespace KE = Kokkos::Experimental;
-  std::sort(KE::begin(sendlist.h_view), KE::end(sendlist.h_view), SortByRank);
+  std::sort(KE::begin(sendlist.view_host()), KE::end(sendlist.view_host()), SortByRank);
   // sync sendlist host array with device.  This results in sorted array on device
   sendlist.template modify<HostMemSpace>();
   sendlist.template sync<DevExeSpace>();
@@ -197,15 +202,15 @@ TaskStatus ParticlesBoundaryValues::CountSendsAndRecvs() {
   sends_thisrank.clear();
   if (nprtcl_send > 0) {
     int &myrank = global_variable::my_rank;
-    int rank = sendlist.h_view(0).dest_rank;
+    int rank = sendlist.view_host()(0).dest_rank;
     int nprtcl = 1;
 
     for (int n=1; n<nprtcl_send; ++n) {
-      if (sendlist.h_view(n).dest_rank == rank) {
+      if (sendlist.view_host()(n).dest_rank == rank) {
         ++nprtcl;
       } else {
         sends_thisrank.emplace_back(ParticleMessageData(myrank,rank,nprtcl));
-        rank = sendlist.h_view(n).dest_rank;
+        rank = sendlist.view_host()(n).dest_rank;
         nprtcl = 1;
       }
     }
@@ -351,8 +356,9 @@ TaskStatus ParticlesBoundaryValues::PackAndSendPrtcls() {
     auto &pi = pmy_part->prtcl_idata;
     auto &rsendbuf = prtcl_rsendbuf;
     auto &isendbuf = prtcl_isendbuf;
+    auto slist = sendlist.view_device();
     par_for("ppack",DevExeSpace(),0,(nprtcl_send-1), KOKKOS_LAMBDA(const int n) {
-      int p = sendlist.d_view(n).prtcl_indx;
+      int p = slist(n).prtcl_indx;
       for (int i=0; i<nidata; ++i) {
         isendbuf(nidata*n + i) = pi(i,p);
       }
@@ -422,7 +428,7 @@ TaskStatus ParticlesBoundaryValues::RecvAndUnpackPrtcls() {
 #if MPI_PARALLEL_ENABLED
   // Sort sendlist on host by index in particle array
   namespace KE = Kokkos::Experimental;
-  std::sort(KE::begin(sendlist.h_view), KE::end(sendlist.h_view), SortByIndex);
+  std::sort(KE::begin(sendlist.view_host()), KE::end(sendlist.view_host()), SortByIndex);
   // sync sendlist host array with device.  This results in sorted array on device
   sendlist.template modify<HostMemSpace>();
   sendlist.template sync<DevExeSpace>();
@@ -469,12 +475,15 @@ TaskStatus ParticlesBoundaryValues::RecvAndUnpackPrtcls() {
     auto &rrecvbuf = prtcl_rrecvbuf;
     auto &irecvbuf = prtcl_irecvbuf;
     int &npart = pmy_part->nprtcl_thispack;
+    int nsend = nprtcl_send;
+    auto slist = sendlist.view_device();
     par_for("punpack",DevExeSpace(),0,(nprtcl_recv-1), KOKKOS_LAMBDA(const int n) {
       int p;
-      if (n < nprtcl_send) {
-        p = sendlist.d_view(n).prtcl_indx; // place particles in holes created by sends
+      if (n < nsend) {
+        // place particles in holes created by sends
+        p = slist(n).prtcl_indx;
       } else {
-        p = npart + (n - nprtcl_send);     // place particle at end of arrays
+        p = npart + (n - nsend);     // place particle at end of arrays
       }
       for (int i=0; i<nidata; ++i) {
         pi(i,p) = irecvbuf(nidata*n + i);
@@ -495,9 +504,9 @@ TaskStatus ParticlesBoundaryValues::RecvAndUnpackPrtcls() {
     int i_next_hole = nprtcl_recv;
     for (int n=1; n<=nremain; ++n) {
       int nend = npart-n;
-      if (nend > sendlist.h_view(i_last_hole).prtcl_indx) {
+      if (nend > sendlist.view_host()(i_last_hole).prtcl_indx) {
         // copy particle from end into hole
-        int next_hole = sendlist.h_view(i_next_hole).prtcl_indx;
+        int next_hole = sendlist.view_host()(i_next_hole).prtcl_indx;
         auto rdest = Kokkos::subview(pmy_part->prtcl_rdata, Kokkos::ALL, next_hole);
         auto rsrc  = Kokkos::subview(pmy_part->prtcl_rdata, Kokkos::ALL, nend);
         Kokkos::deep_copy(rdest, rsrc);

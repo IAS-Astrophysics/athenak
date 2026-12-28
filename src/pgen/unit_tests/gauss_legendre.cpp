@@ -78,9 +78,9 @@ void ProblemGenerator::GaussLegendre(ParameterInput *pin, const bool restart) {
 
     // iterate over the angles
     for (int ip = 0; ip < grid.nangles; ++ip) {
-      Real theta = grid.polar_pos.h_view(ip,0);
-      Real phi = grid.polar_pos.h_view(ip,1);
-      Real weight = grid.int_weights.h_view(ip);
+      Real theta = grid.polar_pos.view_host()(ip,0);
+      Real phi = grid.polar_pos.view_host()(ip,1);
+      Real weight = grid.int_weights.view_host()(ip);
       SWSphericalHarm(&ylmR1,&ylmI1, ls[n1], ms[n1], 0, theta, phi);
       SWSphericalHarm(&ylmR2,&ylmI2, ls[n2], ms[n2], 0, theta, phi);
       // complex conjugate
