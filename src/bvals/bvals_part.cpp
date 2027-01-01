@@ -46,6 +46,18 @@ void UpdateGID(int &newgid, NeighborBlock nghbr, int myrank, int *pcounter,
 
 namespace {
 
+// Wrap a single periodic crossing using the distance past the crossed face.
+// A tiny overshoot at xmin can round back to xmax, which the new owner excludes.
+KOKKOS_INLINE_FUNCTION
+Real WrapPeriodicPosition(Real x, Real xmin, Real xmax) {
+  if (x < xmin) {
+    Real wrapped = xmax - (xmin - x);
+    return (wrapped == xmax) ? Kokkos::nextafter(xmax, xmin) : wrapped;
+  }
+  if (x >= xmax) return xmin + (x - xmax);
+  return x;
+}
+
 template <typename NeighborViewType>
 KOKKOS_INLINE_FUNCTION
 int InitializedNeighborIndex(const NeighborViewType &nghbr, const int m, int indx) {
@@ -258,22 +270,9 @@ TaskStatus ParticlesBoundaryValues::SetNewPrtclGID() {
       }
       UpdateGID(pi(PGID,p), nghbr.d_view(m,indx), myrank, pcounter, psendl, p);
 
-      // reset x,y,z positions if particle crosses Mesh boundary using periodic BCs
-      if (x1 < meshsize.x1min) {
-        pr(IPX,p) += (meshsize.x1max - meshsize.x1min);
-      } else if (x1 >= meshsize.x1max) {
-        pr(IPX,p) -= (meshsize.x1max - meshsize.x1min);
-      }
-      if (x2 < meshsize.x2min) {
-        pr(IPY,p) += (meshsize.x2max - meshsize.x2min);
-      } else if (x2 >= meshsize.x2max) {
-        pr(IPY,p) -= (meshsize.x2max - meshsize.x2min);
-      }
-      if (x3 < meshsize.x3min) {
-        pr(IPZ,p) += (meshsize.x3max - meshsize.x3min);
-      } else if (x3 >= meshsize.x3max) {
-        pr(IPZ,p) -= (meshsize.x3max - meshsize.x3min);
-      }
+      pr(IPX,p) = WrapPeriodicPosition(x1, meshsize.x1min, meshsize.x1max);
+      pr(IPY,p) = WrapPeriodicPosition(x2, meshsize.x2min, meshsize.x2max);
+      pr(IPZ,p) = WrapPeriodicPosition(x3, meshsize.x3min, meshsize.x3max);
     }
   });
 #if MPI_PARALLEL_ENABLED
