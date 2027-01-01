@@ -31,6 +31,18 @@ add_executable(
         coordinates/coordinates.cpp
         coordinates/excision.cpp
 
+        cyclic_zoom/cyclic_zoom.cpp
+        cyclic_zoom/zoom_criteria.cpp
+        cyclic_zoom/zoom_data.cpp
+        cyclic_zoom/zoom_datablock.cpp
+        cyclic_zoom/zoom_fluxes.cpp
+        cyclic_zoom/zoom_loadbalance.cpp
+        cyclic_zoom/zoom_mesh.cpp
+        cyclic_zoom/zoom_refinement.cpp
+        cyclic_zoom/zoom_region.cpp
+        cyclic_zoom/zoom_restart.cpp
+        cyclic_zoom/zoom_srcterms.cpp
+
         diffusion/ambipolar.cpp
         diffusion/conduction.cpp
         diffusion/resistivity.cpp
@@ -102,7 +114,17 @@ add_executable(
 
         outputs/io_wrapper.cpp
         outputs/outputs.cpp
-        outputs/basetype_output.cpp
+        outputs/output_type.cpp
+        outputs/output_vars/output_vars.cpp
+        outputs/output_vars/hydro_output.cpp
+        outputs/output_vars/mhd_output.cpp
+        outputs/output_vars/rad_output.cpp
+        outputs/output_vars/adm_output.cpp
+        outputs/output_vars/z4c_output.cpp
+        outputs/output_vars/dyngr_output.cpp
+        outputs/output_vars/grav_output.cpp
+        outputs/output_vars/turb_output.cpp
+        outputs/output_vars/particle_output.cpp
         outputs/cartgrid.cpp
         outputs/derived_variables.cpp
         outputs/binary.cpp

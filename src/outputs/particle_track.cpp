@@ -425,7 +425,7 @@ bool TagIsSelected(int tag, ParticleTrackSelection mode, int slice_start, int sl
 
 ParticleTrackOutput::ParticleTrackOutput(ParameterInput *pin, Mesh *pm,
                                          OutputParameters op) :
-    BaseTypeOutput(pin, pm, op),
+    OutputType(pin, pm, op),
     population_name(pin->GetOrAddString(op.block_name, "population", "particles")),
     selection_mode(ParticleTrackSelection::all),
     slice_start(0),

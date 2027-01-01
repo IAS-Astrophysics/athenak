@@ -30,8 +30,6 @@ class Tmunu {
     I_Tmunu_E, I_Tmunu_Sx, I_Tmunu_Sy, I_Tmunu_Sz,
     N_Tmunu
   };
-  // Names of Tmunu variables
-  static char const * const Tmunu_names[N_Tmunu];
 
   // Number of spatial dimensions (3+1 gravity)
   int const NDIM = 3;

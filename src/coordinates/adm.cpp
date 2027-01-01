@@ -17,13 +17,6 @@
 #include "z4c/z4c.hpp"
 
 namespace adm {
-char const * const ADM::ADM_names[ADM::nadm] = {
-  "adm_gxx", "adm_gxy", "adm_gxz", "adm_gyy", "adm_gyz", "adm_gzz",
-  "adm_Kxx", "adm_Kxy", "adm_Kxz", "adm_Kyy", "adm_Kyz", "adm_Kzz",
-  "adm_psi4",
-  "adm_alpha", "adm_betax", "adm_betay", "adm_betaz",
-};
-
 //----------------------------------------------------------------------------------------
 // constructor: initializes data structures and parameters
 ADM::ADM(MeshBlockPack *ppack, ParameterInput *pin):

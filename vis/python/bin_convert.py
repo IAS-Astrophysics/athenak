@@ -85,7 +85,6 @@ The read_*(...) functions return a filedata dictionary-like object with
 
 import numpy as np
 import os
-import h5py
 import glob
 
 
@@ -432,6 +431,60 @@ def read_coarsened_binary(filename):
     return filedata
 
 
+def find_rank_files(rank0_filename, reader):
+    """
+    Finds the files written by every rank for one output (single_file_per_rank).
+
+    Every rank writes its own file, and a rank's file is smaller than another's when
+    it holds fewer MeshBlocks, so all files are kept. A rank directory left over from
+    an earlier run on more ranks can hold a stale file of the same name: files whose
+    time or cycle differ from rank 0's are skipped, with a warning.
+
+    args:
+      rank0_filename - string
+          filename of the rank 0 file
+      reader - function
+          read_binary or read_coarsened_binary
+
+    returns:
+      rank_files - list of strings
+          the files to combine, rank 0 first
+    """
+    pattern = (
+        os.path.dirname(rank0_filename).replace("rank_00000000", "rank_*")
+        + "/"
+        + os.path.basename(rank0_filename)
+    )
+    rank_files = sorted(glob.glob(pattern))
+    if len(rank_files) == 0:
+        raise FileNotFoundError(f"no files match {pattern}")
+    rank0 = reader(rank_files[0])
+    current = []
+    for rank_file in rank_files:
+        filedata = reader(rank_file) if rank_file != rank_files[0] else rank0
+        if (filedata["time"], filedata["cycle"]) == (rank0["time"], rank0["cycle"]):
+            current.append(rank_file)
+        else:
+            print(
+                f"Warning: skipping {rank_file}: its time {filedata['time']} and "
+                f"cycle {filedata['cycle']} differ from rank 0's"
+            )
+    return current
+
+
+def check_unique_meshblocks(filedata):
+    """
+    Raises an error if a MeshBlock (logical location and level) appears more than
+    once in combined per-rank data.
+    """
+    locations = [tuple(loc) for loc in filedata["mb_logical"]]
+    if len(set(locations)) != len(locations):
+        raise ValueError(
+            "the same MeshBlock appears in more than one rank's file; the rank "
+            "directories may hold files from different runs"
+        )
+
+
 def read_all_ranks_binary(rank0_filename):
     """
     Reads binary files from all ranks and combines them into a single dictionary.
@@ -444,26 +497,7 @@ def read_all_ranks_binary(rank0_filename):
       combined_filedata - dict
           dictionary of combined fluid file data from all ranks
     """
-    # Determine the directory and base filename pattern
-    # rank0_dir = os.path.dirname(rank0_filename)
-    # rank0_base = os.path.basename(rank0_filename).replace("rank_00000000", "rank_*")
-    # Find all rank files
-    rank_files = sorted(
-        glob.glob(
-            os.path.dirname(rank0_filename).replace("rank_00000000", "rank_*")
-            + "/"
-            + os.path.basename(rank0_filename)
-        )
-    )
-    file_sizes = np.array([os.path.getsize(file) for file in rank_files])
-    if len(np.unique(file_sizes)) > 1:
-        unique_file_sizes = np.unique(file_sizes)
-        larger_file_size = max(unique_file_sizes)
-        rank_files = [
-            file
-            for file, size in zip(rank_files, file_sizes)
-            if size == larger_file_size
-        ]
+    rank_files = find_rank_files(rank0_filename, read_binary)
 
     # Read the rank 0 file to get the metadata
     rank0_filedata = read_binary(rank_files[0])
@@ -517,6 +551,7 @@ def read_all_ranks_binary(rank0_filename):
     combined_filedata["nx2_out_mb"] = rank0_filedata["nx2_out_mb"]
     combined_filedata["nx3_out_mb"] = rank0_filedata["nx3_out_mb"]
 
+    check_unique_meshblocks(combined_filedata)
     return combined_filedata
 
 
@@ -532,22 +567,10 @@ def read_all_ranks_coarsened_binary(rank0_filename):
       combined_filedata - dict
           dictionary of combined fluid file data from all ranks
     """
-    # Determine the directory and base filename pattern
-    # rank0_dir = os.path.dirname(rank0_filename)
-    # rank0_base = os.path.basename(rank0_filename).replace("rank_00000000", "rank_*")
-
-    # Find all rank files
-    rank_files = sorted(
-        glob.glob(
-            os.path.dirname(rank0_filename).replace("rank_00000000", "rank_*")
-            + "/"
-            + os.path.basename(rank0_filename)
-        )
-    )
-    # print(rank_files)
+    rank_files = find_rank_files(rank0_filename, read_coarsened_binary)
 
     # Read the rank 0 file to get the metadata
-    rank0_filedata = read_coarsened_binary(rank0_filename)
+    rank0_filedata = read_coarsened_binary(rank_files[0])
 
     # Initialize combined filedata with rank 0 data
     combined_filedata = rank0_filedata.copy()
@@ -598,6 +621,7 @@ def read_all_ranks_coarsened_binary(rank0_filename):
     combined_filedata["nx2_out_mb"] = rank0_filedata["nx2_out_mb"]
     combined_filedata["nx3_out_mb"] = rank0_filedata["nx3_out_mb"]
 
+    check_unique_meshblocks(combined_filedata)
     return combined_filedata
 
 
@@ -1726,6 +1750,8 @@ def write_athdf(filename, fdata, varsize_bytes=4, locsize_bytes=8):
       locsize_bytes - int (default=8, options=4,8)
           number of bytes to use for output location data
     """
+    # imported here so that reading bin files does not require h5py
+    import h5py
 
     if varsize_bytes not in [4, 8]:
         raise ValueError(f"varsizebytes must be 4 or 8, not {varsize_bytes}")

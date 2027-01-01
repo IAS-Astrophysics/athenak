@@ -1,0 +1,156 @@
+# AthenaK input file for tests of the output types and output variables
+# (tst/test_suite/outputs/test_outputs_cpu.py): a large-amplitude oblique MHD wave
+# in 3D, run for 10 cycles, writing every file type the test reads back. The mesh has
+# different lengths in all three directions so that swapping any two components would
+# be detected.
+
+<comment>
+problem   = output tests (MHD linear wave)
+
+<job>
+basename  = OutTest
+
+<mesh>
+nghost    = 2
+nx1       = 32
+x1min     = 0.0
+x1max     = 3.0
+ix1_bc    = periodic
+ox1_bc    = periodic
+
+nx2       = 16
+x2min     = 0.0
+x2max     = 1.5
+ix2_bc    = periodic
+ox2_bc    = periodic
+
+nx3       = 16
+x3min     = 0.0
+x3max     = 0.75       # differs from x2, so the wave has no x2<->x3 symmetry
+ix3_bc    = periodic
+ox3_bc    = periodic
+
+<meshblock>
+nx1       = 8
+nx2       = 8
+nx3       = 8
+
+<time>
+evolution  = dynamic
+integrator = rk2
+cfl_number = 0.3
+nlim       = 10
+tlim       = 1.0
+ndiag      = 1
+
+<mhd>
+eos         = ideal
+reconstruct = plm
+rsolver     = hlld
+gamma       = 1.66666666667
+dfloor      = 1.0e-10   # raised by the event-log test so the floor is applied
+
+<problem>
+pgen_name = linear_wave
+wave_flag = 0
+amp       = 0.1
+dens      = 1.0
+pgas      = 0.6
+vx0       = 0.0
+vy0       = 0.0
+vz0       = 0.0
+bx0       = 1.0
+by0       = 1.4142136
+bz0       = 0.5
+along_x1  = false
+along_x2  = false
+along_x3  = false
+
+# history every cycle, at full precision so it can be compared with the bin data
+<output1>
+file_type   = hst
+dcycle      = 1
+data_format = %.15e
+
+# event counters every cycle
+<output2>
+file_type = log
+dcycle    = 1
+
+# restart files every 5 cycles
+<output3>
+file_type = rst
+dcycle    = 5
+
+# the same primitive variables in four file types
+<output4>
+file_type = bin
+variable  = mhd_w_bcc
+dcycle    = 5
+
+<output5>
+file_type = vtk
+variable  = mhd_w_bcc
+dcycle    = 5
+
+<output6>
+file_type   = tab
+variable    = mhd_w_bcc
+dcycle      = 5
+slice_x2    = 0.7
+slice_x3    = 0.4
+data_format = %.9e
+
+<output7>
+file_type      = cbin
+variable       = mhd_w_bcc
+dcycle         = 5
+coarsen_factor = 2
+
+# conserved variables, to check against the primitives and the history
+<output8>
+file_type = bin
+variable  = mhd_u
+dcycle    = 5
+
+# volume-weighted PDF of density (range chosen so some cells fall outside it)
+<output9>
+file_type = pdf
+variable    = mhd_w_d
+dcycle      = 5
+bin_min     = 0.97
+bin_max     = 1.03
+nbin        = 12
+logscale    = false
+data_format = %.15e
+
+# derived variables, each recomputed in Python from mhd_w_bcc
+<output10>
+file_type = bin
+variable  = mhd_jz
+dcycle    = 5
+
+<output11>
+file_type = bin
+variable  = mhd_j2
+dcycle    = 5
+
+<output12>
+file_type = bin
+variable  = mhd_bmag
+dcycle    = 5
+
+<output13>
+file_type = bin
+variable  = mhd_divb
+dcycle    = 5
+
+<output14>
+file_type = bin
+variable  = mhd_wz
+dcycle    = 5
+
+<output15>
+file_type = bin
+variable  = mhd_w2
+dcycle    = 5

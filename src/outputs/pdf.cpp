@@ -8,8 +8,8 @@
 //  PDFs can be 1d or 2d and can be either mass or weightume weighted.
 //  the user can specify more than one pdf to be calculated
 //  each pdf will be stored in its own directory with a new file for each output
-//  the user should be able to specify either from the var_choice listed in outputs.hpp
-//  or by specifying a custom variable in the pgen
+//  the user should be able to specify either from the variables in the module output
+//  tables (outputs/output_vars/) or by specifying a custom variable in the pgen
 //  but I will need to figure out how to do multiple user defined variables
 //
 //  The user must also specify the number of bins and the range of the bins and
@@ -41,10 +41,10 @@
 
 
 //----------------------------------------------------------------------------------------
-// Constructor: also calls BaseTypeOutput base class constructor
+// Constructor: also calls OutputType base class constructor
 // this is not right yet
 PDFOutput::PDFOutput(ParameterInput *pin, Mesh *pm, OutputParameters op) :
-  BaseTypeOutput(pin, pm, op) , pdf_data(op.nbin2 == 0 ? 1 : 2, op.nbin, op.nbin2) {
+  OutputType(pin, pm, op) , pdf_data(op.nbin2 == 0 ? 1 : 2, op.nbin, op.nbin2) {
   // create directories for outputs
   // create a new directory for each pdf
   std::string dir_name;
@@ -160,14 +160,9 @@ PDFOutput::PDFOutput(ParameterInput *pin, Mesh *pm, OutputParameters op) :
 //  appropriate LoadXXXData() function for that physics
 
 void PDFOutput::LoadOutputData(Mesh *pm) {
-  // Calculate derived variables, if required
-  // if out_params.variable or out_params.variable_2 not a derived
-  // then ComputeDerivedVariable does nothing, so this should be fine
-  // although maybe not optimal -- should probably have a way to
-  // know beforehand which needs to be computed
+  // Calculate derived variables (for both variable and variable_2), if required
   if (out_params.contains_derived) {
-    ComputeDerivedVariable(out_params.variable, pm);
-    ComputeDerivedVariable(out_params.variable_2, pm);
+    ComputeDerivedOutputs(pm);
   }
 
   // Pointer for initial determination

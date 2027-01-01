@@ -46,11 +46,11 @@ namespace {
 } // namespace
 
 //----------------------------------------------------------------------------------------
-// ctor: also calls BaseTypeOutput base class constructor
+// ctor: also calls OutputType base class constructor
 // Checks compatibility options for VTK outputs
 
 ParticleVTKOutput::ParticleVTKOutput(ParameterInput *pin, Mesh *pm, OutputParameters op) :
-  BaseTypeOutput(pin, pm, op), npout_thisrank(0), npout_total(0) {
+  OutputType(pin, pm, op), npout_thisrank(0), npout_total(0) {
   if (out_params.gid >= 0) {
     FatalParticleVTKOutput(
         "file_type=pvtk does not support gid filtering; omit gid or use gid=-1");
