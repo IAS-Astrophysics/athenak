@@ -165,6 +165,9 @@ class MHD {
   DvceArray4D<bool> fofc;  // flag for each cell to indicate if FOFC is needed
   DvceArray5D<bool> fofc_scal;  // flag to indicate if FOFC for scalar is needed
   bool use_fofc = false;   // flag to enable FOFC
+  // per-cell FOFC flag counts and T-floor tau (like u0) over the last step, on request
+  enum {FD_DMP, FD_C2P, FD_SCAL, FD_TCLAMP, N_FD};
+  DvceArray5D<Real> floor_diag;
 
   bool has_explicit_viscosity = false;
   bool has_explicit_conduction = false;

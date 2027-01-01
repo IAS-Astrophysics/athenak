@@ -11,16 +11,16 @@
 //! The original RHINE (https://git.gsi.de/nucastro_public/rhine) is a host-only,
 //! zero-allocation C++ translation of the RHINE Fortran modules.  Here it is split into:
 //!   * HostNeuralNet  - host-only parser for one model_N.txt file (uses std::ifstream).
-//!   * RhineNets      - the 16 networks' weights stored in Kokkos DvceArrays, with
+//!   * RhineNets      - the 15 networks' weights stored in Kokkos DvceArrays, with
 //!                      KOKKOS_INLINE_FUNCTION evaluation callable inside par_for kernels.
 //!
 //! Usage:
 //!   RhineNets nets;                 // member of the RHINE class
-//!   nets.InitFromFiles(models_dir); // host: parse the 16 files, deep_copy to device
+//!   nets.InitFromFiles(models_dir); // host: parse the 15 files, deep_copy to device
 //!   ...
 //!   nets.run(rho, tmev, ye, yn, ya, yh, ah, drho, dt,
-//!            ye0, yn0, ya0, yh0, ah0, mass0,
-//!            dye, dyn, dyp, dya, dyh, dah, dma, fnu, pmode);   // device
+//!            ye0, yn0, ya0, yh0, ah0,
+//!            dye, dyn, dyp, dya, dyh, dah, fnu, pmode);   // device
 
 #include <fstream>
 #include <limits>
@@ -34,11 +34,11 @@
 namespace rhine {
 
 // ---------------------------------------------------------------------------
-// Compile-time bounds (largest layer/input sizes across the 16 RHINE networks)
+// Compile-time bounds (largest layer/input sizes across the RHINE networks)
 // ---------------------------------------------------------------------------
 constexpr int  MAX_DIN  = 9;
 constexpr int  MAX_H    = 128;   // covers both hidden layers h1 and h2
-constexpr int  NUM_NETS = 16;
+constexpr int  NUM_NETS = 15;
 
 constexpr Real L10       = 2.302585092994046;   // ln(10)
 constexpr Real EXP_CLAMP = 511.5;               // Fortran expo clamp (=5*0.1*1023)
@@ -53,11 +53,12 @@ constexpr Real LT9QSE = 0.6989700043360187;     // log10(T9QSE) = log10(5)
 constexpr Real LT9YA  = 0.4771212547196624;     // log10(T9YA)  = log10(3)
 
 // ---------------------------------------------------------------------------
-// Network ordering: model_1.txt ... model_16.txt map to these indices.
+// Network ordering: model_2.txt ... model_16.txt map to these indices (model_1, the
+// mass excess, is replaced by the EOS's mass formula).
 // ---------------------------------------------------------------------------
+constexpr int FIRST_MODEL = 2;
 enum NetIndex {
-  N_MA = 0,     // model_1  : average mass excess
-  N_YN_QSE,     // model_2
+  N_YN_QSE = 0, // model_2
   N_YP_QSE,     // model_3
   N_YA_QSE,     // model_4
   N_YH_QSE,     // model_5
@@ -230,7 +231,7 @@ struct RhineNets {
 
     for (int n = 0; n < NUM_NETS; ++n) {
       HostNeuralNet net;
-      net.load(path + "/model_" + std::to_string(n + 1) + ".txt");
+      net.load(path + "/model_" + std::to_string(n + FIRST_MODEL) + ".txt");
 
       h_para(n) = net.para;
       h_din(n)  = net.d_in;
@@ -351,17 +352,6 @@ struct RhineNets {
     yp = exp10(yp);
     ya = exp10(ya);
     yh = exp10(yh);
-  }
-
-  // -----------------------------------------------------------------------
-  // Device: mass excess and neutrino-loss fraction.
-  // -----------------------------------------------------------------------
-  KOKKOS_INLINE_FUNCTION
-  void getMa(const Real* x, Real zh, Real& ma, Real& fnu) const {
-    { const Real x4[4] = { x[0], x[1], x[2], x[6] };
-      fnu = forward(N_FNU, x4); }
-    { const Real x6[6] = { zh / x[6], x[6], x[3], x[8], x[4], x[5] };
-      ma  = forward(N_MA, x6); }
   }
 
   // -----------------------------------------------------------------------
@@ -554,43 +544,22 @@ struct RhineNets {
   }
 
   // -----------------------------------------------------------------------
-  // Device: mass excess m-tilde [MeV/baryon] of the mass model for a composition,
-  // with the inputs run() builds (the mass model reads neither T nor drho).
-  // -----------------------------------------------------------------------
-  KOKKOS_INLINE_FUNCTION
-  Real massExcess(Real ye, Real yn, Real ya, Real yh, Real ah) const {
-    const Real yp = 1.0 - yn - 4.0 * ya - ah * yh;
-    Real zh = (ye - yp - 2.0 * ya) / (yh + 1e-25);
-    zh = Kokkos::fmax(Kokkos::fmin(zh, 0.55 * ah), 0.3 * ah);
-    if (ah >= 80.0) zh = Kokkos::fmin(zh, (0.4 + 1.5 / (ah - 70.0)) * ah);
-    const Real x6[6] = { zh / ah, ah,
-                         Kokkos::log10(yn + 1e-25), Kokkos::log10(yp + 1e-25),
-                         Kokkos::log10(ya + 1e-25), Kokkos::log10(yh + 1e-25) };
-    return forward(N_MA, x6);
-  }
-
-  // -----------------------------------------------------------------------
   // Device: full RHINE source-term evaluation for one cell (one time step).
   //
   // Units follow the original RHINE demo: rho [g/cm^3], tmev [MeV], dt [s],
-  // drho = D ln(rho)/Dt [1/s].  Outputs dX are rates [1/s] (dma [MeV/baryon/s]).
+  // drho = D ln(rho)/Dt [1/s].  Outputs dX are rates [1/s].
   // -----------------------------------------------------------------------
   KOKKOS_INLINE_FUNCTION
   void run(Real rho,  Real tmev, Real ye,
            Real yn,   Real ya,   Real yh,  Real ah,
            Real drho, Real dt,
-           Real ye0,  Real yn0,  Real ya0, Real yh0, Real ah0, Real mass0,
+           Real ye0,  Real yn0,  Real ya0, Real yh0, Real ah0,
            Real& dye, Real& dyn, Real& dyp,
-           Real& dya, Real& dyh, Real& dah,
-           Real& dma, Real& fnu,
+           Real& dya, Real& dyh, Real& dah, Real& fnu,
            int pmode) const {
     const Real t9  = T9MEV * tmev;
     const Real yp0 = 1.0 - yn0 - 4.0 * ya0 - ah0 * yh0;
     const Real yp  = 1.0 - yn  - 4.0 * ya  - ah  * yh;
-
-    Real zh = (ye - yp - 2.0 * ya) / (yh + 1e-25);
-    zh = Kokkos::fmax(Kokkos::fmin(zh, 0.55 * ah), 0.3 * ah);
-    if (ah >= 80.0) zh = Kokkos::fmin(zh, (0.4 + 1.5 / (ah - 70.0)) * ah);
 
     Real x[9];
     x[0] = Kokkos::log10(rho);
@@ -604,7 +573,7 @@ struct RhineNets {
     x[8] = Kokkos::log10(yp + 1e-25);
 
     if ((x[2] > 0.45 && x[1] < LT9QSE) || t9 > T9NSE || t9 < T9LOW) {
-      dye = dyn = dyp = dya = dyh = dah = dma = fnu = 0.0;
+      dye = dyn = dyp = dya = dyh = dah = fnu = 0.0;
       return;
     }
 
@@ -614,9 +583,8 @@ struct RhineNets {
     normalization(dye, dyn, dyp, dya, dyh, dah, yc,
                   ye0, yn0, yp0, ya0, yh0, ah0, dt, t9);
 
-    Real mass1 = 0.0;
-    getMa(x, zh, mass1, fnu);
-    dma = (mass1 - mass0) / dt;
+    { const Real x4[4] = { x[0], x[1], x[2], x[6] };
+      fnu = forward(N_FNU, x4); }
   }
 };
 

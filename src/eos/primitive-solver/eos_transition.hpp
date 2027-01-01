@@ -28,6 +28,7 @@
 #include "numtools_root.hpp"
 #include "eos_compose.hpp"
 #include "eos_helmholtz.hpp"
+#include "nuclear_mass.hpp"
 
 namespace Primitive {
 
@@ -42,20 +43,20 @@ class EOSTransition : public EOSPolicyInterface, public LogPolicy,
 
  protected:
   //! Xn, Xp, Xa, Xh are the mass fractions of one baryon pool: sum(X) = 1.
-  //! Ye, Ah and E_B carry no such constraint.
+  //! Ye and Y_h = X_h/A_h carry no such constraint.
   static constexpr int i_massfrac = SCXN;
   static constexpr int n_massfrac = 4;
   static constexpr int i_yefrac = SCYE;
 
   EOSTransition() {
-    n_species = 7;
+    n_species = SCNVAR;
     eos_units = MakeNuclear();
     m_initialized = false;
 
     min_Y[SCYE] = 0.0;  min_Y[SCXN] = 0.0;  min_Y[SCXP] = 0.0;
-    min_Y[SCXA] = 0.0;  min_Y[SCXH] = 0.0;  min_Y[SCAH] = 1.0;  min_Y[SCEB] = 0.0;
+    min_Y[SCXA] = 0.0;  min_Y[SCXH] = 0.0;  min_Y[SCYH] = 0.0;
     max_Y[SCYE] = 1.0;  max_Y[SCXN] = 1.0;  max_Y[SCXP] = 1.0;
-    max_Y[SCXA] = 1.0;  max_Y[SCXH] = 1.0;  max_Y[SCAH] = 300.0; max_Y[SCEB] = 1e-2;
+    max_Y[SCXA] = 1.0;  max_Y[SCXH] = 1.0;  max_Y[SCYH] = 1.0;
 
     m_min_h          = std::numeric_limits<Real>::max();
     m_trans_T_width  = std::numeric_limits<Real>::quiet_NaN();
@@ -139,42 +140,56 @@ class EOSTransition : public EOSPolicyInterface, public LogPolicy,
       Y_norm[SCXP] = 0.5;
       Y_norm[SCXA] = 0.0;
       Y_norm[SCXH] = 0.0;
+      Y_norm[SCYH] = 0.0;
       return 1.0;
     }
     Y_norm[SCXN] /= Xsum;
     Y_norm[SCXP] /= Xsum;
     Y_norm[SCXA] /= Xsum;
     Y_norm[SCXH] /= Xsum;
+    Y_norm[SCYH] /= Xsum;
     const Real q_h = Y_norm[SCYE] - Y_norm[SCXP] - 0.5*Y_norm[SCXA];
     if (q_h < -0.05 || q_h > 0.5*Y_norm[SCXH] + 0.05) {
       Y_norm[SCXN] = 1.0 - Y_norm[SCYE];
       Y_norm[SCXP] = Y_norm[SCYE];
       Y_norm[SCXA] = 0.0;
       Y_norm[SCXH] = 0.0;
+      Y_norm[SCYH] = 0.0;
     }
     return Xsum;
   }
 
+  //! Atomic mass excess per baryon [MeV] of a composition.
+  KOKKOS_INLINE_FUNCTION Real MassExcess(const Real *Y) const {
+    return nuclear_mass(Y[SCYE], Y[SCXN], Y[SCXP], Y[SCXA], Y[SCXH], Y[SCYH]);
+  }
+  //! E_B of a composition: mbar = mb*(1 + E_B).
+  KOKKOS_INLINE_FUNCTION Real CompositionBinding(const Real *Y) const {
+    return (MassExcess(Y) + kAtomicMassUnitMeV)/mb - 1.0;
+  }
+
   //--------------------------------------------------------------------------
   // Hot-path composition guard, used by the public accessors in place of
-  // SanitizeMassFractions. Live cells pass their advected mass fractions
-  // through untouched: the clamp, the normalization and the charge remap are
-  // no-ops on every cell whose EOS output survives, while the accessors run
-  // O(100) times per zone-cycle inside the c2p root find. Only a degenerate
-  // Xsum <= 0, i.e. a floor-overwritten cell is repaired.
+  // SanitizeMassFractions. Live cells keep their advected mass fractions: the
+  // clamp, the normalization and the charge remap are no-ops on every cell whose
+  // EOS output survives, while the accessors run O(100) times per zone-cycle
+  // inside the c2p root find. Only a degenerate Xsum <= 0, i.e. a
+  // floor-overwritten cell is repaired. Y_fb has EOSHelmholtz::nY entries: the
+  // composition plus E_B = m(X) in the internal slot EOSHelmholtz::iEB.
   //--------------------------------------------------------------------------
   KOKKOS_INLINE_FUNCTION Real *GuardMassFractions(const Real *Y, Real *Y_fb) const {
-    if (Y[SCXN] + Y[SCXP] + Y[SCXA] + Y[SCXH] > 0.0) {
-      return const_cast<Real *>(Y);
-    }
     for (int i = 0; i < SCNVAR; ++i) {
       Y_fb[i] = Y[i];
     }
-    Y_fb[SCYE] = 0.5;
-    Y_fb[SCXN] = 0.5;
-    Y_fb[SCXP] = 0.5;
-    Y_fb[SCXA] = 0.0;
-    Y_fb[SCXH] = 0.0;
+    if (!(Y[SCXN] + Y[SCXP] + Y[SCXA] + Y[SCXH] > 0.0)) {
+      Y_fb[SCYE] = 0.5;
+      Y_fb[SCXN] = 0.5;
+      Y_fb[SCXP] = 0.5;
+      Y_fb[SCXA] = 0.0;
+      Y_fb[SCXH] = 0.0;
+      Y_fb[SCYH] = 0.0;
+    }
+    Y_fb[EOSHelmholtz::iEB] = CompositionBinding(Y_fb);
     return Y_fb;
   }
 
@@ -184,7 +199,7 @@ class EOSTransition : public EOSPolicyInterface, public LogPolicy,
   KOKKOS_INLINE_FUNCTION Real Pressure(Real n, Real T, Real *Y) const {
     Real yq;
     if (InteriorYq(n, Y, yq)) { return compose_eos.Pressure(n, T, &yq); }
-    Real Y_fb[SCNVAR];
+    Real Y_fb[EOSHelmholtz::nY];
     return PressureSanitized(n, T, GuardMassFractions(Y, Y_fb));
   }
 
@@ -200,7 +215,7 @@ class EOSTransition : public EOSPolicyInterface, public LogPolicy,
   KOKKOS_INLINE_FUNCTION Real ThermalKt(Real n, Real T, Real *Y) const {
     Real yq;
     if (InteriorYq(n, Y, yq)) { return compose_eos.ThermalKt(n, T, &yq); }
-    Real Y_fb[SCNVAR];
+    Real Y_fb[EOSHelmholtz::nY];
     Real *Yn = GuardMassFractions(Y, Y_fb);
     constexpr Real kRelStep = 1.0e-3;
     const Real T_min = (n >= m_n_h0) ? compose_eos.min_T : min_T;
@@ -218,7 +233,7 @@ class EOSTransition : public EOSPolicyInterface, public LogPolicy,
   KOKKOS_INLINE_FUNCTION Real Entropy(Real n, Real T, Real *Y) const {
     Real yq;
     if (InteriorYq(n, Y, yq)) { return compose_eos.Entropy(n, T, &yq); }
-    Real Y_fb[SCNVAR];
+    Real Y_fb[EOSHelmholtz::nY];
     Real *Yn = GuardMassFractions(Y, Y_fb);
     T = BandT(n, T);
     Real w = TransitionFactor(n, T);
@@ -232,12 +247,38 @@ class EOSTransition : public EOSPolicyInterface, public LogPolicy,
                                                      const Real *Y) const {
     Real yq;
     if (InteriorYq(n, Y, yq)) { return compose_eos.SpecificInternalEnergy(n, T, &yq); }
-    Real Y_fb[SCNVAR];
+    Real Y_fb[EOSHelmholtz::nY];
     return SpecificInternalEnergySanitized(n, T, GuardMassFractions(Y, Y_fb));
   }
 
   KOKKOS_INLINE_FUNCTION Real Energy(Real n, Real T, const Real *Y) const {
     return (SpecificInternalEnergy(n, T, Y) + 1.0)*mb*n;
+  }
+
+  //! Energy density and pressure at one (n, T, Y), guarding the composition once.
+  KOKKOS_INLINE_FUNCTION void EnergyAndPressure(Real n, Real T, Real *Y, Real &e,
+                                                Real &p) const {
+    Real yq, eps;
+    if (InteriorYq(n, Y, yq)) {
+      eps = compose_eos.SpecificInternalEnergy(n, T, &yq);
+      p = compose_eos.Pressure(n, T, &yq);
+    } else {
+      Real Y_fb[EOSHelmholtz::nY];
+      Real *Yn = GuardMassFractions(Y, Y_fb);
+      T = BandT(n, T);
+      const Real w = TransitionFactor(n, T);
+      if (w == 1.0) {
+        eps = compose_eos.SpecificInternalEnergy(n, T, Yn);
+        p = compose_eos.Pressure(n, T, Yn);
+      } else {
+        helmholtz_eos.EpsAndPressure(n, T, Yn, eps, p);
+        if (w != 0.0) {
+          eps = eps*(1 - w) + compose_eos.SpecificInternalEnergy(n, T, Yn)*w;
+          p = p*(1 - w) + compose_eos.Pressure(n, T, Yn)*w;
+        }
+      }
+    }
+    e = (eps + 1.0)*mb*n;
   }
 
   KOKKOS_INLINE_FUNCTION Real Enthalpy(Real n, Real T, Real *Y) const {
@@ -247,7 +288,7 @@ class EOSTransition : public EOSPolicyInterface, public LogPolicy,
   KOKKOS_INLINE_FUNCTION Real SoundSpeed(Real n, Real T, Real *Y) const {
     Real yq;
     if (InteriorYq(n, Y, yq)) { return compose_eos.SoundSpeed(n, T, &yq); }
-    Real Y_fb[SCNVAR];
+    Real Y_fb[EOSHelmholtz::nY];
     Real *Yn = GuardMassFractions(Y, Y_fb);
     T = BandT(n, T);
     Real w = TransitionFactor(n, T);
@@ -260,7 +301,7 @@ class EOSTransition : public EOSPolicyInterface, public LogPolicy,
   KOKKOS_INLINE_FUNCTION Real BaryonChemicalPotential(Real n, Real T, Real *Y) const {
     Real yq;
     if (InteriorYq(n, Y, yq)) { return compose_eos.BaryonChemicalPotential(n, T, &yq); }
-    Real Y_fb[SCNVAR];
+    Real Y_fb[EOSHelmholtz::nY];
     Real *Yn = GuardMassFractions(Y, Y_fb);
     T = BandT(n, T);
     Real w = TransitionFactor(n, T);
@@ -273,7 +314,7 @@ class EOSTransition : public EOSPolicyInterface, public LogPolicy,
   KOKKOS_INLINE_FUNCTION Real ChargeChemicalPotential(Real n, Real T, Real *Y) const {
     Real yq;
     if (InteriorYq(n, Y, yq)) { return compose_eos.ChargeChemicalPotential(n, T, &yq); }
-    Real Y_fb[SCNVAR];
+    Real Y_fb[EOSHelmholtz::nY];
     Real *Yn = GuardMassFractions(Y, Y_fb);
     T = BandT(n, T);
     Real w = TransitionFactor(n, T);
@@ -289,7 +330,7 @@ class EOSTransition : public EOSPolicyInterface, public LogPolicy,
     if (InteriorYq(n, Y, yq)) {
       return compose_eos.ElectronLeptonChemicalPotential(n, T, &yq);
     }
-    Real Y_fb[SCNVAR];
+    Real Y_fb[EOSHelmholtz::nY];
     Real *Yn = GuardMassFractions(Y, Y_fb);
     T = BandT(n, T);
     Real w = TransitionFactor(n, T);
@@ -307,7 +348,7 @@ class EOSTransition : public EOSPolicyInterface, public LogPolicy,
   KOKKOS_INLINE_FUNCTION Real ProtonFraction(Real n, Real T, Real *Y) const {
     Real yq;
     if (InteriorYq(n, Y, yq)) { return compose_eos.ProtonFraction(n, T, &yq); }
-    Real Y_fb[SCNVAR];
+    Real Y_fb[EOSHelmholtz::nY];
     Real *Yn = GuardMassFractions(Y, Y_fb);
     T = BandT(n, T);
     Real w = TransitionFactor(n, T);
@@ -319,7 +360,7 @@ class EOSTransition : public EOSPolicyInterface, public LogPolicy,
   KOKKOS_INLINE_FUNCTION Real NeutronFraction(Real n, Real T, Real *Y) const {
     Real yq;
     if (InteriorYq(n, Y, yq)) { return compose_eos.NeutronFraction(n, T, &yq); }
-    Real Y_fb[SCNVAR];
+    Real Y_fb[EOSHelmholtz::nY];
     Real *Yn = GuardMassFractions(Y, Y_fb);
     T = BandT(n, T);
     Real w = TransitionFactor(n, T);
@@ -345,14 +386,14 @@ class EOSTransition : public EOSPolicyInterface, public LogPolicy,
                                                  int *guess_it = nullptr) const {
     Real yq;
     if (InteriorYq(n, Y, yq)) { return compose_eos.TemperatureFromEps(n, eps, &yq); }
-    Real Y_fb[SCNVAR];
+    Real Y_fb[EOSHelmholtz::nY];
     return TemperatureFromEpsSanitized(n, eps, GuardMassFractions(Y, Y_fb), guess_it);
   }
 
   KOKKOS_INLINE_FUNCTION Real TemperatureFromP(Real n, Real p, Real *Y) const {
     Real yq;
     if (InteriorYq(n, Y, yq)) { return compose_eos.TemperatureFromP(n, p, &yq); }
-    Real Y_fb[SCNVAR];
+    Real Y_fb[EOSHelmholtz::nY];
     return TemperatureFromPSanitized(n, p, GuardMassFractions(Y, Y_fb));
   }
 
@@ -542,29 +583,20 @@ class EOSTransition : public EOSPolicyInterface, public LogPolicy,
     return compose_eos.GetTableProtonMass();
   }
 
-  //! \brief Mass per baryon transferred by n <-> p, in units of mb.
-  //!
-  //! The advected E_B is the mass-excess per baryon, mbar = mb*(1 + E_B), and
-  //! GetNSEBindingEnergy builds mbar from ATOMIC masses (1H = mp + me, alpha =
-  //! (ma + 2me)/4, atomic 56Fe) -- consistent because charge neutrality gives
-  //! exactly Ye electrons per baryon, and because the Helmholtz electron
-  //! channel carries no rest mass (its eps -> 1.5T as T -> 0). Converting one
-  //! neutron into one atomic hydrogen therefore changes mbar by
-  //! mp + me - mn = -0.782 MeV, so a mirror that moves dYe from Xn into Xp
-  //! must add dYe times this number to E_B. Negative by construction.
-  KOKKOS_INLINE_FUNCTION Real GetNeutronProtonMassExcess() const {
-    return (helmholtz_eos.mp + me - helmholtz_eos.mn)/mb;
-  }
+  //! Atomic mass excess per baryon [MeV] of a composition (Y[SCYE..SCYH]).
+  KOKKOS_INLINE_FUNCTION Real GetMassExcess(const Real *Y) const { return MassExcess(Y); }
 
-  //! \brief Range of E_B allowed by a composition: heavy nuclei bound as Fe-56 (lo) or
-  //! dissociated into nucleons (hi)
-  void BindingScalarBounds(const Real *Y, Real &lo, Real &hi) const {
-    const Real mn   = helmholtz_eos.mn;
-    const Real mH   = helmholtz_eos.mp + me;  // atomic 1H
-    const Real base = Y[SCXN]*mn + Y[SCXP]*mH + Y[SCXA]*(ma + 2*me)/4;
-    const Real q_h  = Y[SCYE] - Y[SCXP] - Y[SCXA]/2;  // charge of the heavy nuclei
-    lo = (base + Y[SCXH]*mFe/56.0)/mb - 1;
-    hi = (base + (Y[SCXH] - q_h)*mn + q_h*mH)/mb - 1;
+  //! eps_table - eps_low at (n, T, Y); 0 where only one branch is defined.
+  KOKKOS_INLINE_FUNCTION Real GetBranchEnergyGap(Real n, Real T, const Real *Y) const {
+    if (n > m_helm_n_max || T > m_helm_T_max || n < compose_eos.min_n ||
+        (T < compose_eos.min_T && n < m_n_h0)) {
+      return 0.0;
+    }
+    Real Y_fb[EOSHelmholtz::nY];
+    GuardMassFractions(Y, Y_fb);
+    T = BandT(n, T);
+    return compose_eos.SpecificInternalEnergy(n, T, Y_fb) -
+           helmholtz_eos.SpecificInternalEnergy(n, T, Y_fb);
   }
 
   //--------------------------------------------------------------------------
@@ -583,35 +615,42 @@ class EOSTransition : public EOSPolicyInterface, public LogPolicy,
     return (TransitionFactor(n, T) == 1.0) ? compose_eos.FrXh(n, T, Y) : Y[SCXH];
   }
   KOKKOS_INLINE_FUNCTION Real AN(Real n, Real T, Real *Y) const {
-    return (TransitionFactor(n, T) == 1.0) ? compose_eos.AN(n, T, Y) : Y[SCAH];
+    return (TransitionFactor(n, T) == 1.0) ? compose_eos.AN(n, T, Y)
+                                            : heavy_a(Y[SCXH], Y[SCYH]);
   }
   KOKKOS_INLINE_FUNCTION Real ZN(Real n, Real T, Real *Y) const {
     if (TransitionFactor(n, T) == 1.0) { return compose_eos.ZN(n, T, Y); }
-    return (Y[SCXH] > 0) ? (Y[SCYE] - Y[SCXP] - Y[SCXA]/2)/Y[SCXH]*Y[SCAH] : 0.0;
+    return (Y[SCXH] > 0 && Y[SCYH] > 0) ? (Y[SCYE] - Y[SCXP] - Y[SCXA]/2)/Y[SCYH] : 0.0;
   }
   KOKKOS_INLINE_FUNCTION Real InteractionPotentialDifference(Real n, Real T,
                                                              Real *Y) const {
+    Real Y_fb[EOSHelmholtz::nY];
+    Real *Yn = GuardMassFractions(Y, Y_fb);
     T = BandT(n, T);
     Real w = TransitionFactor(n, T);
-    if (w == 0.0) { return 0.0; }
-    return w*compose_eos.InteractionPotentialDifference(n, T, Y);
+    // EIR dU only when the table supplies one (else 0 on both sides)
+    Real du_h = compose_eos.HasDU() ?
+                helmholtz_eos.InteractionPotentialDifference(n, T, Yn) : 0.0;
+    if (w == 0.0) { return du_h; }
+    return du_h*(1 - w) + w*compose_eos.InteractionPotentialDifference(n, T, Y);
   }
 
-  /// NSE binding energy per baryon (used by the RHINE coupling).
+  //! E_B that matches the Helmholtz energy to the table at the NSE composition
+  //! (diagnostic of the hand-off).
   KOKKOS_INLINE_FUNCTION Real GetNSEBindingEnergy(Real n, Real T, Real *Y) const {
     if (n > helmholtz_eos.max_n || T > helmholtz_eos.max_T) {
       return 0.0;
     } else if (n < compose_eos.min_n || T < compose_eos.min_T) {
-      return Y[SCEB];
+      return CompositionBinding(Y);
     }
-    Real Y_NSE[SCNVAR];
+    Real Y_NSE[EOSHelmholtz::nY];
     Y_NSE[SCYE] = Y[SCYE];
     Y_NSE[SCXN] = compose_eos.FrYn(n, T, Y);
     Y_NSE[SCXP] = compose_eos.FrYp(n, T, Y);
     Y_NSE[SCXA] = compose_eos.FrXa(n, T, Y);
     Y_NSE[SCXH] = compose_eos.FrXh(n, T, Y);
-    Y_NSE[SCAH] = compose_eos.AN(n, T, Y);
-    Y_NSE[SCEB] = 0.0;
+    Y_NSE[SCYH] = compose_eos.FrYh(n, T, Y);
+    Y_NSE[EOSHelmholtz::iEB] = 0.0;
     // The table fractions need not sum to 1 (species missing from the table at some
     // nodes). Normalize them, so that eps_helm and [min_EB, max_EB] refer to the
     // composition that is actually stored.
@@ -621,15 +660,15 @@ class EOSTransition : public EOSPolicyInterface, public LogPolicy,
       Y_NSE[SCXP] /= Xsum;
       Y_NSE[SCXA] /= Xsum;
       Y_NSE[SCXH] /= Xsum;
+      Y_NSE[SCYH] /= Xsum;
     }
 
     Real eps_helm = helmholtz_eos.SpecificInternalEnergy(n, T, Y_NSE);
     Real eps_comp = compose_eos.SpecificInternalEnergy(n, T, Y);
 
-    Real Zh = (Y_NSE[SCXH] > 0)
-              ? (Y_NSE[SCYE] - Y_NSE[SCXP] - Y_NSE[SCXA]/2)/Y_NSE[SCXH]*Y_NSE[SCAH]
-              : 0.0;
-    Real Ah = Y_NSE[SCAH];
+    Real Zh = (Y_NSE[SCXH] > 0 && Y_NSE[SCYH] > 0)
+              ? (Y_NSE[SCYE] - Y_NSE[SCXP] - Y_NSE[SCXA]/2)/Y_NSE[SCYH] : 0.0;
+    Real Ah = heavy_a(Y_NSE[SCXH], Y_NSE[SCYH]);
     Real const mn   = helmholtz_eos.mn;
     Real const mH   = helmholtz_eos.mp + me;  // atomic 1H
     Real const yq_h = (Ah > 0) ? Zh/Ah : 0.5;
@@ -652,15 +691,12 @@ class EOSTransition : public EOSPolicyInterface, public LogPolicy,
     const Real xsum = xn + xp + xa + xh;
     if (!(xsum > 0.0)) { return false; }
     // Both read Y: evaluate before writing.
-    const Real ah = compose_eos.AN(n, T, Y);
-    const Real eb = GetNSEBindingEnergy(n, T, Y);
+    const Real yh = compose_eos.FrYh(n, T, Y);
     Y[SCXN] = xn/xsum;
     Y[SCXP] = xp/xsum;
     Y[SCXA] = xa/xsum;
     Y[SCXH] = xh/xsum;
-    // The table values can lie outside the species limits.
-    Y[SCAH] = Kokkos::fmax(min_Y[SCAH], Kokkos::fmin(ah, max_Y[SCAH]));
-    Y[SCEB] = Kokkos::fmax(min_Y[SCEB], Kokkos::fmin(eb, max_Y[SCEB]));
+    Y[SCYH] = yh/xsum;
     return true;
   }
 
@@ -685,10 +721,19 @@ class EOSTransition : public EOSPolicyInterface, public LogPolicy,
   // Host-side setup (defined in eos_transition.cpp).
   //--------------------------------------------------------------------------
   void InitializeTables(std::string fname, std::string helm_fname, Real baryon_mass);
+  void SetNuclearMass(const NuclearMass &m) { nuclear_mass = m; }
   void SetTransition(Real n_start, Real n_end, Real T_start, Real T_end);
   void SetHelmholtzTMax(Real T_max) { m_helm_T_max = T_max; if (m_initialized) update_bounds(); }
   void SetHelmholtzNMax(Real n_max) { m_helm_n_max = n_max; if (m_initialized) update_bounds(); }
-  void SetHelmholtzCoulomb(bool use) { helmholtz_eos.SetCoulomb(use); }
+  void SetHelmholtzCoulomb(bool use, bool thermal) {
+    helmholtz_eos.SetCoulomb(use, thermal);
+  }
+  //! k_a, d: excitation level density Ah/k_a [1/MeV] and gap d/sqrt(Ah) [MeV].
+  void SetHelmholtzExcitation(bool use, Real k_a, Real d);
+  void SetHelmholtzNucleonC(Real C, Real C_np) { helmholtz_eos.SetNucleonC(C, C_np); }
+  void SetHelmholtzInterpolation(const std::string &scheme) {
+    helmholtz_eos.SetInterpolation(scheme);
+  }
   void SetHelmholtzRampDecades(Real n_dec, Real T_dec) {
     m_helm_n_ramp_dec = n_dec; m_helm_T_ramp_dec = T_dec;
     if (m_initialized) update_bounds();
@@ -840,6 +885,7 @@ class EOSTransition : public EOSPolicyInterface, public LogPolicy,
 
   NumTools::Root root;
   RootFunctor RootFunction;
+  NuclearMass nuclear_mass;
 
   // Physical masses. The nucleon pair lives in EOSHelmholtz (single source of
   // truth, table-synced by SyncNucleonMasses); read it as helmholtz_eos.mn/.mp.

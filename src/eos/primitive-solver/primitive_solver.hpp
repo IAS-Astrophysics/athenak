@@ -133,8 +133,8 @@ class PrimitiveSolver {
       // enthalpy.
       Real That = peos->GetTemperatureFromE(nhat, ehat, Y, t_guess);
       peos->ApplyTemperatureLimits(That);
-      ehat = peos->GetEnergy(nhat, That, Y);
-      Real Phat = peos->GetPressure(nhat, That, Y);
+      Real Phat;
+      peos->GetEnergyAndPressure(nhat, That, Y, ehat, Phat);
       Real hhat = (ehat + Phat)/(mb*nhat);
 
       // Now we can get two different estimates for nu = h/W.
@@ -372,7 +372,7 @@ template<typename EOSPolicy, typename ErrorPolicy>
 KOKKOS_INLINE_FUNCTION
 SolverResult PrimitiveSolver<EOSPolicy, ErrorPolicy>::ConToPrim(Real prim[NPRIM],
       Real cons[NCONS], Real b[NMAG], Real g3d[NSPMETRIC], Real g3u[NSPMETRIC]) const {
-  SolverResult solver_result{Error::SUCCESS, 0, false, false, false};
+  SolverResult solver_result{Error::SUCCESS, 0, false, false, false, false};
 
   // Extract the undensitized conserved variables.
   Real D = cons[CDN];
@@ -562,9 +562,13 @@ SolverResult PrimitiveSolver<EOSPolicy, ErrorPolicy>::ConToPrim(Real prim[NPRIM]
   Wv_u[2] = Wmux*(r_u[2] + rbmu*b_u[2]);
 
   // Apply the flooring policy to the primitive variables.
+  const Real n_c2p = n;
   floored = eos.ApplyPrimitiveFloor(n, Wv_u, P, T, Y);
   solver_result.prim_floor = floored;
-  if (floored && eos.IsPrimitiveFlooringFailure()) {
+  // The atmosphere and density clauses move n, the temperature clause does not.
+  solver_result.temp_floor = floored && n == n_c2p &&
+                             n_c2p >= eos.GetDensityFloor()*eos.GetThreshold();
+  if (floored && !solver_result.temp_floor && eos.IsPrimitiveFlooringFailure()) {
     HandleFailure(prim, cons, b, g3d, solver_result);
     solver_result.error = Error::PRIM_FLOOR;
     return solver_result;

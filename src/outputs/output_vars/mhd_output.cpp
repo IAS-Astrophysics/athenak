@@ -97,6 +97,11 @@ std::vector<VarSpec> MhdOutputVars(MeshBlockPack* p) {
         {"stab_w",4}, {"stab_A_S",5}, {"stab_A_L",6}, {"stab_N2_S",7},
         {"stab_N2_L",8},
     }, ComputeMhdStability } }, { HasDynGR, "DynGRMHD", "an <adm> or <z4c> block" } },
+    // FOFC/floor activity over the last step; tclamp_e in EOS energy per baryon
+    { "mhd_floor_diag", { { nullptr, {
+        {"fofc_dmp",0}, {"fofc_c2p",1}, {"fofc_scal",2}, {"tclamp_e",3},
+    }, ComputeMhdFloorDiag, SelectMhdFloorDiag } },
+      { HasDynGR, "DynGRMHD", "an <adm> or <z4c> block" } },
     // entropy flux limiter sensor
     { "mhd_efl_er", { { efl_er, { {"efl_er",0} } } },
       { HasEFL, "active entropy flux limiter",

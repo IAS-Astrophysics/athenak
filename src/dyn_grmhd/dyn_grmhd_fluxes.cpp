@@ -175,6 +175,10 @@ TaskStatus DynGRMHDPS<EOSPolicy, ErrorPolicy>::CalcFluxes(Driver *pdriver, int s
     }
   }
 
+  if (stage == 1 && pmy_pack->pmhd->floor_diag.size() > 0) {
+    Kokkos::deep_copy(pmy_pack->pmhd->floor_diag, 0.0);
+  }
+
   if (efl_params.enabled) {
     this->EFLPrep();
   }

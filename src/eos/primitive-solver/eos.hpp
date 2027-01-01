@@ -211,6 +211,20 @@ class EOS : public EOSPolicy, public ErrorPolicy {
            eos_units.PressureConversion(code_units);
   }
 
+  //! \fn void GetEnergyAndPressure(Real n, Real T, Real *Y, Real &e, Real &p)
+  //  \brief Energy density and pressure at one state; the transition EOS shares the
+  //         composition guard and the Helmholtz prep between the two.
+  KOKKOS_INLINE_FUNCTION void GetEnergyAndPressure(Real n, Real T, Real *Y, Real &e,
+                                                   Real &p) const {
+    if constexpr (supports_transition) {
+      this->EnergyAndPressure(n, T*code_units.TemperatureConversion(eos_units), Y, e, p);
+      e *= eos_units.PressureConversion(code_units);
+      p *= eos_units.PressureConversion(code_units);
+    } else {
+      e = GetEnergy(n, T, Y);
+      p = GetPressure(n, T, Y);
+    }
+  }
   //! \fn Real GetPressure(Real n, Real T, Real *Y)
   //  \brief Get the pressure from the number density, temperature, and
   //         particle fractions.
@@ -545,24 +559,6 @@ class EOS : public EOSPolicy, public ErrorPolicy {
     }
   }
 
-  //! \fn Real GetMassExcessPerYe()
-  //  \brief d(E_B)/d(Ye) for the free-nucleon transfer that mirrors a
-  //         charged-current change in Ye (dXn = -dYe, dXp = +dYe).
-  //
-  //  Only meaningful for an EOS that carries the composition's mass excess in
-  //  an advected scalar, i.e. the transition EOS: there the mass per baryon is
-  //  mb*(1 + E_B), so converting neutrons into (atomic) hydrogen changes it by
-  //  mp + me - mn per unit Ye. For every other policy the Q-value is implicit in
-  //  e(n, T, Ye) and the c2p supplies it, so this is identically zero and the
-  //  caller's mirror is a no-op.
-  KOKKOS_INLINE_FUNCTION Real GetMassExcessPerYe() const {
-    if constexpr (supports_transition) {
-      return EOSPolicy::GetNeutronProtonMassExcess();
-    } else {
-      return 0.0;
-    }
-  }
-
   //! \fn int GetNSpecies() const
   //  \brief Get the number of particle species in this EOS.
   KOKKOS_INLINE_FUNCTION int GetNSpecies() const {
@@ -703,7 +699,8 @@ class EOS : public EOSPolicy, public ErrorPolicy {
   //! \fn void SetTemperatureFloor(Real floor)
   //  \brief Set the temperature floor (in code units) used by the EOS ErrorPolicy.
   KOKKOS_INLINE_FUNCTION void SetTemperatureFloor(Real floor) {
-    T_atm = (floor >= min_T) ? floor : min_T;
+    const Real T_min = min_T*eos_units.TemperatureConversion(code_units);
+    T_atm = (floor >= T_min) ? floor : T_min;
   }
 
   //! \fn void SetSpeciesAtmosphere(Real atmo, int i)

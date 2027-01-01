@@ -64,6 +64,22 @@ void EOSHybrid<LogPolicy>::ReadTableFromFile(std::string fname) {
       m_id_log_nb = 1.0/(host_log_nb(1) - host_log_nb(0));
       min_n = table_nb[0]*(1 + 1e-15);
       max_n = table_nb[m_nn-1]*(1 - 1e-15);
+
+      // The cell lookup assumes nb nodes uniform in this LogPolicy's log2_
+      Real grid_drift = 0.0;
+      for (size_t in=0; in<m_nn; ++in) {
+        grid_drift = Kokkos::fmax(grid_drift, Kokkos::fabs(
+            (host_log_nb(in) - host_log_nb(0))*m_id_log_nb - static_cast<Real>(in)));
+      }
+      if (grid_drift > 1e-3) {
+        std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__ << "\n"
+                  << "EOSHybrid: the nb grid of " << fname << " is not uniform in "
+                  << (std::is_same_v<LogPolicy, NQTLogs> ? "NQT" : "true") << " log2 (off "
+                  << "by " << grid_drift << " cells). use_NQT = true needs a table gridded "
+                  << "uniformly in NQT log2 (*_NQT.athtab), use_NQT = false a standard one."
+                  << std::endl;
+        std::exit(EXIT_FAILURE);
+      }
     }
 
     { // Read Q1 -> log(P)

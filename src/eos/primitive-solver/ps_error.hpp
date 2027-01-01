@@ -28,6 +28,7 @@ struct SolverResult {
   bool cons_floor;
   bool prim_floor;
   bool cons_adjusted;
+  bool temp_floor;  // prim floor fired on the temperature clause only
 };
 
 } // namespace Primitive

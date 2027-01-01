@@ -197,6 +197,7 @@ void Coordinates::UpdateExcisionMasks() {
     int nmb1 = pmy_pack->nmb_thispack - 1;
     auto &floor = excision_floor;
     auto &flux = excision_flux;
+    auto &inhor = in_horizon;
 
     // set up arrays to hold horizon information
     Real &horizon_factor = coord_data.horizon_factor;
@@ -261,7 +262,7 @@ void Coordinates::UpdateExcisionMasks() {
       Real x2 = CellCenterX(j - js, indcs.nx2, x2min, x2max);
       Real x3 = CellCenterX(k - ks, indcs.nx3, x3min, x3max);
 
-      bool excise = false;
+      bool excise = false, inside = false;
       for (int h = 0; h < hsize; ++h) {
         if (!hfound.d_view(h,0)) continue;
 
@@ -269,6 +270,8 @@ void Coordinates::UpdateExcisionMasks() {
                         SQR(x2 - hcenter.d_view(h,1)) +
                         SQR(x3 - hcenter.d_view(h,2));
 
+        // sphere of the minimum horizon radius, not the horizon shape
+        inside = inside || (r2 < SQR(hradius.d_view(h,0)));
         if (r2 < SQR(hradius.d_view(h,0) * horizon_factor)) {
           excise = true;
           break;
@@ -277,6 +280,7 @@ void Coordinates::UpdateExcisionMasks() {
 
       floor(m,k,j,i) = excise;
       flux(m,k,j,i) = excise;
+      inhor(m,k,j,i) = inside;
     });
   }
 }
