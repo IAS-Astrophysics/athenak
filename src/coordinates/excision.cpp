@@ -174,6 +174,7 @@ void Coordinates::UpdateExcisionMasks() {
     auto &adm = pmy_pack->padm->adm;
     auto &floor = excision_floor;
     auto &flux = excision_flux;
+    auto &inhor = in_horizon;
 
     Real &excise_lapse = coord_data.excise_lapse;
 
@@ -182,6 +183,7 @@ void Coordinates::UpdateExcisionMasks() {
       bool excise = (adm.alpha(m,k,j,i) < excise_lapse);
       floor(m,k,j,i) = excise;
       flux(m,k,j,i) = excise;
+      inhor(m,k,j,i) = excise;
     });
   }
 

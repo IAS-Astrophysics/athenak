@@ -158,6 +158,7 @@ Coordinates::Coordinates(ParameterInput *pin, MeshBlockPack *ppack) :
       Kokkos::realloc(in_horizon, nmb, ncells3, ncells2, ncells1);
       if (coord_data.excision_scheme == ExcisionScheme::fixed) {
         SetExcisionMasks(excision_floor, excision_flux);
+        Kokkos::deep_copy(in_horizon, excision_floor);
       }
     }
   }

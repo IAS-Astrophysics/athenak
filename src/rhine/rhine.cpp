@@ -527,18 +527,18 @@ TaskStatus RHINE::NetworkStepEOS(Real dt_apply_code, Real wa, Real wr) {
     const Real rho_cgs = M_U_G * n_cm3;                  // RHINE input [g/cm^3]
 
     // Mass excess [MeV/baryon] of the network abundances, from the EOS.
-    auto mass_excess = [&](Real ye_, Real yn_, Real ya_, Real yh_, Real ah_) {
+    auto mass_excess = [&](Real ye_, Real yn_, Real ya_, Real xh_, Real yh_) {
       Real Ym[MAX_SPECIES];
       Ym[SCYE] = ye_;
       Ym[SCXN] = yn_;
-      Ym[SCXP] = 1.0 - yn_ - 4.0*ya_ - ah_*yh_;
+      Ym[SCXP] = 1.0 - yn_ - 4.0*ya_ - xh_;
       Ym[SCXA] = 4.0*ya_;
-      Ym[SCXH] = ah_*yh_;
+      Ym[SCXH] = xh_;
       Ym[SCYH] = yh_;
       return eos.GetMassExcess(Ym);
     };
     Real ye0 = ye, yn0 = yn, ya0 = ya, yh0 = yh, ah0 = ah;
-    const Real m_now = mass_excess(ye, yn, ya, yh, ah);
+    const Real m_now = mass_excess(ye, yn, ya, ah*yh, yh);
     if (use_r0) {
       Real Y0[MAX_SPECIES] = {0.0};
       Real Y0_s[MAX_SPECIES];
@@ -580,14 +580,14 @@ TaskStatus RHINE::NetworkStepEOS(Real dt_apply_code, Real wa, Real wr) {
       const Real dxh1 = dah*yh0 + ah0*dyh + dt_net*dah*dyh;
       Real yn1 = Kokkos::fmax(yn + dyn*dt_net, 0.0);
       Real ya1 = Kokkos::fmax(ya + dya*dt_net, 0.0);
-      const Real ah1 = Kokkos::fmax(ah + dah*dt_net, 1.0);
-      Real yh1 = Kokkos::fmax(ah*yh + dxh1*dt_net, 0.0) / ah1;
-      const Real s1 = yn1 + 4.0*ya1 + ah1*yh1;
+      Real xh1 = Kokkos::fmax(ah*yh + dxh1*dt_net, 0.0);
+      Real yh1 = Kokkos::fmax(yh + dyh*dt_net, 0.0);
+      const Real s1 = yn1 + 4.0*ya1 + xh1;
       if (s1 > s_max) {
         const Real f1 = s_max / s1;
-        yn1 *= f1; ya1 *= f1; yh1 *= f1;
+        yn1 *= f1; ya1 *= f1; xh1 *= f1; yh1 *= f1;
       }
-      dma = (mass_excess(ye + dye*dt_net, yn1, ya1, yh1, ah1) - m_now) / dt_net;
+      dma = (mass_excess(ye + dye*dt_net, yn1, ya1, xh1, yh1) - m_now) / dt_net;
       if (!Kokkos::isfinite(dma)) { dma = 0.0; }
     }
     if (!(dma < 0.0)) { fnu = 0.0; }

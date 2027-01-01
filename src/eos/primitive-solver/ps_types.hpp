@@ -14,7 +14,7 @@
 
 #include "athena.hpp"
 
-#define MAX_SPECIES 6
+#define MAX_SPECIES 7
 #define NHYDRO ((5) + (MAX_SPECIES))
 
 //! Layout of the composition vector Y[] handed to the transition/Helmholtz EOS.

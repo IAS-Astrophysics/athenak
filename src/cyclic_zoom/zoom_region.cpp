@@ -143,6 +143,7 @@ void CyclicZoom::AdjustExcisionForZoom() {
     coord.rexcise = std::max(coord.rexcise, zregion.exc.r);
     if (coord.excision_scheme == ExcisionScheme::fixed) {
       pcoord->SetExcisionMasks(pcoord->excision_floor, pcoord->excision_flux);
+      Kokkos::deep_copy(pcoord->in_horizon, pcoord->excision_floor);
     }
   }
   return;

@@ -241,6 +241,14 @@ class PrimitiveSolverHydro {
   PrimitiveSolverHydro(std::string block, MeshBlockPack *pp, ParameterInput *pin) :
 //        pmy_pack(pp), ps{&eos} {
         pmy_pack(pp), nerrs(0), nprinted("c2p printed") {
+    if (pin->DoesParameterExist(block, "nscalars") &&
+        pin->GetInteger(block, "nscalars") > MAX_SPECIES) {
+      std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
+                << std::endl << "PrimitiveSolver supports at most " << MAX_SPECIES
+                << " scalars, got " << block << "/nscalars = "
+                << pin->GetInteger(block, "nscalars") << std::endl;
+      std::exit(EXIT_FAILURE);
+    }
     SetPolicyParams(block, pin);
     Real mb = ps.GetEOS().GetBaryonMass();
     ps.GetEOSMutable().SetDensityFloor(pin->GetOrAddReal(block, "dfloor", (FLT_MIN))/mb);
