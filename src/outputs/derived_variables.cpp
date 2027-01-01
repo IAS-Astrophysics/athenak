@@ -1117,11 +1117,16 @@ void ComputePrtclDens(DvceArray5D<Real> &dv, int n, Mesh *pm) {
     if (!(x1 >= block_size.x1min && x1 < block_size.x1max &&
           x2 >= block_size.x2min && x2 < block_size.x2max &&
           x3 >= block_size.x3min && x3 < block_size.x3max)) return;
-    int ip = (x1 - block_size.x1min)/block_size.dx1 + is;
-    int jp = (x2 - block_size.x2min)/block_size.dx2 + js;
+    // The bounds check excludes actual exits. For interior points just below an
+    // upper face, rounding can still give a cell offset equal to the block size.
+    int ip = is + static_cast<int>((x1 - block_size.x1min)/block_size.dx1);
+    int jp = js + static_cast<int>((x2 - block_size.x2min)/block_size.dx2);
+    ip = Kokkos::min(ip, ie);
+    jp = Kokkos::min(jp, je);
     int kp = ks;
     if (three_d) {
-      kp = (x3 - block_size.x3min)/block_size.dx3 + ks;
+      kp = ks + static_cast<int>((x3 - block_size.x3min)/block_size.dx3);
+      kp = Kokkos::min(kp, ke);
     }
     // atomic: several particles (threads) may increment the same cell concurrently
     Kokkos::atomic_add(&dv(m,n,kp,jp,ip), 1.0);
