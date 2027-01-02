@@ -1093,10 +1093,12 @@ void ComputePrtclDens(DvceArray5D<Real> &dv, int n, Mesh *pm) {
   int ks = indcs.ks, ke = indcs.ke;
   auto &size = pm->pmb_pack->pmb->mb_size;
   bool three_d = pm->three_d;
-  auto pr = pm->pmb_pack->ppart->prtcl_rdata;
-  auto pi = pm->pmb_pack->ppart->prtcl_idata;
-  int npart = pm->nprtcl_thisrank;
+  auto *population = pm->pmb_pack->ppart->FindPopulation("particles");
+  auto pr = population->prtcl_rdata;
+  auto pi = population->prtcl_idata;
+  const int npart = population->nprtcl_thispack;
   int gids = pm->pmb_pack->gids;
+  int gide = pm->pmb_pack->gide;
 
   par_for("pdens0", DevExeSpace(), 0, (nmb-1), ks, ke, js, je, is, ie,
   KOKKOS_LAMBDA(int m, int k, int j, int i) {
@@ -1105,12 +1107,26 @@ void ComputePrtclDens(DvceArray5D<Real> &dv, int n, Mesh *pm) {
 
   par_for("pdens", DevExeSpace(), 0, (npart-1),
   KOKKOS_LAMBDA(const int p) {
-    int m = pi(PGID,p) - gids;
-    int ip = (pr(IPX,p) - size.d_view(m).x1min)/size.d_view(m).dx1 + is;
-    int jp = (pr(IPY,p) - size.d_view(m).x2min)/size.d_view(m).dx2 + js;
+    int gid = pi(PGID,p);
+    if (gid < gids || gid > gide) return;
+    int m = gid - gids;
+    auto block_size = size.d_view(m);
+    Real x1 = pr(IPX,p);
+    Real x2 = pr(IPY,p);
+    Real x3 = pr(IPZ,p);
+    if (!(x1 >= block_size.x1min && x1 < block_size.x1max &&
+          x2 >= block_size.x2min && x2 < block_size.x2max &&
+          x3 >= block_size.x3min && x3 < block_size.x3max)) return;
+    // The bounds check excludes actual exits. For interior points just below an
+    // upper face, rounding can still give a cell offset equal to the block size.
+    int ip = is + static_cast<int>((x1 - block_size.x1min)/block_size.dx1);
+    int jp = js + static_cast<int>((x2 - block_size.x2min)/block_size.dx2);
+    ip = Kokkos::min(ip, ie);
+    jp = Kokkos::min(jp, je);
     int kp = ks;
     if (three_d) {
-      kp = (pr(IPZ,p) - size.d_view(m).x3min)/size.d_view(m).dx3 + ks;
+      kp = ks + static_cast<int>((x3 - block_size.x3min)/block_size.dx3);
+      kp = Kokkos::min(kp, ke);
     }
     // atomic: several particles (threads) may increment the same cell concurrently
     Kokkos::atomic_add(&dv(m,n,kp,jp,ip), 1.0);
