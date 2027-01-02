@@ -6,9 +6,10 @@
 //! \file bvals_part.cpp
 //! \brief
 
+#include <cstddef>
 #include <cstdlib>
 #include <iostream>
-#include <utility>
+#include <limits>
 #include <vector>
 #include <algorithm>
 #include <Kokkos_Core.hpp>
@@ -304,12 +305,17 @@ TaskStatus ParticlesBoundaryValues::CountSendsAndRecvs() {
   // from this rank. Length will be nsends; initially this length is unknown
   sends_thisrank.clear();
   if (nprtcl_send > 0) {
+    // Split each destination into ordered messages before sharing the counts.
+    // Both buffers use the same particle boundaries and fit an int byte count.
+    const std::size_t record_bytes = std::max(pmy_part->nrdata*sizeof(Real),
+                                              pmy_part->nidata*sizeof(int));
+    const int max_particles = std::numeric_limits<int>::max()/record_bytes;
     int &myrank = global_variable::my_rank;
     int rank = sendlist.h_view(0).dest_rank;
     int nprtcl = 1;
 
     for (int n=1; n<nprtcl_send; ++n) {
-      if (sendlist.h_view(n).dest_rank == rank) {
+      if (sendlist.h_view(n).dest_rank == rank && nprtcl < max_particles) {
         ++nprtcl;
       } else {
         sends_thisrank.emplace_back(ParticleMessageData(myrank,rank,nprtcl));
@@ -321,7 +327,7 @@ TaskStatus ParticlesBoundaryValues::CountSendsAndRecvs() {
   }
   nsends = sends_thisrank.size();
 
-  // Share number of ranks to send to amongst all ranks
+  // Share the number of outgoing messages on each rank
   nsends_eachrank[global_variable::my_rank] = nsends;
   MPI_Allgather(&nsends, 1, MPI_INT, nsends_eachrank.data(), 1, MPI_INT, mpi_comm_part);
 
@@ -378,8 +384,9 @@ TaskStatus ParticlesBoundaryValues::InitPrtclRecv() {
   }
 
   // Allocate receive buffer
-  Kokkos::realloc(prtcl_rrecvbuf, (pmy_part->nrdata)*nprtcl_recv);
-  Kokkos::realloc(prtcl_irecvbuf, (pmy_part->nidata)*nprtcl_recv);
+  const std::size_t count = nprtcl_recv;
+  Kokkos::realloc(prtcl_rrecvbuf, pmy_part->nrdata*count);
+  Kokkos::realloc(prtcl_irecvbuf, pmy_part->nidata*count);
 
   // Post non-blocking receives
   bool no_errors=true;
@@ -391,17 +398,16 @@ TaskStatus ParticlesBoundaryValues::InitPrtclRecv() {
   }
 
   // Init receives for Reals
-  int data_start=0;
+  std::size_t data_start=0;
   for (int n=0; n<nrecvs; ++n) {
     // calculate amount of data to be passed, get pointer to variables
     int data_size = (pmy_part->nrdata)*(recvs_thisrank[n].nprtcls);
-    int data_end = data_start + data_size;
-    auto recv_ptr = Kokkos::subview(prtcl_rrecvbuf, std::make_pair(data_start, data_end));
+    auto *recv_ptr = prtcl_rrecvbuf.data() + data_start;
     int drank = recvs_thisrank[n].sendrank;
     int tag = 0; // 0 for Reals, 1 for ints
 
     // Post non-blocking receive
-    int ierr = MPI_Irecv(recv_ptr.data(), data_size, MPI_ATHENA_REAL, drank, tag,
+    int ierr = MPI_Irecv(recv_ptr, data_size, MPI_ATHENA_REAL, drank, tag,
                          mpi_comm_part, &(rrecv_req[n]));
     if (ierr != MPI_SUCCESS) {no_errors=false;}
     data_start += data_size;
@@ -411,13 +417,12 @@ TaskStatus ParticlesBoundaryValues::InitPrtclRecv() {
   for (int n=0; n<nrecvs; ++n) {
     // calculate amount of data to be passed, get pointer to variables
     int data_size = (pmy_part->nidata)*(recvs_thisrank[n].nprtcls);
-    int data_end = data_start + data_size;
-    auto recv_ptr = Kokkos::subview(prtcl_irecvbuf, std::make_pair(data_start, data_end));
+    auto *recv_ptr = prtcl_irecvbuf.data() + data_start;
     int drank = recvs_thisrank[n].sendrank;
     int tag = 1; // 0 for Reals, 1 for ints
 
     // Post non-blocking receive
-    int ierr = MPI_Irecv(recv_ptr.data(), data_size, MPI_INT, drank, tag,
+    int ierr = MPI_Irecv(recv_ptr, data_size, MPI_INT, drank, tag,
                          mpi_comm_part, &(irecv_req[n]));
     if (ierr != MPI_SUCCESS) {no_errors=false;}
     data_start += data_size;
@@ -448,8 +453,9 @@ TaskStatus ParticlesBoundaryValues::PackAndSendPrtcls() {
   bool no_errors=true;
   if (nprtcl_send > 0) {
     // Allocate send buffer
-    Kokkos::realloc(prtcl_rsendbuf, (pmy_part->nrdata)*nprtcl_send);
-    Kokkos::realloc(prtcl_isendbuf, (pmy_part->nidata)*nprtcl_send);
+    const std::size_t count = nprtcl_send;
+    Kokkos::realloc(prtcl_rsendbuf, pmy_part->nrdata*count);
+    Kokkos::realloc(prtcl_isendbuf, pmy_part->nidata*count);
 
     // sendlist on device is already sorted by destrank in CountSendAndRecvs()
     // Use sendlist on device to load particles into send buffer ordered by dest_rank
@@ -463,10 +469,10 @@ TaskStatus ParticlesBoundaryValues::PackAndSendPrtcls() {
     par_for("ppack",DevExeSpace(),0,(nprtcl_send-1), KOKKOS_LAMBDA(const int n) {
       int p = psendl(n).prtcl_indx;
       for (int i=0; i<nidata; ++i) {
-        isendbuf(nidata*n + i) = pi(i,p);
+        isendbuf(nidata*static_cast<std::size_t>(n) + i) = pi(i,p);
       }
       for (int i=0; i<nrdata; ++i) {
-        rsendbuf(nrdata*n + i) = pr(i,p);
+        rsendbuf(nrdata*static_cast<std::size_t>(n) + i) = pr(i,p);
       }
     });
 
@@ -480,17 +486,16 @@ TaskStatus ParticlesBoundaryValues::PackAndSendPrtcls() {
     }
 
     // Send Reals
-    int data_start=0;
+    std::size_t data_start=0;
     for (int n=0; n<nsends; ++n) {
       // calculate amount of data to be passed, get pointer to variables
       int data_size = nrdata*(sends_thisrank[n].nprtcls);
-      int data_end = data_start + data_size;
-      auto send_ptr = Kokkos::subview(prtcl_rsendbuf,std::make_pair(data_start,data_end));
+      auto *send_ptr = prtcl_rsendbuf.data() + data_start;
       int drank = sends_thisrank[n].recvrank;
       int tag = 0; // 0 for Reals, 1 for ints
 
       // Post non-blocking sends
-      int ierr = MPI_Isend(send_ptr.data(), data_size, MPI_ATHENA_REAL, drank, tag,
+      int ierr = MPI_Isend(send_ptr, data_size, MPI_ATHENA_REAL, drank, tag,
                            mpi_comm_part, &(rsend_req[n]));
       if (ierr != MPI_SUCCESS) {no_errors=false;}
       data_start += data_size;
@@ -500,13 +505,12 @@ TaskStatus ParticlesBoundaryValues::PackAndSendPrtcls() {
     for (int n=0; n<nsends; ++n) {
       // calculate amount of data to be passed, get pointer to variables
       int data_size = nidata*(sends_thisrank[n].nprtcls);
-      int data_end = data_start + data_size;
-      auto send_ptr = Kokkos::subview(prtcl_isendbuf,std::make_pair(data_start,data_end));
+      auto *send_ptr = prtcl_isendbuf.data() + data_start;
       int drank = sends_thisrank[n].recvrank;
       int tag = 1; // 0 for Reals, 1 for ints
 
       // Post non-blocking sends
-      int ierr = MPI_Isend(send_ptr.data(), data_size, MPI_INT, drank, tag,
+      int ierr = MPI_Isend(send_ptr, data_size, MPI_INT, drank, tag,
                            mpi_comm_part, &(isend_req[n]));
       if (ierr != MPI_SUCCESS) {no_errors=false;}
       data_start += data_size;
@@ -588,10 +592,10 @@ TaskStatus ParticlesBoundaryValues::RecvAndUnpackPrtcls() {
         p = npart + (n - nsend);  // place particle at end of arrays
       }
       for (int i=0; i<nidata; ++i) {
-        pi(i,p) = irecvbuf(nidata*n + i);
+        pi(i,p) = irecvbuf(nidata*static_cast<std::size_t>(n) + i);
       }
       for (int i=0; i<nrdata; ++i) {
-        pr(i,p) = rrecvbuf(nrdata*n + i);
+        pr(i,p) = rrecvbuf(nrdata*static_cast<std::size_t>(n) + i);
       }
     });
   }

@@ -26,6 +26,7 @@
 #include "particles/particles.hpp"
 #include "pgen/pgen.hpp"
 #include "outputs.hpp"
+#include "particle_io.hpp"
 
 #if MPI_PARALLEL_ENABLED
 #include <mpi.h>
@@ -599,11 +600,12 @@ void ParticleTrackOutput::WriteOutputFile(Mesh *pm, ParameterInput *pin) {
   const int int_per_record = static_cast<int>(int_fields.size());
   const int real_per_record =
       static_cast<int>(real_fields.size() + user_real_names.size());
-  std::vector<int> local_ints(
-      std::max(static_cast<int>(npout_thisrank*int_per_record), 1));
-  std::vector<Real> local_reals(
-      std::max(static_cast<int>(npout_thisrank*real_per_record), 1));
-  for (int p=0; p<npout_thisrank; ++p) {
+  const std::size_t local_count = npout_thisrank;
+  const std::size_t common =
+      *std::min_element(npout_eachrank.begin(), npout_eachrank.end());
+  std::vector<int> local_ints(local_count*int_per_record);
+  std::vector<Real> local_reals(local_count*real_per_record);
+  for (std::size_t p=0; p<local_count; ++p) {
     for (int n=0; n<int_per_record; ++n) {
       local_ints[int_per_record*p+n] = outpart_idata(int_fields[n],p);
     }
@@ -640,7 +642,7 @@ void ParticleTrackOutput::WriteOutputFile(Mesh *pm, ParameterInput *pin) {
   block_offset = shared_offset;
 #endif
 
-  int rank_offset = 0;
+  IOWrapperSizeT rank_offset = 0;
   for (int rank=0; rank<global_variable::my_rank; ++rank) {
     rank_offset += npout_eachrank[rank];
   }
@@ -652,19 +654,15 @@ void ParticleTrackOutput::WriteOutputFile(Mesh *pm, ParameterInput *pin) {
   IOWrapper file;
   file.Open(filename.c_str(), IOWrapper::FileMode::read_write);
   const IOWrapperSizeT my_int_offset = integer_data_offset +
-      static_cast<IOWrapperSizeT>(rank_offset)*int_per_record*sizeof(int);
+      rank_offset*int_per_record*sizeof(int);
   const IOWrapperSizeT my_real_offset = real_data_offset +
-      static_cast<IOWrapperSizeT>(rank_offset)*real_per_record*sizeof(Real);
-  const IOWrapperSizeT local_int_count =
-      static_cast<IOWrapperSizeT>(npout_thisrank)*int_per_record;
-  const IOWrapperSizeT local_real_count =
-      static_cast<IOWrapperSizeT>(npout_thisrank)*real_per_record;
-  const bool ints_written =
-      file.Write_any_type_at_all(local_ints.data(), local_int_count,
-                                 my_int_offset, "int") == local_int_count;
-  const bool reals_written =
-      file.Write_any_type_at_all(local_reals.data(), local_real_count,
-                                 my_real_offset, "Real") == local_real_count;
+      rank_offset*real_per_record*sizeof(Real);
+  const bool ints_written = particles::WriteParticleData(
+      file, local_ints.data(), local_ints.size(), common*int_per_record,
+      my_int_offset, "int");
+  const bool reals_written = particles::WriteParticleData(
+      file, local_reals.data(), local_reals.size(), common*real_per_record,
+      my_real_offset, "Real");
   bool write_succeeded = ints_written && reals_written;
 #if MPI_PARALLEL_ENABLED
   int write_status = write_succeeded ? 1 : 0;

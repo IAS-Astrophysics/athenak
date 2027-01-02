@@ -27,6 +27,7 @@
 #include "particles/particles.hpp"
 #include "pgen/pgen.hpp"
 #include "outputs.hpp"
+#include "particle_io.hpp"
 
 #if MPI_PARALLEL_ENABLED
 #include <mpi.h>
@@ -178,7 +179,7 @@ void ParticleVTKOutput::WriteOutputFile(Mesh *pm, ParameterInput *pin) {
   fname.append(".part.vtk");
 
   IOWrapper partfile;
-  std::size_t header_offset=0;
+  IOWrapperSizeT header_offset = 0;
   partfile.Open(fname.c_str(), IOWrapper::FileMode::write);
 
   //  Write parts 1-4: Create string with header text.
@@ -208,9 +209,11 @@ void ParticleVTKOutput::WriteOutputFile(Mesh *pm, ParameterInput *pin) {
     header_offset += msg.str().size();
   }
   // allocate 1D vector of floats used to convert and output particle data
-  float *data = new float[std::max(3*npout_thisrank, 1)];
+  const std::size_t local_count = npout_thisrank;
+  const IOWrapperSizeT total_count = npout_total;
+  float *data = new float[std::max<std::size_t>(3*local_count, 1)];
   // Loop over particles, load positions into data[]
-  for (int p=0; p<npout_thisrank; ++p) {
+  for (std::size_t p=0; p<local_count; ++p) {
     data[3*p] = static_cast<float>(outpart_rdata(IPX,p));
     if (pm->multi_d) {
       data[(3*p)+1] = static_cast<float>(outpart_rdata(IPY,p));
@@ -225,43 +228,22 @@ void ParticleVTKOutput::WriteOutputFile(Mesh *pm, ParameterInput *pin) {
   }
   // swap data for this variable into big endian order
   if (!big_end) {
-    for (int i=0; i<(3*npout_thisrank); ++i) { Swap4Bytes(&data[i]); }
+    for (std::size_t i=0; i<3*local_count; ++i) { Swap4Bytes(&data[i]); }
   }
-  // calculate local data offset
-  std::vector<int> rank_offset(global_variable::nranks, 0);
-  int npout_min = pm->nprtcl_eachrank[0];
-  for (int n=1; n<global_variable::nranks; ++n) {
-    rank_offset[n] = rank_offset[n-1] + pm->nprtcl_eachrank[n-1];
-    npout_min = std::min(npout_min, pm->nprtcl_eachrank[n]);
+  // All ranks use the same prefix length for collective writes.
+  IOWrapperSizeT rank_offset = 0;
+  for (int n=0; n<global_variable::my_rank; ++n) {
+    rank_offset += pm->nprtcl_eachrank[n];
   }
+  const std::size_t common = *std::min_element(
+      pm->nprtcl_eachrank, pm->nprtcl_eachrank + global_variable::nranks);
 
-  // Write particle positions
-  {
-    std::size_t datasize = sizeof(float);
-    std::size_t myoffset=header_offset + 3*rank_offset[global_variable::my_rank]*datasize;
-    // collective writes for minimum number of particles across ranks
-    if (npout_min > 0 &&
-        partfile.Write_any_type_at_all(&(data[0]),3*npout_min,myoffset,"float")
-          != static_cast<size_t>(3*npout_min)) {
-      std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
-          << std::endl << "particle data not written correctly to vtk particle file, "
-          << "vtk file is broken." << std::endl;
-      exit(EXIT_FAILURE);
-    }
-    // individual writes for remaining particles on each rank
-    myoffset += datasize*3*npout_min;
-    int nremain = pm->nprtcl_thisrank - npout_min;
-    if (nremain > 0) {
-      if (partfile.Write_any_type_at(&(data[3*npout_min]),3*nremain,myoffset,"float")
-            != static_cast<size_t>(3*nremain)) {
-        std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
-            << std::endl << "particle data not written correctly to vtk particle file, "
-            << "vtk file is broken." << std::endl;
-        exit(EXIT_FAILURE);
-      }
-    }
-    header_offset += 3*pm->nprtcl_total*datasize;
+  const auto position_offset = header_offset + 3*rank_offset*sizeof(float);
+  if (!particles::WriteParticleData(partfile, data, 3*local_count, 3*common,
+                                    position_offset, "float")) {
+    FatalParticleVTKOutput("failed to write particle positions to '" + fname + "'");
   }
+  header_offset += 3*total_count*sizeof(float);
 
   // Write Part 6: scalar particle data
   bool have_written_pointdata_header = false;
@@ -295,31 +277,12 @@ void ParticleVTKOutput::WriteOutputFile(Mesh *pm, ParameterInput *pin) {
       for (int i=0; i<npout_thisrank; ++i) { Swap4Bytes(&idata[i]); }
     }
 
-    // calculate local data offset and write integer field
-    std::size_t datasize = sizeof(int);
-    std::size_t myoffset=header_offset + rank_offset[global_variable::my_rank]*datasize;
-    // collective writes for minimum number of particles across ranks
-    if (npout_min > 0 &&
-        partfile.Write_any_type_at_all(&(idata[0]),npout_min,myoffset,"int")
-          != static_cast<size_t>(npout_min)) {
-      std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
-          << std::endl << "particle data not written correctly to vtk particle file, "
-          << "vtk file is broken." << std::endl;
-      exit(EXIT_FAILURE);
+    const auto offset = header_offset + rank_offset*sizeof(int);
+    if (!particles::WriteParticleData(partfile, idata, local_count, common,
+                                      offset, "int")) {
+      FatalParticleVTKOutput("failed to write particle field to '" + fname + "'");
     }
-    // individual writes for remaining particles on each rank
-    myoffset += datasize*npout_min;
-    int nremain = pm->nprtcl_thisrank - npout_min;
-    if (nremain > 0) {
-      if (partfile.Write_any_type_at(&(idata[npout_min]),nremain,myoffset,"int")
-            != static_cast<size_t>(nremain)) {
-        std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
-            << std::endl << "particle data not written correctly to vtk particle file, "
-            << "vtk file is broken." << std::endl;
-        exit(EXIT_FAILURE);
-      }
-    }
-    header_offset += pm->nprtcl_total*datasize;
+    header_offset += total_count*sizeof(int);
   }
   delete[] idata;
 
@@ -356,28 +319,12 @@ void ParticleVTKOutput::WriteOutputFile(Mesh *pm, ParameterInput *pin) {
       for (int i=0; i<npout_thisrank; ++i) { Swap4Bytes(&data[i]); }
     }
 
-    std::size_t datasize = sizeof(float);
-    std::size_t myoffset=header_offset + rank_offset[global_variable::my_rank]*datasize;
-    if (npout_min > 0 &&
-        partfile.Write_any_type_at_all(&(data[0]),npout_min,myoffset,"float")
-          != static_cast<size_t>(npout_min)) {
-      std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
-          << std::endl << "particle data not written correctly to vtk particle file, "
-          << "vtk file is broken." << std::endl;
-      exit(EXIT_FAILURE);
+    const auto offset = header_offset + rank_offset*sizeof(float);
+    if (!particles::WriteParticleData(partfile, data, local_count, common,
+                                      offset, "float")) {
+      FatalParticleVTKOutput("failed to write particle field to '" + fname + "'");
     }
-    myoffset += datasize*npout_min;
-    int nremain = pm->nprtcl_thisrank - npout_min;
-    if (nremain > 0) {
-      if (partfile.Write_any_type_at(&(data[npout_min]),nremain,myoffset,"float")
-            != static_cast<size_t>(nremain)) {
-        std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
-            << std::endl << "particle data not written correctly to vtk particle file, "
-            << "vtk file is broken." << std::endl;
-        exit(EXIT_FAILURE);
-      }
-    }
-    header_offset += pm->nprtcl_total*datasize;
+    header_offset += total_count*sizeof(float);
   }
 
   // close the output file and clean up
