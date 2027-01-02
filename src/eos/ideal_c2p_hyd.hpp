@@ -11,6 +11,8 @@
 //! with an ideal gas EOS. Versions for both non-relativistic and relativistic fluids are
 //! provided.
 
+#include <float.h>
+
 //----------------------------------------------------------------------------------------
 //! \fn void SingleC2P_IdealHyd()
 //! \brief Converts single state of conserved variables into primitive variables for
@@ -50,17 +52,33 @@ void SingleC2P_IdealHyd(HydCons1D &u, const EOS_Data &eos,
     efloor_used = true;
   }
   // apply temperature floor
-  if (gm1*w.e*di < tfloor) {
+  Real temp = gm1*w.e*di;
+  if (temp < tfloor) {
     w.e = w.d*tfloor/gm1;
     u.e = w.e + e_k;
     tfloor_used = true;
+    temp = tfloor;
   }
   // apply entropy floor
-  Real spe_over_eps = gm1/pow(w.d, gm1);
-  Real spe = spe_over_eps*w.e*di;
-  if (spe <= sfloor) {
-    w.e = w.d*sfloor/spe_over_eps;
-    efloor_used = true;
+  // For 0 < gm1 <= 2 and w.d > 0, w.d^gm1 <= d_bound where d_bound = 1 for w.d <= 1,
+  // w.d for gm1 <= 1, and w.d^2 for 1 < gm1 <= 2.  Thus
+  // spe = (gm1 / w.d^gm1) * w.e * di >= temp / d_bound.
+  // Skip pow(w.d, gm1) when temp exceeds 2*max(sfloor, FLT_MIN)*d_bound, which
+  // guarantees spe > sfloor without underflow; fall back to exact pow otherwise.
+  const Real sfloor_safe =
+      (sfloor > static_cast<Real>(FLT_MIN)) ? sfloor : static_cast<Real>(FLT_MIN);
+  const Real d_bound = (w.d > static_cast<Real>(1.0))
+      ? ((gm1 <= static_cast<Real>(1.0)) ? w.d : w.d*w.d)
+      : static_cast<Real>(1.0);
+  if (!(w.d > static_cast<Real>(0.0) &&
+        gm1 > static_cast<Real>(0.0) && gm1 <= static_cast<Real>(2.0) &&
+        temp > static_cast<Real>(2.0)*sfloor_safe*d_bound)) {
+    Real spe_over_eps = gm1/pow(w.d, gm1);
+    Real spe = spe_over_eps*w.e*di;
+    if (spe <= sfloor) {
+      w.e = w.d*sfloor/spe_over_eps;
+      efloor_used = true;
+    }
   }
   return;
 }
