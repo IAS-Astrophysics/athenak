@@ -104,9 +104,10 @@ void MHD::CalculateFluxes(Driver *pdriver, int stage) {
     kl3 = ks-1; ku3 = ke+2;
   }
 
-  auto &eos_ = peos->eos_data;
-  auto &size_ = pmy_pack->pmb->mb_size;
-  auto &coord_ = pmy_pack->pcoord->coord_data;
+  auto eos = peos->eos_data;
+  auto indcs = indcs_;
+  auto size = pmy_pack->pmb->mb_size;
+  auto coord = pmy_pack->pcoord->coord_data;
   auto &w0_ = w0;
   auto &bcc0_ = bcc0;
   auto wl_ = wl3d;
@@ -117,10 +118,10 @@ void MHD::CalculateFluxes(Driver *pdriver, int stage) {
   //------------------------------------------------------------------------------------
   // x1 direction
   {
-    auto &flx1 = uflx.x1f;
-    auto &bx_ = b0.x1f;
-    auto &e31 = e3x1;
-    auto &e21 = e2x1;
+    auto flx1 = uflx.x1f;
+    auto bx_ = b0.x1f;
+    auto e31 = e3x1;
+    auto e21 = e2x1;
 
     // CT-extended transverse range
     int jl = js, ju = je, kl = ks, ku = ke;
@@ -129,25 +130,18 @@ void MHD::CalculateFluxes(Driver *pdriver, int stage) {
 
     // Reconstruct W over cells i in [il1-1, iu1], variables n in [0, nvars-1]
     ReconDispatch<IVX>(recon_method_, "mflux_x1_recon_w", nmb1,
-        kl, ku, jl, ju, il1-1, iu1, eos_, true,  nvars, w0_, wl_, wr_);
+        kl, ku, jl, ju, il1-1, iu1, eos, true,  nvars, w0_, wl_, wr_);
     // Reconstruct Bcc over cells i in [il1-1, iu1], components n in [0, 2]
     ReconDispatch<IVX>(recon_method_, "mflux_x1_recon_b", nmb1,
-        kl, ku, jl, ju, il1-1, iu1, eos_, false, 3,     bcc0_, bl_, br_);
+        kl, ku, jl, ju, il1-1, iu1, eos, false, 3,     bcc0_, bl_, br_);
 
     // Riemann solve over faces i in [il1, iu1]
     par_for("mflux_x1_rsolve", DevExeSpace(),
       0, nmb1, kl, ku, jl, ju, il1, iu1,
       KOKKOS_LAMBDA(int m, int k, int j, int i) {
-        auto eos = eos_;
-        auto indcs = indcs_;
-        auto size = size_;
-        auto coord = coord_;
-        auto wl = wl_;  auto wr = wr_;  auto bl = bl_;  auto br = br_;
-        auto bx = bx_;  auto flx = flx1;  auto eyl = e31;  auto ezl = e21;
-        const int is_ = is, js_ = js, ks_ = ks;
         SolveFaceMHD<rsolver_method_, IVX>(eos, indcs, size, coord,
-                                           m, k, j, i, is_, js_, ks_,
-                                           wl, wr, bl, br, bx, flx, eyl, ezl);
+                                           m, k, j, i, is, js, ks,
+                                           wl_, wr_, bl_, br_, bx_, flx1, e31, e21);
       });
 
     // Scalar fluxes (upwind from sign of mass flux), active transverse range
@@ -169,35 +163,28 @@ void MHD::CalculateFluxes(Driver *pdriver, int stage) {
   //------------------------------------------------------------------------------------
   // x2 direction
   if (pmy_pack->pmesh->multi_d) {
-    auto &flx2 = uflx.x2f;
-    auto &by_ = b0.x2f;
-    auto &e12 = e1x2;
-    auto &e32 = e3x2;
+    auto flx2 = uflx.x2f;
+    auto by_ = b0.x2f;
+    auto e12 = e1x2;
+    auto e32 = e3x2;
 
     int kl = ks, ku = ke;
     if (pmy_pack->pmesh->three_d) { kl = ks-1; ku = ke+1; }
 
     // Reconstruct W over cells j in [jl2-1, ju2], i in [is-1, ie+1], n in [0, nvars-1]
     ReconDispatch<IVY>(recon_method_, "mflux_x2_recon_w", nmb1,
-        kl, ku, jl2-1, ju2, is-1, ie+1, eos_, true,  nvars, w0_, wl_, wr_);
+        kl, ku, jl2-1, ju2, is-1, ie+1, eos, true,  nvars, w0_, wl_, wr_);
     // Reconstruct Bcc over cells j in [jl2-1, ju2], i in [is-1, ie+1], n in [0, 2]
     ReconDispatch<IVY>(recon_method_, "mflux_x2_recon_b", nmb1,
-        kl, ku, jl2-1, ju2, is-1, ie+1, eos_, false, 3,     bcc0_, bl_, br_);
+        kl, ku, jl2-1, ju2, is-1, ie+1, eos, false, 3,     bcc0_, bl_, br_);
 
     // Riemann solve over faces j in [jl2, ju2], i in [is-1, ie+1]
     par_for("mflux_x2_rsolve", DevExeSpace(),
       0, nmb1, kl, ku, jl2, ju2, is-1, ie+1,
       KOKKOS_LAMBDA(int m, int k, int j, int i) {
-        auto eos = eos_;
-        auto indcs = indcs_;
-        auto size = size_;
-        auto coord = coord_;
-        auto wl = wl_;  auto wr = wr_;  auto bl = bl_;  auto br = br_;
-        auto bx = by_;  auto flx = flx2;  auto eyl = e12;  auto ezl = e32;
-        const int is_ = is, js_ = js, ks_ = ks;
         SolveFaceMHD<rsolver_method_, IVY>(eos, indcs, size, coord,
-                                           m, k, j, i, is_, js_, ks_,
-                                           wl, wr, bl, br, bx, flx, eyl, ezl);
+                                           m, k, j, i, is, js, ks,
+                                           wl_, wr_, bl_, br_, by_, flx2, e12, e32);
       });
 
     if (nvars > nmhd_) {
@@ -218,33 +205,26 @@ void MHD::CalculateFluxes(Driver *pdriver, int stage) {
   //------------------------------------------------------------------------------------
   // x3 direction
   if (pmy_pack->pmesh->three_d) {
-    auto &flx3 = uflx.x3f;
-    auto &bz_ = b0.x3f;
-    auto &e23 = e2x3;
-    auto &e13 = e1x3;
+    auto flx3 = uflx.x3f;
+    auto bz_ = b0.x3f;
+    auto e23 = e2x3;
+    auto e13 = e1x3;
 
     // Reconstruct W over cells k in [kl3-1, ku3], j in [js-1, je+1], i in [is-1, ie+1],
     // variables n in [0, nvars-1]
     ReconDispatch<IVZ>(recon_method_, "mflux_x3_recon_w", nmb1,
-        kl3-1, ku3, js-1, je+1, is-1, ie+1, eos_, true,  nvars, w0_, wl_, wr_);
+        kl3-1, ku3, js-1, je+1, is-1, ie+1, eos, true,  nvars, w0_, wl_, wr_);
     // Reconstruct Bcc over the same cells, components n in [0, 2]
     ReconDispatch<IVZ>(recon_method_, "mflux_x3_recon_b", nmb1,
-        kl3-1, ku3, js-1, je+1, is-1, ie+1, eos_, false, 3,     bcc0_, bl_, br_);
+        kl3-1, ku3, js-1, je+1, is-1, ie+1, eos, false, 3,     bcc0_, bl_, br_);
 
     // Riemann solve over faces k in [kl3, ku3], j in [js-1, je+1], i in [is-1, ie+1]
     par_for("mflux_x3_rsolve", DevExeSpace(),
       0, nmb1, kl3, ku3, js-1, je+1, is-1, ie+1,
       KOKKOS_LAMBDA(int m, int k, int j, int i) {
-        auto eos = eos_;
-        auto indcs = indcs_;
-        auto size = size_;
-        auto coord = coord_;
-        auto wl = wl_;  auto wr = wr_;  auto bl = bl_;  auto br = br_;
-        auto bx = bz_;  auto flx = flx3;  auto eyl = e23;  auto ezl = e13;
-        const int is_ = is, js_ = js, ks_ = ks;
         SolveFaceMHD<rsolver_method_, IVZ>(eos, indcs, size, coord,
-                                           m, k, j, i, is_, js_, ks_,
-                                           wl, wr, bl, br, bx, flx, eyl, ezl);
+                                           m, k, j, i, is, js, ks,
+                                           wl_, wr_, bl_, br_, bz_, flx3, e23, e13);
       });
 
     if (nvars > nmhd_) {

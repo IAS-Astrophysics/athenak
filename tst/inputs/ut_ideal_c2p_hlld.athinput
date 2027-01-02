@@ -1,0 +1,41 @@
+<comment>
+problem = unit test for ideal-gas C2P entropy-floor guard and HLLD branches
+
+<job>
+basename = ut_ideal_c2p_hlld
+
+<mesh>
+nghost = 2
+nx1 = 4
+x1min = 0.0
+x1max = 1.0
+ix1_bc = periodic
+ox1_bc = periodic
+
+nx2 = 1
+x2min = 0.0
+x2max = 1.0
+
+nx3 = 1
+x3min = 0.0
+x3max = 1.0
+
+<meshblock>
+nx1 = 4
+
+<time>
+evolution = dynamic
+integrator = rk2
+cfl_number = 0.4
+nlim = 0
+tlim = 0.0
+ndiag = 1
+
+<mhd>
+eos = ideal
+reconstruct = plm
+rsolver = hlld
+gamma = 1.666666667
+
+<problem>
+pgen_name = ideal_c2p_hlld

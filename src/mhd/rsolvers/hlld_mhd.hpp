@@ -93,249 +93,289 @@ void HLLD(const EOS_Data &eos,
     Real cfl = eos.IdealMHDFastSpeed(wl_idn, wl_ipr, bxi, wl_iby, wl_ibz);
     Real cfr = eos.IdealMHDFastSpeed(wr_idn, wr_ipr, bxi, wr_iby, wr_ibz);
 
-    spd[0] = fmin( wl_ivx-cfl, wr_ivx-cfr );
-    spd[4] = fmax( wl_ivx+cfl, wr_ivx+cfr );
+    Real sl_l = wl_ivx - cfl, sl_r = wr_ivx - cfr;
+    Real sr_l = wl_ivx + cfl, sr_r = wr_ivx + cfr;
+    spd[0] = (sl_l < sl_r) ? sl_l : sl_r;
+    spd[4] = (sr_l > sr_r) ? sr_l : sr_r;
 
-    //--- Step 3.  Compute L/R fluxes
+    //--- Step 3.  Compute total pressures and handle supersonic early exits
 
-    Real ptl = wl_ipr + pbl; // total pressures L,R
+    Real ptl = wl_ipr + pbl;  // total pressures L,R
     Real ptr = wr_ipr + pbr;
 
-    MHDCons1D fl,fr,flxi;           // Fluxes for left & right states
-    fl.d  = ul.mx;
-    fl.mx = ul.mx*wl_ivx + ptl - bxsq;
-    fl.my = ul.my*wl_ivx - bxi*ul.by;
-    fl.mz = ul.mz*wl_ivx - bxi*ul.bz;
-    fl.e  = wl_ivx*(ul.e + ptl - bxsq) - bxi*(wl_ivy*ul.by + wl_ivz*ul.bz);
-    fl.by = ul.by*wl_ivx - bxi*wl_ivy;
-    fl.bz = ul.bz*wl_ivx - bxi*wl_ivz;
-
-    fr.d  = ur.mx;
-    fr.mx = ur.mx*wr_ivx + ptr - bxsq;
-    fr.my = ur.my*wr_ivx - bxi*ur.by;
-    fr.mz = ur.mz*wr_ivx - bxi*ur.bz;
-    fr.e  = wr_ivx*(ur.e + ptr - bxsq) - bxi*(wr_ivy*ur.by + wr_ivz*ur.bz);
-    fr.by = ur.by*wr_ivx - bxi*wr_ivy;
-    fr.bz = ur.bz*wr_ivx - bxi*wr_ivz;
-
-    //--- Step 4.  Compute middle and Alfven wave speeds
-
-    Real sdl = spd[0] - wl_ivx;  // S_i-u_i (i=L or R)
-    Real sdr = spd[4] - wr_ivx;
-
-    // S_M: eqn (38) of Miyoshi & Kusano
-    // (KGF): group ptl, ptr terms for floating-point associativity symmetry
-    spd[2] = (sdr*ur.mx - sdl*ul.mx + (ptl - ptr))/(sdr*ur.d - sdl*ul.d);
-
-    Real sdml   = spd[0] - spd[2];  // S_i-S_M (i=L or R)
-    Real sdmr   = spd[4] - spd[2];
-    Real sdml_inv = 1.0/sdml;
-    Real sdmr_inv = 1.0/sdmr;
-
-    MHDCons1D ulst,uldst,urdst,urst;   // intermediate states for conserved variables
-    // eqn (43) of Miyoshi & Kusano
-    ulst.d = ul.d * sdl * sdml_inv;
-    urst.d = ur.d * sdr * sdmr_inv;
-    Real ulst_d_inv = 1.0/ulst.d;
-    Real urst_d_inv = 1.0/urst.d;
-    Real sqrtdl = sqrt(ulst.d);
-    Real sqrtdr = sqrt(urst.d);
-
-    // eqn (51) of Miyoshi & Kusano
-    spd[1] = spd[2] - fabs(bxi)/sqrtdl;
-    spd[3] = spd[2] + fabs(bxi)/sqrtdr;
-
-    //--- Step 5.  Compute intermediate states
-    // eqn (23) explicitly becomes eq (41) of Miyoshi & Kusano
-    // TODO(felker): place an assertion that ptstl==ptstr
-    Real ptstl = ptl + ul.d*sdl*(spd[2]-wl_ivx);
-    Real ptstr = ptr + ur.d*sdr*(spd[2]-wr_ivx);
-    Real ptst = 0.5*(ptstr + ptstl);  // total pressure (star state)
-
-    // ul* - eqn (39) of M&K
-    ulst.mx = ulst.d * spd[2];
-    if (fabs(ul.d*sdl*sdml-bxsq) < (HLLD_SMALL_NUMBER)*ptst) {
-      // Degenerate case
-      ulst.my = ulst.d * wl_ivy;
-      ulst.mz = ulst.d * wl_ivz;
-
-      ulst.by = ul.by;
-      ulst.bz = ul.bz;
-    } else {
-      // eqns (44) and (46) of M&K
-      Real tmp = bxi*(sdl - sdml)/(ul.d*sdl*sdml - bxsq);
-      ulst.my = ulst.d * (wl_ivy - ul.by*tmp);
-      ulst.mz = ulst.d * (wl_ivz - ul.bz*tmp);
-
-      // eqns (45) and (47) of M&K
-      tmp = (ul.d*SQR(sdl) - bxsq)/(ul.d*sdl*sdml - bxsq);
-      ulst.by = ul.by * tmp;
-      ulst.bz = ul.bz * tmp;
-    }
-    // v_i* dot B_i*
-    // (KGF): group transverse momenta terms for floating-point associativity symmetry
-    Real vbstl = (ulst.mx*bxi+(ulst.my*ulst.by+ulst.mz*ulst.bz))*ulst_d_inv;
-    // eqn (48) of M&K
-    // (KGF): group transverse by, bz terms for floating-point associativity symmetry
-    ulst.e = (sdl*ul.e - ptl*wl_ivx + ptst*spd[2] +
-              bxi*(wl_ivx*bxi + (wl_ivy*ul.by + wl_ivz*ul.bz) - vbstl))*sdml_inv;
-
-    // ur* - eqn (39) of M&K
-    urst.mx = urst.d * spd[2];
-    if (fabs(ur.d*sdr*sdmr - bxsq) < (HLLD_SMALL_NUMBER)*ptst) {
-      // Degenerate case
-      urst.my = urst.d * wr_ivy;
-      urst.mz = urst.d * wr_ivz;
-
-      urst.by = ur.by;
-      urst.bz = ur.bz;
-    } else {
-      // eqns (44) and (46) of M&K
-      Real tmp = bxi*(sdr - sdmr)/(ur.d*sdr*sdmr - bxsq);
-      urst.my = urst.d * (wr_ivy - ur.by*tmp);
-      urst.mz = urst.d * (wr_ivz - ur.bz*tmp);
-
-      // eqns (45) and (47) of M&K
-      tmp = (ur.d*SQR(sdr) - bxsq)/(ur.d*sdr*sdmr - bxsq);
-      urst.by = ur.by * tmp;
-      urst.bz = ur.bz * tmp;
-    }
-    // v_i* dot B_i*
-    // (KGF): group transverse momenta terms for floating-point associativity symmetry
-    Real vbstr = (urst.mx*bxi+(urst.my*urst.by+urst.mz*urst.bz))*urst_d_inv;
-    // eqn (48) of M&K
-    // (KGF): group transverse by, bz terms for floating-point associativity symmetry
-    urst.e = (sdr*ur.e - ptr*wr_ivx + ptst*spd[2] +
-              bxi*(wr_ivx*bxi + (wr_ivy*ur.by + wr_ivz*ur.bz) - vbstr))*sdmr_inv;
-    // ul** and ur** - if Bx is near zero, same as *-states
-    if (0.5*bxsq < (HLLD_SMALL_NUMBER)*ptst) {
-      uldst = ulst;
-      urdst = urst;
-    } else {
-      Real invsumd = 1.0/(sqrtdl + sqrtdr);
-      Real bxsig = (bxi > 0.0 ? 1.0 : -1.0);
-
-      uldst.d = ulst.d;
-      urdst.d = urst.d;
-
-      uldst.mx = ulst.mx;
-      urdst.mx = urst.mx;
-
-      // eqn (59) of M&K
-      Real tmp = invsumd*(sqrtdl*(ulst.my*ulst_d_inv) + sqrtdr*(urst.my*urst_d_inv) +
-                          bxsig*(urst.by - ulst.by));
-      uldst.my = uldst.d * tmp;
-      urdst.my = urdst.d * tmp;
-
-      // eqn (60) of M&K
-      tmp = invsumd*(sqrtdl*(ulst.mz*ulst_d_inv) + sqrtdr*(urst.mz*urst_d_inv) +
-                     bxsig*(urst.bz - ulst.bz));
-      uldst.mz = uldst.d * tmp;
-      urdst.mz = urdst.d * tmp;
-
-      // eqn (61) of M&K
-      tmp = invsumd*(sqrtdl*urst.by + sqrtdr*ulst.by +
-                     bxsig*sqrtdl*sqrtdr*((urst.my*urst_d_inv) - (ulst.my*ulst_d_inv)));
-      uldst.by = urdst.by = tmp;
-
-      // eqn (62) of M&K
-      tmp = invsumd*(sqrtdl*urst.bz + sqrtdr*ulst.bz +
-                     bxsig*sqrtdl*sqrtdr*((urst.mz*urst_d_inv) - (ulst.mz*ulst_d_inv)));
-      uldst.bz = urdst.bz = tmp;
-
-      // eqn (63) of M&K
-      tmp = spd[2]*bxi + (uldst.my*uldst.by + uldst.mz*uldst.bz)/uldst.d;
-      uldst.e = ulst.e - sqrtdl*bxsig*(vbstl - tmp);
-      urdst.e = urst.e + sqrtdr*bxsig*(vbstr - tmp);
-    }
-
-    //--- Step 6.  Compute flux
-    uldst.d = spd[1] * (uldst.d - ulst.d);
-    uldst.mx = spd[1] * (uldst.mx - ulst.mx);
-    uldst.my = spd[1] * (uldst.my - ulst.my);
-    uldst.mz = spd[1] * (uldst.mz - ulst.mz);
-    uldst.e = spd[1] * (uldst.e - ulst.e);
-    uldst.by = spd[1] * (uldst.by - ulst.by);
-    uldst.bz = spd[1] * (uldst.bz - ulst.bz);
-
-    ulst.d = spd[0] * (ulst.d - ul.d);
-    ulst.mx = spd[0] * (ulst.mx - ul.mx);
-    ulst.my = spd[0] * (ulst.my - ul.my);
-    ulst.mz = spd[0] * (ulst.mz - ul.mz);
-    ulst.e = spd[0] * (ulst.e - ul.e);
-    ulst.by = spd[0] * (ulst.by - ul.by);
-    ulst.bz = spd[0] * (ulst.bz - ul.bz);
-
-    urdst.d = spd[3] * (urdst.d - urst.d);
-    urdst.mx = spd[3] * (urdst.mx - urst.mx);
-    urdst.my = spd[3] * (urdst.my - urst.my);
-    urdst.mz = spd[3] * (urdst.mz - urst.mz);
-    urdst.e = spd[3] * (urdst.e - urst.e);
-    urdst.by = spd[3] * (urdst.by - urst.by);
-    urdst.bz = spd[3] * (urdst.bz - urst.bz);
-
-    urst.d = spd[4] * (urst.d  - ur.d);
-    urst.mx = spd[4] * (urst.mx - ur.mx);
-    urst.my = spd[4] * (urst.my - ur.my);
-    urst.mz = spd[4] * (urst.mz - ur.mz);
-    urst.e = spd[4] * (urst.e - ur.e);
-    urst.by = spd[4] * (urst.by - ur.by);
-    urst.bz = spd[4] * (urst.bz - ur.bz);
-
+    MHDCons1D flxi;
     if (spd[0] >= 0.0) {
-      // return Fl if flow is supersonic
-      flxi.d = fl.d;
-      flxi.mx = fl.mx;
-      flxi.my = fl.my;
-      flxi.mz = fl.mz;
-      flxi.e  = fl.e;
-      flxi.by = fl.by;
-      flxi.bz = fl.bz;
+      // return Fl if flow is supersonic to the right
+      flxi.d  = ul.mx;
+      flxi.mx = ul.mx*wl_ivx + ptl - bxsq;
+      flxi.my = ul.my*wl_ivx - bxi*ul.by;
+      flxi.mz = ul.mz*wl_ivx - bxi*ul.bz;
+      flxi.e  = wl_ivx*(ul.e + ptl - bxsq) - bxi*(wl_ivy*ul.by + wl_ivz*ul.bz);
+      flxi.by = ul.by*wl_ivx - bxi*wl_ivy;
+      flxi.bz = ul.bz*wl_ivx - bxi*wl_ivz;
     } else if (spd[4] <= 0.0) {
-      // return Fr if flow is supersonic
-      flxi.d = fr.d;
-      flxi.mx = fr.mx;
-      flxi.my = fr.my;
-      flxi.mz = fr.mz;
-      flxi.e  = fr.e;
-      flxi.by = fr.by;
-      flxi.bz = fr.bz;
-    } else if (spd[1] >= 0.0) {
-      // return Fl*
-      flxi.d = fl.d  + ulst.d;
-      flxi.mx = fl.mx + ulst.mx;
-      flxi.my = fl.my + ulst.my;
-      flxi.mz = fl.mz + ulst.mz;
-      flxi.e  = fl.e  + ulst.e;
-      flxi.by = fl.by + ulst.by;
-      flxi.bz = fl.bz + ulst.bz;
-    } else if (spd[2] >= 0.0) {
-      // return Fl**
-      flxi.d = fl.d  + ulst.d + uldst.d;
-      flxi.mx = fl.mx + ulst.mx + uldst.mx;
-      flxi.my = fl.my + ulst.my + uldst.my;
-      flxi.mz = fl.mz + ulst.mz + uldst.mz;
-      flxi.e  = fl.e  + ulst.e + uldst.e;
-      flxi.by = fl.by + ulst.by + uldst.by;
-      flxi.bz = fl.bz + ulst.bz + uldst.bz;
-    } else if (spd[3] > 0.0) {
-      // return Fr**
-      flxi.d = fr.d + urst.d + urdst.d;
-      flxi.mx = fr.mx + urst.mx + urdst.mx;
-      flxi.my = fr.my + urst.my + urdst.my;
-      flxi.mz = fr.mz + urst.mz + urdst.mz;
-      flxi.e  = fr.e + urst.e + urdst.e;
-      flxi.by = fr.by + urst.by + urdst.by;
-      flxi.bz = fr.bz + urst.bz + urdst.bz;
+      // return Fr if flow is supersonic to the left
+      flxi.d  = ur.mx;
+      flxi.mx = ur.mx*wr_ivx + ptr - bxsq;
+      flxi.my = ur.my*wr_ivx - bxi*ur.by;
+      flxi.mz = ur.mz*wr_ivx - bxi*ur.bz;
+      flxi.e  = wr_ivx*(ur.e + ptr - bxsq) - bxi*(wr_ivy*ur.by + wr_ivz*ur.bz);
+      flxi.by = ur.by*wr_ivx - bxi*wr_ivy;
+      flxi.bz = ur.bz*wr_ivx - bxi*wr_ivz;
     } else {
-      // return Fr*
-      flxi.d = fr.d  + urst.d;
-      flxi.mx = fr.mx + urst.mx;
-      flxi.my = fr.my + urst.my;
-      flxi.mz = fr.mz + urst.mz;
-      flxi.e  = fr.e  + urst.e;
-      flxi.by = fr.by + urst.by;
-      flxi.bz = fr.bz + urst.bz;
+      //--- Step 4.  Compute middle wave speed S_M (Miyoshi & Kusano eqn. 38)
+      Real sdl = spd[0] - wl_ivx;  // S_i-u_i (i=L or R)
+      Real sdr = spd[4] - wr_ivx;
+
+      // (KGF): group ptl, ptr terms for floating-point associativity symmetry
+      spd[2] = (sdr*ur.mx - sdl*ul.mx + (ptl - ptr))/(sdr*ur.d - sdl*ul.d);
+
+      // eqn (23) explicitly becomes eq (41) of Miyoshi & Kusano
+      Real ptstl = ptl + ul.d*sdl*(spd[2]-wl_ivx);
+      Real ptstr = ptr + ur.d*sdr*(spd[2]-wr_ivx);
+      Real ptst = 0.5*(ptstr + ptstl);  // total pressure (star state)
+
+      //--- Step 5 & 6.  Evaluate only the active half of the HLLD wave fan
+      // Since spd[1] = spd[2] - |bxi|/sqrtdl <= spd[2], spd[2] >= 0 selects the left
+      // fan (Fl* or Fl**) and spd[2] < 0 selects the right fan (Fr** or Fr*).
+      if (spd[2] >= 0.0) {
+        MHDCons1D fl;
+        fl.d  = ul.mx;
+        fl.mx = ul.mx*wl_ivx + ptl - bxsq;
+        fl.my = ul.my*wl_ivx - bxi*ul.by;
+        fl.mz = ul.mz*wl_ivx - bxi*ul.bz;
+        fl.e  = wl_ivx*(ul.e + ptl - bxsq) - bxi*(wl_ivy*ul.by + wl_ivz*ul.bz);
+        fl.by = ul.by*wl_ivx - bxi*wl_ivy;
+        fl.bz = ul.bz*wl_ivx - bxi*wl_ivz;
+
+        Real sdml = spd[0] - spd[2];
+        Real sdml_inv = 1.0/sdml;
+        MHDCons1D ulst;
+        ulst.d = ul.d * sdl * sdml_inv;
+        Real ulst_d_inv = 1.0/ulst.d;
+        Real sqrtdl = sqrt(ulst.d);
+        spd[1] = spd[2] - fabs(bxi)/sqrtdl;
+
+        // ul* - eqns (39), (44)-(48) of M&K
+        ulst.mx = ulst.d * spd[2];
+        if (fabs(ul.d*sdl*sdml - bxsq) < (HLLD_SMALL_NUMBER)*ptst) {
+          ulst.my = ulst.d * wl_ivy;
+          ulst.mz = ulst.d * wl_ivz;
+          ulst.by = ul.by;
+          ulst.bz = ul.bz;
+        } else {
+          Real tmp = bxi*(sdl - sdml)/(ul.d*sdl*sdml - bxsq);
+          ulst.my = ulst.d * (wl_ivy - ul.by*tmp);
+          ulst.mz = ulst.d * (wl_ivz - ul.bz*tmp);
+
+          tmp = (ul.d*SQR(sdl) - bxsq)/(ul.d*sdl*sdml - bxsq);
+          ulst.by = ul.by * tmp;
+          ulst.bz = ul.bz * tmp;
+        }
+        Real vbstl = (ulst.mx*bxi + (ulst.my*ulst.by + ulst.mz*ulst.bz))*ulst_d_inv;
+        ulst.e = (sdl*ul.e - ptl*wl_ivx + ptst*spd[2] +
+                  bxi*(wl_ivx*bxi + (wl_ivy*ul.by + wl_ivz*ul.bz) - vbstl))*sdml_inv;
+
+        Real ulst_flx_d  = spd[0] * (ulst.d  - ul.d);
+        Real ulst_flx_mx = spd[0] * (ulst.mx - ul.mx);
+        Real ulst_flx_my = spd[0] * (ulst.my - ul.my);
+        Real ulst_flx_mz = spd[0] * (ulst.mz - ul.mz);
+        Real ulst_flx_e  = spd[0] * (ulst.e  - ul.e);
+        Real ulst_flx_by = spd[0] * (ulst.by - ul.by);
+        Real ulst_flx_bz = spd[0] * (ulst.bz - ul.bz);
+
+        if (spd[1] >= 0.0) {
+          // return Fl*
+          flxi.d  = fl.d  + ulst_flx_d;
+          flxi.mx = fl.mx + ulst_flx_mx;
+          flxi.my = fl.my + ulst_flx_my;
+          flxi.mz = fl.mz + ulst_flx_mz;
+          flxi.e  = fl.e  + ulst_flx_e;
+          flxi.by = fl.by + ulst_flx_by;
+          flxi.bz = fl.bz + ulst_flx_bz;
+        } else if (0.5*bxsq < (HLLD_SMALL_NUMBER)*ptst) {
+          // uldst == ulst, so spd[1]*(uldst - ulst) == 0
+          flxi.d  = fl.d  + ulst_flx_d;
+          flxi.mx = fl.mx + ulst_flx_mx;
+          flxi.my = fl.my + ulst_flx_my;
+          flxi.mz = fl.mz + ulst_flx_mz;
+          flxi.e  = fl.e  + ulst_flx_e;
+          flxi.by = fl.by + ulst_flx_by;
+          flxi.bz = fl.bz + ulst_flx_bz;
+        } else {
+          // Compute right star transverse state needed for uldst
+          Real sdmr = spd[4] - spd[2];
+          Real sdmr_inv = 1.0/sdmr;
+          Real urst_d = ur.d * sdr * sdmr_inv;
+          Real urst_d_inv = 1.0/urst_d;
+          Real sqrtdr = sqrt(urst_d);
+
+          Real urst_my, urst_mz, urst_by, urst_bz;
+          if (fabs(ur.d*sdr*sdmr - bxsq) < (HLLD_SMALL_NUMBER)*ptst) {
+            urst_my = urst_d * wr_ivy;
+            urst_mz = urst_d * wr_ivz;
+            urst_by = ur.by;
+            urst_bz = ur.bz;
+          } else {
+            Real tmp = bxi*(sdr - sdmr)/(ur.d*sdr*sdmr - bxsq);
+            urst_my = urst_d * (wr_ivy - ur.by*tmp);
+            urst_mz = urst_d * (wr_ivz - ur.bz*tmp);
+
+            tmp = (ur.d*SQR(sdr) - bxsq)/(ur.d*sdr*sdmr - bxsq);
+            urst_by = ur.by * tmp;
+            urst_bz = ur.bz * tmp;
+          }
+
+          Real invsumd = 1.0/(sqrtdl + sqrtdr);
+          Real bxsig = (bxi > 0.0 ? 1.0 : -1.0);
+
+          // eqns (59)-(63) of M&K for uldst
+          Real tmp = invsumd*(sqrtdl*(ulst.my*ulst_d_inv) + sqrtdr*(urst_my*urst_d_inv) +
+                              bxsig*(urst_by - ulst.by));
+          Real uldst_my = ulst.d * tmp;
+
+          tmp = invsumd*(sqrtdl*(ulst.mz*ulst_d_inv) + sqrtdr*(urst_mz*urst_d_inv) +
+                         bxsig*(urst_bz - ulst.bz));
+          Real uldst_mz = ulst.d * tmp;
+
+          Real uldst_by = invsumd*(sqrtdl*urst_by + sqrtdr*ulst.by +
+              bxsig*sqrtdl*sqrtdr*((urst_my*urst_d_inv) - (ulst.my*ulst_d_inv)));
+          Real uldst_bz = invsumd*(sqrtdl*urst_bz + sqrtdr*ulst.bz +
+              bxsig*sqrtdl*sqrtdr*((urst_mz*urst_d_inv) - (ulst.mz*ulst_d_inv)));
+
+          tmp = spd[2]*bxi + (uldst_my*uldst_by + uldst_mz*uldst_bz)/ulst.d;
+          Real uldst_e = ulst.e - sqrtdl*bxsig*(vbstl - tmp);
+
+          // return Fl** (uldst.d == ulst.d, uldst.mx == ulst.mx)
+          flxi.d  = fl.d  + ulst_flx_d;
+          flxi.mx = fl.mx + ulst_flx_mx;
+          flxi.my = fl.my + ulst_flx_my + spd[1]*(uldst_my - ulst.my);
+          flxi.mz = fl.mz + ulst_flx_mz + spd[1]*(uldst_mz - ulst.mz);
+          flxi.e  = fl.e  + ulst_flx_e  + spd[1]*(uldst_e  - ulst.e);
+          flxi.by = fl.by + ulst_flx_by + spd[1]*(uldst_by - ulst.by);
+          flxi.bz = fl.bz + ulst_flx_bz + spd[1]*(uldst_bz - ulst.bz);
+        }
+      } else {
+        MHDCons1D fr;
+        fr.d  = ur.mx;
+        fr.mx = ur.mx*wr_ivx + ptr - bxsq;
+        fr.my = ur.my*wr_ivx - bxi*ur.by;
+        fr.mz = ur.mz*wr_ivx - bxi*ur.bz;
+        fr.e  = wr_ivx*(ur.e + ptr - bxsq) - bxi*(wr_ivy*ur.by + wr_ivz*ur.bz);
+        fr.by = ur.by*wr_ivx - bxi*wr_ivy;
+        fr.bz = ur.bz*wr_ivx - bxi*wr_ivz;
+
+        Real sdmr = spd[4] - spd[2];
+        Real sdmr_inv = 1.0/sdmr;
+        MHDCons1D urst;
+        urst.d = ur.d * sdr * sdmr_inv;
+        Real urst_d_inv = 1.0/urst.d;
+        Real sqrtdr = sqrt(urst.d);
+        spd[3] = spd[2] + fabs(bxi)/sqrtdr;
+
+        // ur* - eqns (39), (44)-(48) of M&K
+        urst.mx = urst.d * spd[2];
+        if (fabs(ur.d*sdr*sdmr - bxsq) < (HLLD_SMALL_NUMBER)*ptst) {
+          urst.my = urst.d * wr_ivy;
+          urst.mz = urst.d * wr_ivz;
+          urst.by = ur.by;
+          urst.bz = ur.bz;
+        } else {
+          Real tmp = bxi*(sdr - sdmr)/(ur.d*sdr*sdmr - bxsq);
+          urst.my = urst.d * (wr_ivy - ur.by*tmp);
+          urst.mz = urst.d * (wr_ivz - ur.bz*tmp);
+
+          tmp = (ur.d*SQR(sdr) - bxsq)/(ur.d*sdr*sdmr - bxsq);
+          urst.by = ur.by * tmp;
+          urst.bz = ur.bz * tmp;
+        }
+        Real vbstr = (urst.mx*bxi + (urst.my*urst.by + urst.mz*urst.bz))*urst_d_inv;
+        urst.e = (sdr*ur.e - ptr*wr_ivx + ptst*spd[2] +
+                  bxi*(wr_ivx*bxi + (wr_ivy*ur.by + wr_ivz*ur.bz) - vbstr))*sdmr_inv;
+
+        Real urst_flx_d  = spd[4] * (urst.d  - ur.d);
+        Real urst_flx_mx = spd[4] * (urst.mx - ur.mx);
+        Real urst_flx_my = spd[4] * (urst.my - ur.my);
+        Real urst_flx_mz = spd[4] * (urst.mz - ur.mz);
+        Real urst_flx_e  = spd[4] * (urst.e  - ur.e);
+        Real urst_flx_by = spd[4] * (urst.by - ur.by);
+        Real urst_flx_bz = spd[4] * (urst.bz - ur.bz);
+
+        if (spd[3] <= 0.0) {
+          // return Fr*
+          flxi.d  = fr.d  + urst_flx_d;
+          flxi.mx = fr.mx + urst_flx_mx;
+          flxi.my = fr.my + urst_flx_my;
+          flxi.mz = fr.mz + urst_flx_mz;
+          flxi.e  = fr.e  + urst_flx_e;
+          flxi.by = fr.by + urst_flx_by;
+          flxi.bz = fr.bz + urst_flx_bz;
+        } else if (0.5*bxsq < (HLLD_SMALL_NUMBER)*ptst) {
+          // urdst == urst, so spd[3]*(urdst - urst) == 0
+          flxi.d  = fr.d  + urst_flx_d;
+          flxi.mx = fr.mx + urst_flx_mx;
+          flxi.my = fr.my + urst_flx_my;
+          flxi.mz = fr.mz + urst_flx_mz;
+          flxi.e  = fr.e  + urst_flx_e;
+          flxi.by = fr.by + urst_flx_by;
+          flxi.bz = fr.bz + urst_flx_bz;
+        } else {
+          // Compute left star transverse state needed for urdst
+          Real sdml = spd[0] - spd[2];
+          Real sdml_inv = 1.0/sdml;
+          Real ulst_d = ul.d * sdl * sdml_inv;
+          Real ulst_d_inv = 1.0/ulst_d;
+          Real sqrtdl = sqrt(ulst_d);
+
+          Real ulst_my, ulst_mz, ulst_by, ulst_bz;
+          if (fabs(ul.d*sdl*sdml - bxsq) < (HLLD_SMALL_NUMBER)*ptst) {
+            ulst_my = ulst_d * wl_ivy;
+            ulst_mz = ulst_d * wl_ivz;
+            ulst_by = ul.by;
+            ulst_bz = ul.bz;
+          } else {
+            Real tmp = bxi*(sdl - sdml)/(ul.d*sdl*sdml - bxsq);
+            ulst_my = ulst_d * (wl_ivy - ul.by*tmp);
+            ulst_mz = ulst_d * (wl_ivz - ul.bz*tmp);
+
+            tmp = (ul.d*SQR(sdl) - bxsq)/(ul.d*sdl*sdml - bxsq);
+            ulst_by = ul.by * tmp;
+            ulst_bz = ul.bz * tmp;
+          }
+
+          Real invsumd = 1.0/(sqrtdl + sqrtdr);
+          Real bxsig = (bxi > 0.0 ? 1.0 : -1.0);
+
+          // eqns (59)-(63) of M&K for urdst
+          Real vy_dst = invsumd*(sqrtdl*(ulst_my*ulst_d_inv) +
+                                 sqrtdr*(urst.my*urst_d_inv) +
+                                 bxsig*(urst.by - ulst_by));
+          Real urdst_my = urst.d * vy_dst;
+
+          Real vz_dst = invsumd*(sqrtdl*(ulst_mz*ulst_d_inv) +
+                                 sqrtdr*(urst.mz*urst_d_inv) +
+                                 bxsig*(urst.bz - ulst_bz));
+          Real urdst_mz = urst.d * vz_dst;
+
+          Real urdst_by = invsumd*(sqrtdl*urst.by + sqrtdr*ulst_by +
+              bxsig*sqrtdl*sqrtdr*((urst.my*urst_d_inv) - (ulst_my*ulst_d_inv)));
+          Real urdst_bz = invsumd*(sqrtdl*urst.bz + sqrtdr*ulst_bz +
+              bxsig*sqrtdl*sqrtdr*((urst.mz*urst_d_inv) - (ulst_mz*ulst_d_inv)));
+
+          Real tmp = spd[2]*bxi +
+              ((ulst_d*vy_dst)*urdst_by + (ulst_d*vz_dst)*urdst_bz)/ulst_d;
+          Real urdst_e = urst.e + sqrtdr*bxsig*(vbstr - tmp);
+
+          // return Fr** (urdst.d == urst.d, urdst.mx == urst.mx)
+          flxi.d  = fr.d  + urst_flx_d;
+          flxi.mx = fr.mx + urst_flx_mx;
+          flxi.my = fr.my + urst_flx_my + spd[3]*(urdst_my - urst.my);
+          flxi.mz = fr.mz + urst_flx_mz + spd[3]*(urdst_mz - urst.mz);
+          flxi.e  = fr.e  + urst_flx_e  + spd[3]*(urdst_e  - urst.e);
+          flxi.by = fr.by + urst_flx_by + spd[3]*(urdst_by - urst.by);
+          flxi.bz = fr.bz + urst_flx_bz + spd[3]*(urdst_bz - urst.bz);
+        }
+      }
     }
 
     flx(m,IDN,k,j,i) = flxi.d;
