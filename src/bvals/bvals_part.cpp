@@ -106,7 +106,9 @@ template <typename NeighborViewType>
 KOKKOS_INLINE_FUNCTION
 int CoarserCornerNeighbor(const NeighborViewType &nghbr, const int m,
                           const int mylevel, const int ix, const int iy, const int iz) {
-  const int edges[3][3] = {{ix, iy, 0}, {ix, 0, iz}, {0, iy, iz}};
+  const int edges[3][3] = {
+      {ix, iy, 0}, {ix, 0, iz}, {0, iy, iz}
+  };
   for (int e=0; e<3; ++e) {
     int indx = InitializedNeighborIndex(nghbr, m,
                    NeighborIndex(edges[e][0], edges[e][1], edges[e][2], 0, 0));
